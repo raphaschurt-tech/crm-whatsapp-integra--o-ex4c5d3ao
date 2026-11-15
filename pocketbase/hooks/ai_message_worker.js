@@ -694,8 +694,14 @@ onRecordAfterCreateSuccess((e) => {
       if (!prevReplies || prevReplies.length === 0) {
         isFirstAiReplyInConversation = true
       } else {
-        const lastCreated = String(prevReplies[0].getString('created') || '')
-        const lastMs = new Date(lastCreated.replace(' ', 'T') + 'Z').getTime()
+        const rawCreated = prevReplies[0].getString('created') || prevReplies[0].created
+        let lastMs = 0
+        if (rawCreated instanceof Date) {
+          lastMs = rawCreated.getTime()
+        } else {
+          const s = String(rawCreated || '')
+          lastMs = new Date(s.replace(' ', 'T').replace(/Z?$/, 'Z')).getTime()
+        }
         if (!isNaN(lastMs) && lastMs > 0) {
           horasDesdeUltimaResposta = Math.round((Date.now() - lastMs) / 3600000)
           if (Date.now() - lastMs > 12 * 3600 * 1000) {
@@ -1211,6 +1217,38 @@ onRecordAfterCreateSuccess((e) => {
           total: 0,
           mensagem:
             'Nenhuma busca foi feita: a mensagem do cliente é saudação, agradecimento ou conversa fiada, não um pedido de peça. Responda de forma natural e curta e pergunte qual peça e qual veículo ele precisa.',
+        }
+      }
+      // Guarda extra: texto colado de conversa (cliente encaminha/cola o histórico do WhatsApp).
+      // Formato típico: "[19:35, 15/11/2026] Fulano: ..." ou "Rpa Auto Parts: ...".
+      // Sem isso o histórico inteiro vira termo de busca e devolve peças aleatórias (bug de 15/11).
+      const PALAVRAS_HISTORICO = [
+        'rpa auto parts',
+        'raphael schurt',
+        'bom dia! como posso ajudar',
+        'como posso ajudar',
+        'encontrei algumas opcoes',
+        'se precisar de mais informacoes',
+        'vou transferir para um dos nossos atendentes',
+        'só confirmando',
+      ]
+      const pareceHistoricoColado =
+        /\[\d{1,2}:\d{2}[,\s]+\d{1,2}\/\d{1,2}\/\d{2,4}\]/.test(String(termo || '')) ||
+        PALAVRAS_HISTORICO.some((p) => termoLimpo.indexOf(p) >= 0) ||
+        termoLimpo.length > 120
+      if (pareceHistoricoColado) {
+        console.log(
+          '[TOOL-BUSCAR-PRODUTOS-HISTORICO]',
+          JSON.stringify({
+            termo: String(termo || '').slice(0, 200),
+            motivo: 'texto_colado_de_conversa',
+          }),
+        )
+        return {
+          produtos: [],
+          total: 0,
+          mensagem:
+            'Nenhuma busca foi feita: a mensagem do cliente é o histórico da conversa colado de volta ou um encaminhamento, não um pedido de peça. Responda apenas o que ele pediu por último, de forma curta. Se não houver pedido claro, pergunte qual peça e qual veículo.',
         }
       }
       try {
