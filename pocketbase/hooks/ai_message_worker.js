@@ -676,8 +676,12 @@ onRecordAfterCreateSuccess((e) => {
     } catch (custIdentErr) {
       console.log('[CUSTOMER-IDENT-ERR]', custIdentErr.message || String(custIdentErr))
     }
-    // 5. Verificar se é a primeira resposta da IA na conversa para este telefone
+    // 5. Primeira resposta da IA NESTA conversa: conta como primeira se a última
+    // resposta da IA para este telefone foi há mais de 12 horas (ou nunca houve).
+    // Antes era "existe qualquer resposta anterior?" — isso deixava todo cliente
+    // antigo sem cumprimento para sempre (158 registros = nunca mais cumprimenta).
     let isFirstAiReplyInConversation = false
+    let horasDesdeUltimaResposta = null
     try {
       const cleanP = String(phone || '').replace(/'/g, "\\'")
       const prevReplies = $app.findRecordsByFilter(
@@ -689,9 +693,19 @@ onRecordAfterCreateSuccess((e) => {
       )
       if (!prevReplies || prevReplies.length === 0) {
         isFirstAiReplyInConversation = true
+      } else {
+        const lastCreated = String(prevReplies[0].getString('created') || '')
+        const lastMs = new Date(lastCreated.replace(' ', 'T') + 'Z').getTime()
+        if (!isNaN(lastMs) && lastMs > 0) {
+          horasDesdeUltimaResposta = Math.round((Date.now() - lastMs) / 3600000)
+          if (Date.now() - lastMs > 12 * 3600 * 1000) {
+            isFirstAiReplyInConversation = true
+          }
+        }
       }
     } catch (firstReplyCheckErr) {
       console.log('[FIRST-REPLY-CHECK-ERR]', String(firstReplyCheckErr))
+      isFirstAiReplyInConversation = true
     }
     let greetingInstruction = ''
     if (identifiedCustomerName) {
@@ -791,6 +805,17 @@ onRecordAfterCreateSuccess((e) => {
         configuredHead: configuredPrompt.slice(0, 300),
         customerName: identifiedCustomerName || '',
         firstReply: isFirstAiReplyInConversation,
+      }),
+    )
+    console.log(
+      '[AI-HISTORY-DEBUG]',
+      JSON.stringify({
+        phone: maskedPhone,
+        historyRecords: (historyRecords || []).length,
+        historyTurns: chatMessages.length - 2,
+        horasDesdeUltimaResposta: horasDesdeUltimaResposta,
+        primeiraResposta: isFirstAiReplyInConversation,
+        nomeCliente: identifiedCustomerName || '',
       }),
     )
     // 6. Buscar histórico da conversa na collection message_processing para o mesmo telefone
@@ -1127,6 +1152,67 @@ onRecordAfterCreateSuccess((e) => {
     // Mesma função, mesma resposta; o motor velho foi aposentado de propósito.
     const executeBuscarProdutos = (termo) => {
       console.log('[TOOL-BUSCAR-PRODUTOS-SIMPLES] iniciando')
+      // Guarda: saudação, agradecimento e conversa fiada NÃO são busca de produto.
+      // Sem isso, "bom dia" vira busca e devolve peças aleatórias (bug de 15/11).
+      const termoLimpo = String(termo || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      const PALAVRAS_CONVERSA = [
+        'bom dia',
+        'boa tarde',
+        'boa noite',
+        'oi',
+        'ola',
+        'opa',
+        'eai',
+        'e ai',
+        'tudo bem',
+        'tudo bom',
+        'td bem',
+        'beleza',
+        'blz',
+        'como vai',
+        'obrigado',
+        'obrigada',
+        'valeu',
+        'agradeco',
+        'grato',
+        'tchau',
+        'ate logo',
+        'ate mais',
+        'adeus',
+        'ok',
+        'certo',
+        'entendi',
+        'sim',
+        'nao',
+        'pode ser',
+        'ta bom',
+        'ta',
+        'hum',
+        'hmm',
+      ]
+      const ehConversaFiada =
+        PALAVRAS_CONVERSA.indexOf(termoLimpo) >= 0 ||
+        (termoLimpo.length > 0 &&
+          termoLimpo.length <= 14 &&
+          PALAVRAS_CONVERSA.some((p) => termoLimpo.indexOf(p) === 0))
+      if (ehConversaFiada) {
+        console.log(
+          '[TOOL-BUSCAR-PRODUTOS-CONVERSA]',
+          JSON.stringify({ termo: String(termo || ''), motivo: 'saudacao_ou_conversa_fiada' }),
+        )
+        return {
+          produtos: [],
+          total: 0,
+          mensagem:
+            'Nenhuma busca foi feita: a mensagem do cliente é saudação, agradecimento ou conversa fiada, não um pedido de peça. Responda de forma natural e curta e pergunte qual peça e qual veículo ele precisa.',
+        }
+      }
       try {
         const rawTermSimple = String(termo || '').trim()
         if (!rawTermSimple) return { total: 0, produtos: [] }
