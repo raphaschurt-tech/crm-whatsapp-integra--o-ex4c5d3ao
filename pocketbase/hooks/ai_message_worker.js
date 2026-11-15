@@ -406,6 +406,30 @@ cronAdd('ai_human_chat_auto_close_cron', '*/2 * * * *', () => {
 onRecordAfterCreateSuccess((e) => {
   // Limite configurável de interações anteriores a carregar do histórico (ex.: 20 registros = 10 do cliente + 10 da IA)
   const MAX_HISTORY_INTERACTIONS = 20
+  // Máximo de interações realmente enviadas ao modelo (o filtro de respostas
+  // robóticas pode descartar várias das 20 buscadas).
+  const MAX_HISTORY_SENT = 6
+  // Frases que marcam resposta robótica antiga. Se a resposta do histórico tiver
+  // qualquer uma delas, ela NÃO vai para o modelo: senão a IA copia o próprio
+  // estilo anterior (12 das últimas 20 respostas tinham "é só avisar").
+  const FRASES_ROBO_HISTORICO = [
+    'como posso ajudar',
+    'posso ajudar em algo',
+    'o que você precisa hoje',
+    'o que voce precisa hoje',
+    'precisar de informações',
+    'precisar de informacoes',
+    'é só avisar',
+    'e so avisar',
+    'estou à disposição',
+    'estou a disposicao',
+    'fico à disposição',
+    'fico a disposicao',
+    'espero ter ajudado',
+    'não hesite em perguntar',
+    'nao hesite em perguntar',
+    'assistente virtual',
+  ]
   const record = e.record
   const status = record.getString('status')
   const replySent = Boolean(record.get('replySent'))
@@ -874,6 +898,7 @@ onRecordAfterCreateSuccess((e) => {
     // Montar array messages: system -> histórico (user / assistant) -> mensagem atual do cliente
     const chatMessages = [{ role: 'system', content: effectiveSystemPrompt }]
     let historyTurnsCount = 0
+    let historyRespostasDescartadas = 0
     for (let i = 0; i < chronologicalHistory.length; i++) {
       const histItem = chronologicalHistory[i]
       const histUserText = histItem.getString('incomingText')
@@ -883,9 +908,23 @@ onRecordAfterCreateSuccess((e) => {
         historyTurnsCount++
       }
       if (histAiText && histAiText.trim()) {
-        chatMessages.push({ role: 'assistant', content: histAiText.trim() })
-        historyTurnsCount++
+        // Descarta respostas antigas com estilo robótico: o modelo copia o próprio
+        // exemplo anterior (few-shot), então mandar a resposta ruim perpetua o problema.
+        const replyLower = histAiText.toLowerCase()
+        const ehRobo = FRASES_ROBO_HISTORICO.some((f) => replyLower.indexOf(f) >= 0)
+        if (ehRobo) {
+          historyRespostasDescartadas++
+        } else {
+          chatMessages.push({ role: 'assistant', content: histAiText.trim() })
+          historyTurnsCount++
+        }
       }
+    }
+    // Limita a janela: descarta as interações mais antigas mantendo o system prompt no índice 0
+    if (chatMessages.length - 1 > MAX_HISTORY_SENT * 2) {
+      const excesso = chatMessages.length - 1 - MAX_HISTORY_SENT * 2
+      chatMessages.splice(1, excesso)
+      historyTurnsCount = Math.max(0, historyTurnsCount - excesso)
     }
     console.log(
       '[AI-HISTORY-DEBUG]',
@@ -893,6 +932,7 @@ onRecordAfterCreateSuccess((e) => {
         phone: maskedPhone,
         historyRecords: (historyRecords || []).length,
         historyTurns: chatMessages.length - 1,
+        historyRespostasDescartadas: historyRespostasDescartadas,
         horasDesdeUltimaResposta: horasDesdeUltimaResposta,
         primeiraResposta: isFirstAiReplyInConversation,
         nomeCliente: identifiedCustomerName || '',
