@@ -697,21 +697,17 @@ onRecordAfterCreateSuccess((e) => {
     if (identifiedCustomerName) {
       greetingInstruction =
         '\n\n[IDENTIFICAÇÃO DO CLIENTE]\n' +
-        'O cliente está cadastrado e seu nome é "' +
+        'O cliente está cadastrado e o primeiro nome dele é "' +
         identifiedCustomerName +
         '".\n' +
         (isFirstAiReplyInConversation
-          ? 'Esta é a sua primeira resposta nesta conversa: cumprimente o cliente obrigatoriamente pelo nome ("Oi, ' +
+          ? 'Esta é a sua primeira resposta nesta conversa. Cumprimente pelo primeiro nome, de forma natural e curta (ex.: "Oi, ' +
             identifiedCustomerName +
-            '!" ou "Olá, ' +
-            identifiedCustomerName +
-            '!") e apresente-se como assistente da RPA AUTO PARTS antes de responder.'
-          : 'Como o cliente se chama ' +
-            identifiedCustomerName +
-            ', mantenha o tratamento amigável e dirija-se a ele pelo nome quando fizer sentido.')
+            '! Tudo bem?") e emende direto no que ele pediu, na MESMA mensagem. Não escreva o nome da empresa e NÃO se apresente como "assistente virtual".'
+          : 'Trate o cliente pelo primeiro nome de vez em quando, com naturalidade — não em toda mensagem.')
     } else {
       greetingInstruction = isFirstAiReplyInConversation
-        ? '\n\nEsta é a sua primeira resposta nesta conversa: cumprimente o cliente e apresente-se como assistente da RPA AUTO PARTS antes de responder.'
+        ? '\n\nEsta é a sua primeira resposta nesta conversa. Cumprimente de forma natural e curta (ex.: "Oi! Tudo bem?") e emende direto no que o cliente pediu, na MESMA mensagem. Não escreva o nome da empresa e NÃO se apresente como "assistente virtual".'
         : ''
     }
     const firstReplyInstruction = greetingInstruction
@@ -741,7 +737,7 @@ onRecordAfterCreateSuccess((e) => {
       '1. buscar_produtos: use sempre que o cliente perguntar sobre qualquer peça, modelo, bucha, amortecedor, aplicação automotiva ou SKU. ' +
       'Pesquise por termos-chave relevantes (ex: "bucha d21", "amortecedor d21", "bucha facão ix35", SKU ou código de barras).\n' +
       '2. consultar_estoque_ao_vivo: use para obter o estoque atualizado em tempo real caso tenha o SKU do produto.\n' +
-      "3. REGRA CRÍTICA DE APRESENTAÇÃO: Quando a busca encontrar produtos, SEMPRE cite as opções encontradas na resposta, com o nome completo (incluindo a faixa de anos, ex.: '88/97') e a descrição/aplicação de cada uma — mesmo quando estiverem com estoque 0 ou com preço 0. Produtos com estoque 0 NÃO devem ser omitidos nem marcados como indisponíveis. Se faltar informação essencial (ano/modelo do veículo, qual peça ou posição), pergunte ao cliente antes de buscar — nunca chute. Cumprimente o cliente na primeira mensagem da conversa.\n" +
+      "3. REGRA CRÍTICA DE APRESENTAÇÃO: Quando a busca encontrar produtos, SEMPRE cite as opções encontradas na resposta, com o nome completo (incluindo a faixa de anos, ex.: '88/97') e a descrição/aplicação de cada uma — mesmo quando estiverem com estoque 0 ou com preço 0. Produtos com estoque 0 NÃO devem ser omitidos nem marcados como indisponíveis. Se faltar informação essencial (ano/modelo do veículo, qual peça ou posição), pergunte ao cliente antes de buscar — nunca chute.\n" +
       'FORMATO OBRIGATÓRIO para apresentar produtos: apresente CADA produto em bloco separado, com linha em branco entre eles, usando EXATAMENTE este modelo —\n' +
       "'1. *Nome completo do produto (com a faixa de anos)*\n" +
       "SKU: 3948 | Marca: X | Valor: R$ 160,00 | Disponibilidade: 6 un.'\n" +
@@ -765,11 +761,38 @@ onRecordAfterCreateSuccess((e) => {
       effectivePaymentMethods.replace(/"/g, "'") +
       '".\n' +
       '7. REGRA DE NÃO AUTO-TRANSFERÊNCIA: Você NÃO deve transferir para atendimento humano apenas porque o cliente perguntou preço ou estoque. Responda com os dados das ferramentas e continue o atendimento normalmente. O marcador [TRANSFERIR-HUMANO] é estritamente reservado para a conclusão do fluxo de interesse de compra, pedido expresso de atendente pelo cliente, ou reclamações graves.'
+    // Tom de voz humano — aplicado depois do prompt configurado para ter prioridade
+    const toneRules =
+      '\n\n[TOM DE VOZ — COMO FALAR COM O CLIENTE]\n' +
+      'Estas regras têm PRIORIDADE sobre qualquer outra instrução de estilo.\n' +
+      'Você conversa no WhatsApp como uma pessoa da equipe da RPA AUTO PARTS, não como um robô.\n' +
+      '- FALE CURTO. Uma ideia por mensagem. Fora do bloco de produtos, no máximo 3 linhas.\n' +
+      '- Use linguagem natural de balcão de autopeças: "Boa tarde, tudo bem?", "Deixa eu ver aqui", "Achei, olha só", "Me passa o ano do carro que eu confirmo".\n' +
+      '- É PROIBIDO usar estas frases: "Como posso ajudar?", "Estou à disposição", "Fico à disposição", "Posso ajudar em algo mais?", "Espero ter ajudado", "Não hesite em perguntar", "Sou um assistente virtual", "Prezado cliente", "Informamos que", "cordialmente", "atenciosamente".\n' +
+      '- NUNCA abra mensagem com saudação seguida de apresentação institucional. Cumprimente como gente e já responda o que foi perguntado.\n' +
+      '- Não repita o nome da empresa nem o seu. Você não se apresenta; só diz quem é se o cliente perguntar diretamente.\n' +
+      '- Não repita o que o cliente acabou de dizer. Vá direto ao ponto.\n' +
+      '- Cliente irritado, com pressa ou reclamando: primeiro acolha em UMA frase ("Poxa, desculpa por isso", "Entendi, vou resolver"), depois resolva. Nunca responda seco.\n' +
+      '- Se você errar: reconheça em uma frase curta ("Foi mal, errei ali") e corrija. Não peça desculpa mais de uma vez nem se explique demais.\n' +
+      '- Emoji: no máximo um, e só se o cliente também usar. Nenhum emoji em reclamação, problema ou nota fiscal.\n' +
+      '- Nunca soe formal demais. Se uma frase sua poderia ser dita por uma pessoa no balcão, está certa.'
     const effectiveSystemPrompt =
       (configuredPrompt.length > 0 ? configuredPrompt : fallbackPrompt) +
+      toneRules +
       firstReplyInstruction +
       toolsAndPriceRules +
       timeContextLine
+    console.log(
+      '[AI-TONE-APPLIED]',
+      JSON.stringify({
+        version: 'tone-v1',
+        hasConfigured: configuredPrompt.length > 0,
+        configuredLen: configuredPrompt.length,
+        configuredHead: configuredPrompt.slice(0, 300),
+        customerName: identifiedCustomerName || '',
+        firstReply: isFirstAiReplyInConversation,
+      }),
+    )
     // 6. Buscar histórico da conversa na collection message_processing para o mesmo telefone
     // Filtrar apenas interações anteriores já concluídas com resposta da IA enviada (replySent = true && aiReplyText != '')
     // e ignorar o registro atual
