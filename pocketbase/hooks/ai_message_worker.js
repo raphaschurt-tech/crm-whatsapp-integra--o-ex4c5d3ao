@@ -807,17 +807,6 @@ onRecordAfterCreateSuccess((e) => {
         firstReply: isFirstAiReplyInConversation,
       }),
     )
-    console.log(
-      '[AI-HISTORY-DEBUG]',
-      JSON.stringify({
-        phone: maskedPhone,
-        historyRecords: (historyRecords || []).length,
-        historyTurns: chatMessages.length - 2,
-        horasDesdeUltimaResposta: horasDesdeUltimaResposta,
-        primeiraResposta: isFirstAiReplyInConversation,
-        nomeCliente: identifiedCustomerName || '',
-      }),
-    )
     // 6. Buscar histórico da conversa na collection message_processing para o mesmo telefone
     // Filtrar apenas interações anteriores já concluídas com resposta da IA enviada (replySent = true && aiReplyText != '')
     // e ignorar o registro atual
@@ -867,6 +856,17 @@ onRecordAfterCreateSuccess((e) => {
         historyTurnsCount++
       }
     }
+    console.log(
+      '[AI-HISTORY-DEBUG]',
+      JSON.stringify({
+        phone: maskedPhone,
+        historyRecords: (historyRecords || []).length,
+        historyTurns: chatMessages.length - 1,
+        horasDesdeUltimaResposta: horasDesdeUltimaResposta,
+        primeiraResposta: isFirstAiReplyInConversation,
+        nomeCliente: identifiedCustomerName || '',
+      }),
+    )
     // Mensagem atual do usuário como último turno
     chatMessages.push({ role: 'user', content: incomingText })
     // ==========================================
