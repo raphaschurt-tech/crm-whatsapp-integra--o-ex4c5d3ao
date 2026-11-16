@@ -225,6 +225,44 @@ onRecordAfterCreateSuccess((e) => {
       }),
     )
 
+    // ---------- Vínculo para o comando /r (dono responde -> IA reformula -> cliente) ----------
+    // Marca vínculos anteriores do dono como fechados e grava o atual.
+    try {
+      const antigos = $app.findRecordsByFilter(
+        'escalation_outbox',
+        'owner_phone = {:o} && status = {:s}',
+        '-created',
+        50,
+        0,
+        { o: '5511947518805', s: 'aguardando' },
+      )
+      for (let oi = 0; oi < antigos.length; oi++) {
+        try {
+          antigos[oi].set('status', 'substituido')
+          $app.save(antigos[oi])
+        } catch (_) {}
+      }
+      const outCol = $app.findCollectionByNameOrId('escalation_outbox')
+      const novoOut = new Record(outCol)
+      novoOut.set('owner_phone', '5511947518805')
+      novoOut.set('client_phone', phone)
+      novoOut.set('cliente_nome', customerName || '')
+      novoOut.set('motivo', reasonKey)
+      novoOut.set('assunto', subject)
+      novoOut.set('status', 'aguardando')
+      $app.save(novoOut)
+      console.log(
+        '[ESCALATION-OUTBOX-SAVED]',
+        JSON.stringify({
+          clientId: novoOut.id,
+          cliente: phone.replace(/\d(?=\d{2})/g, '*'),
+          motivo: reasonKey,
+        }),
+      )
+    } catch (outboxErr) {
+      console.log('[ESCALATION-OUTBOX-ERR]', String(outboxErr).slice(0, 200))
+    )
+
     // ---------- Z-API: credenciais de settings ----------
     let zapiCfg = null
     try {
@@ -547,6 +585,39 @@ onRecordAfterUpdateSuccess((e) => {
         assunto: subject,
       }),
     )
+
+    // ---------- Vínculo para o comando /r (dono responde -> IA reformula -> cliente) ----------
+    try {
+      const antigosUpd = $app.findRecordsByFilter(
+        'escalation_outbox',
+        'owner_phone = {:o} && status = {:s}',
+        '-created',
+        50,
+        0,
+        { o: '5511947518805', s: 'aguardando' },
+      )
+      for (let oi2 = 0; oi2 < antigosUpd.length; oi2++) {
+        try {
+          antigosUpd[oi2].set('status', 'substituido')
+          $app.save(antigosUpd[oi2])
+        } catch (_) {}
+      }
+      const outColU = $app.findCollectionByNameOrId('escalation_outbox')
+      const novoOutU = new Record(outColU)
+      novoOutU.set('owner_phone', '5511947518805')
+      novoOutU.set('client_phone', phone)
+      novoOutU.set('cliente_nome', customerName || '')
+      novoOutU.set('motivo', reasonKey)
+      novoOutU.set('assunto', subject)
+      novoOutU.set('status', 'aguardando')
+      $app.save(novoOutU)
+      console.log(
+        '[ESCALATION-OUTBOX-SAVED]',
+        JSON.stringify({ clientId: novoOutU.id, motivo: reasonKey, origem: 'update' }),
+      )
+    } catch (outboxErrU) {
+      console.log('[ESCALATION-OUTBOX-ERR]', String(outboxErrU).slice(0, 200))
+    }
 
     // ---------- Z-API: credenciais de settings ----------
     let zapiCfg = null

@@ -1,4 +1,7 @@
 // Rota POST explícita no caminho principal do webhook do WhatsApp (Z-API)
+// Telefone do dono: destino dos avisos de escalada e origem do comando /r
+const OWNER_PHONE = '5511947518805'
+
 routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
   let rawBody = e.requestInfo().body
   let body = {}
@@ -1991,6 +1994,196 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
         }
       }
       return e.json(200, { status: 'human_mode_deactivated' })
+    }
+
+    // ==========================================
+    // /r — RESPOSTA DO ATENDENTE PELO AVISO DE ESCALADA
+    // ==========================================
+    // O dono recebe o aviso "🔔 ESCALADA — Cliente X (...)" no WhatsApp dele.
+    // Quando ele responde NA CONVERSA DO AVISO, esta mensagem chega aqui como fromMe=true
+    // e normalizedPhone = telefone do próprio dono (não do cliente).
+    // Regra: reformula com a IA (só o tom, nunca o conteúdo) e envia ao CLIENTE real.
+    // A resposta do dono NUNCA vai crua: só a versão reformulada.
+    if (normalizedPhone && normalizedPhone === OWNER_PHONE && rawCmdText.length > 0) {
+      // Ignora avisos do próprio sistema e comandos
+      const ehAvisoDoSistema =
+        rawCmdText.indexOf('ESCALADA') !== -1 ||
+        rawCmdText.indexOf('🔔') !== -1 ||
+        lowerCmdText.indexOf('/a') === 0 ||
+        lowerCmdText.indexOf('/ia') === 0 ||
+        lowerCmdText.indexOf('/atendente') === 0 ||
+        lowerCmdText.indexOf('/r') === 0
+      if (!ehAvisoDoSistema) {
+        let destino = null
+        try {
+          // Busca o vínculo mais recente ainda aberto para o dono.
+          // Ordem por -updated (o vínculo é renovado a cada aviso).
+          const outs = $app.findRecordsByFilter(
+            'escalation_outbox',
+            'owner_phone = {:o} && status = {:s}',
+            '-updated',
+            1,
+            0,
+            { o: OWNER_PHONE, s: 'aguardando' },
+          )
+          if (outs && outs.length > 0) destino = outs[0]
+        } catch (_) {}
+
+        if (destino) {
+          const clientePhone = String(destino.getString('client_phone') || '').trim()
+          const clienteNome = String(destino.getString('cliente_nome') || '').trim()
+          // Se o dono quiser responder ao próprio cliente de teste, o vínculo aponta para ele mesmo.
+          if (clientePhone) {
+            let reformulado = ''
+            let usouIA = false
+            try {
+              const openaiKeyR = validConfigRec
+                ? String(validConfigRec.get('openai_api_key') || '')
+                : ''
+              if (openaiKeyR) {
+                const instrucaoR = [
+                  'Você reescreve a mensagem de um atendente da RPA AUTO PARTS antes de ela ir para o cliente no WhatsApp.',
+                  '',
+                  'REGRA DE OURO: você pode mudar o TOM, nunca o CONTEÚDO.',
+                  '',
+                  'PROIBIDO acrescentar informação que não esteja no texto original: preço, prazo, data, desconto, produto, estoque, quantidade.',
+                  'PROIBIDO acrescentar AÇÃO ou COMPROMISSO que o atendente não assumiu. Exemplos de erro grave:',
+                  '  - original "não sei ainda" -> ERRADO escrever "vou verificar e te falo".',
+                  '  - original "vou ver com o chefe" -> ERRADO escrever "já te retorno hoje".',
+                  '  - original "essa peça acabou" -> ERRADO escrever "posso encomendar para você".',
+                  'PROIBIDO acrescentar palavra solta no fim ("por favor", "ok", "combinado") se não estiver no original.',
+                  'PROIBIDO usar emoji.',
+                  '',
+                  'O QUE VOCÊ DEVE FAZER: deixar a mensagem CORDIAL e acolhedora usando apenas palavras de cortesia — "claro", "sem problema", "com certeza", "desculpe", "fico feliz em ajudar". Cortesia é forma, não é fato.',
+                  '',
+                  'Se o original já é cordial, mexa o mínimo possível. Se o original é seco, aqueça só o tratamento.',
+                  'Se o original não responde a pergunta do cliente, sua versão também não responde — não invente resposta.',
+                  '',
+                  'Nunca use: "Como posso ajudar?", "estou à disposição", "é só avisar", "prezado cliente", "informamos que".',
+                  '',
+                  'Responda SOMENTE com a mensagem final. Sem aspas, sem explicação, sem rótulo.',
+                ].join('\n')
+                const resR = $http.send({
+                  url: 'https://api.openai.com/v1/chat/completions',
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: 'Bearer ' + openaiKeyR,
+                  },
+                  body: JSON.stringify({
+                    model: 'gpt-6.1-terra',
+                    messages: [
+                      { role: 'system', content: instrucaoR },
+                      { role: 'user', content: rawCmdText },
+                    ],
+                    max_completion_tokens: 300,
+                    reasoning_effort: 'none',
+                  }),
+                  timeout: 30,
+                })
+                if (resR.statusCode >= 200 && resR.statusCode < 300) {
+                  const outR =
+                    resR.json &&
+                    resR.json.choices &&
+                    resR.json.choices[0] &&
+                    resR.json.choices[0].message
+                      ? String(resR.json.choices[0].message.content || '').trim()
+                      : ''
+                  if (outR) {
+                    reformulado = outR
+                    usouIA = true
+                  }
+                } else {
+                  console.log(
+                    '[AI-REWRITE-ERR]',
+                    JSON.stringify({
+                      status: resR.statusCode,
+                      body: String(resR.body || '').slice(0, 200),
+                    }),
+                  )
+                }
+              }
+            } catch (rewriteErr) {
+              console.log('[AI-REWRITE-EXC]', String(rewriteErr).slice(0, 200))
+            }
+
+            if (reformulado) {
+              // Envia ao cliente pelo Z-API
+              let enviou = false
+              let zapiStatus = 0
+              try {
+                const inst = String(validConfigRec.get('zapi_instance_id') || '')
+                const tok = String(validConfigRec.get('zapi_token') || '')
+                const clTok = String(validConfigRec.get('zapi_client_token') || '')
+                if (inst && tok && clTok) {
+                  const resSend = $http.send({
+                    url:
+                      'https://api.z-api.io/instances/' +
+                      encodeURIComponent(inst) +
+                      '/token/' +
+                      encodeURIComponent(tok) +
+                      '/send-text',
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Client-Token': clTok },
+                    body: JSON.stringify({ phone: clientePhone, message: reformulado }),
+                    timeout: 20,
+                  })
+                  zapiStatus = resSend.statusCode
+                  enviou = zapiStatus >= 200 && zapiStatus < 300
+                }
+              } catch (sendErr) {
+                console.log('[AI-REWRITE-SEND-ERR]', String(sendErr).slice(0, 200))
+              }
+
+              // Marca o vínculo como usado
+              try {
+                destino.set('status', enviou ? 'respondido' : 'falha_envio')
+                $app.save(destino)
+              } catch (_) {}
+
+              console.log(
+                '[AI-REWRITE-SENT]',
+                JSON.stringify({
+                  original: rawCmdText.slice(0, 200),
+                  reformulado: reformulado.slice(0, 200),
+                  cliente: clientePhone.slice(0, 4) + '****' + clientePhone.slice(-2),
+                  clienteNome: clienteNome,
+                  usouIA: usouIA,
+                  enviado: enviou,
+                  zapiStatus: zapiStatus,
+                }),
+              )
+              return e.json(200, { status: enviou ? 'rewrite_sent' : 'rewrite_send_failed' })
+            }
+
+            // IA falhou: não envia o texto cru. Avisa o dono.
+            try {
+              const inst2 = String(validConfigRec.get('zapi_instance_id') || '')
+              const tok2 = String(validConfigRec.get('zapi_token') || '')
+              const clTok2 = String(validConfigRec.get('zapi_client_token') || '')
+              if (inst2 && tok2 && clTok2) {
+                $http.send({
+                  url:
+                    'https://api.z-api.io/instances/' +
+                    encodeURIComponent(inst2) +
+                    '/token/' +
+                    encodeURIComponent(tok2) +
+                    '/send-text',
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'Client-Token': clTok2 },
+                  body: JSON.stringify({
+                    phone: OWNER_PHONE,
+                    message:
+                      '⚠️ Não consegui reformular sua resposta agora, então NÃO enviei ao cliente. Tente de novo em instantes.',
+                  }),
+                  timeout: 20,
+                })
+              }
+            } catch (_) {}
+            return e.json(200, { status: 'rewrite_failed_not_sent' })
+          }
+        }
+      }
     }
 
     return e.json(200, { status: 'ignored_from_me' })
