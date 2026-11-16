@@ -133,7 +133,7 @@ onRecordAfterCreateSuccess((e) => {
       const outs = $app.findRecordsByFilter(
         'escalation_outbox',
         'owner_phone = {:o} && status = {:s}',
-        '-updated',
+        '-created',
         1,
         0,
         { o: OWNER_PHONE, s: 'aguardando' },
