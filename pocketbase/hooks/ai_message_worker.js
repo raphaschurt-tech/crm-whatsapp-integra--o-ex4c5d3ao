@@ -2213,10 +2213,11 @@ onRecordAfterCreateSuccess((e) => {
                 tools: availableTools,
                 tool_choice: currentToolChoice,
               },
-              // Modelos GPT-6 / GPT-5.6 recusam max_tokens e temperature (HTTP 400).
-              // Para eles só max_completion_tokens é aceito; os antigos mantêm o comportamento atual.
+              // Modelos GPT-6 / GPT-5.6 recusam max_tokens e temperature (HTTP 400) e,
+              // em /v1/chat/completions, recusam function tools com reasoning ativo:
+              // exigem reasoning_effort='none' junto das ferramentas.
               /^gpt-(6|5\.6)/.test(usedModel)
-                ? { max_completion_tokens: 450 }
+                ? { max_completion_tokens: 450, reasoning_effort: 'none' }
                 : { max_tokens: 450, temperature: 0.2 },
             ),
           ),
