@@ -161,6 +161,25 @@ routerAdd('POST', '/backend/v1/ai/test-escalation-notify', (e) => {
       }),
     )
 
+    // ---------- Vínculo para o comando /r (rota de teste) ----------
+    try {
+      const outColT = $app.findCollectionByNameOrId('escalation_outbox')
+      const novoOutT = new Record(outColT)
+      novoOutT.set('owner_phone', '5511947518805')
+      novoOutT.set('client_phone', phone)
+      novoOutT.set('cliente_nome', customerName || '')
+      novoOutT.set('motivo', reason)
+      novoOutT.set('assunto', subject)
+      novoOutT.set('status', 'aguardando')
+      $app.save(novoOutT)
+      console.log(
+        '[ESCALATION-OUTBOX-SAVED]',
+        JSON.stringify({ origem: 'rota_teste', clientId: novoOutT.id }),
+      )
+    } catch (outTErr) {
+      console.log('[ESCALATION-OUTBOX-ERR]', String(outTErr).slice(0, 200))
+    }
+
     // ---------- Z-API: credenciais de settings ----------
     let zapiCfg = null
     try {
