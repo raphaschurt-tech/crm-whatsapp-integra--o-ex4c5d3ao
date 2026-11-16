@@ -2205,14 +2205,21 @@ onRecordAfterCreateSuccess((e) => {
             'Content-Type': 'application/json',
             Authorization: 'Bearer ' + openaiKey,
           },
-          body: JSON.stringify({
-            model: usedModel,
-            messages: currentMessages,
-            tools: availableTools,
-            tool_choice: currentToolChoice,
-            max_tokens: 450,
-            temperature: 0.2,
-          }),
+          body: JSON.stringify(
+            Object.assign(
+              {
+                model: usedModel,
+                messages: currentMessages,
+                tools: availableTools,
+                tool_choice: currentToolChoice,
+              },
+              // Modelos GPT-6 / GPT-5.6 recusam max_tokens e temperature (HTTP 400).
+              // Para eles só max_completion_tokens é aceito; os antigos mantêm o comportamento atual.
+              /^gpt-(6|5\.6)/.test(usedModel)
+                ? { max_completion_tokens: 450 }
+                : { max_tokens: 450, temperature: 0.2 },
+            ),
+          ),
           timeout: 20,
         })
         if (openAiRes.statusCode < 200 || openAiRes.statusCode >= 300) {
