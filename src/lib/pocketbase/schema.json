@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-16T16:50:48.798Z",
+  "generatedAt": "2026-11-16T16:52:23.300Z",
   "collections": [
     {
       "name": "users",
@@ -954,6 +954,12 @@
         {
           "name": "ai_blocked_families",
           "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "webhook_secret",
+          "type": "text",
           "required": false,
           "system": false
         }
