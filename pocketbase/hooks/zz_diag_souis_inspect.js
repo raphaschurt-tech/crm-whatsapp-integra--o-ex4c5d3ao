@@ -72,7 +72,7 @@ routerAdd('GET', '/backend/v1/souis/inspect', (e) => {
       })
     }
     const js = res.json || {}
-    rows = js.produtos || js.items || js.data || (Array.isArray(js) ? js : [])
+    rows = js.rows || js.produtos || js.items || js.data || (Array.isArray(js) ? js : [])
   } catch (httpErr) {
     return e.json(200, { ok: false, error: String(httpErr) })
   }
