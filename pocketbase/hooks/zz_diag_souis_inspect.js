@@ -9,11 +9,28 @@ routerAdd('GET', '/backend/v1/souis/inspect', (e) => {
 
   let url = ''
   let token = ''
+  let fonte = ''
   try {
     url = String($os.getenv('SOIS_BRIDGE_URL') || '')
     token = String($os.getenv('SOIS_BRIDGE_TOKEN') || '')
-  } catch (envErr) {
-    return e.json(500, { ok: false, error: String(envErr) })
+    fonte = 'os.getenv'
+  } catch (_) {}
+  if (!url || !token) {
+    try {
+      url = String($secrets.get('SOIS_BRIDGE_URL') || '')
+      token = String($secrets.get('SOIS_BRIDGE_TOKEN') || '')
+      fonte = 'secrets.get'
+    } catch (_) {}
+  }
+  if (!url || !token) {
+    return e.json(200, {
+      ok: false,
+      error: 'credenciais ausentes',
+      urlLida: Boolean(url),
+      tokenLido: Boolean(token),
+      temOs: typeof $os !== 'undefined',
+      temSecrets: typeof $secrets !== 'undefined',
+    })
   }
   if (!url || !token) {
     return e.json(200, {
