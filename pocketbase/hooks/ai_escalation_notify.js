@@ -160,7 +160,14 @@ onRecordAfterCreateSuccess((e) => {
             if (parsed && typeof parsed === 'object') {
               txtFinal = String(parsed.message || parsed.text || parsed.body || '')
             }
-          } catch (_) {}
+          } catch (_) {
+            // JSON com aspas SIMPLES ({'message': 'As 2'}) — JSON.parse rejeita.
+            // Extrai o valor à mão antes de desistir.
+            const mMsg = String(txt).match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
+            if (mMsg && mMsg[1]) {
+              txtFinal = mMsg[1]
+            }
+          }
           // Remove restos de JSON que tenham escapado
           txtFinal = String(txtFinal)
             .replace(/^\s*\{\s*"?message"?\s*:\s*/i, '')
