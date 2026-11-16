@@ -814,7 +814,8 @@ onRecordAfterCreateSuccess((e) => {
       '6. MEIOS DE PAGAMENTO: Ao perguntarem sobre como pagar, formas de pagamento, parcelamento ou condições comerciais, responda com: "' +
       effectivePaymentMethods.replace(/"/g, "'") +
       '".\n' +
-      '7. REGRA DE NÃO AUTO-TRANSFERÊNCIA: Você NÃO deve transferir para atendimento humano apenas porque o cliente perguntou preço ou estoque. Responda com os dados das ferramentas e continue o atendimento normalmente. O marcador [TRANSFERIR-HUMANO] é estritamente reservado para a conclusão do fluxo de interesse de compra, pedido expresso de atendente pelo cliente, ou reclamações graves.'
+      '7. REGRA DE NÃO AUTO-TRANSFERÊNCIA: Você NÃO deve transferir para atendimento humano apenas porque o cliente perguntou preço ou estoque. Responda com os dados das ferramentas e continue o atendimento normalmente. O marcador [TRANSFERIR-HUMANO] é estritamente reservado para a conclusão do fluxo de interesse de compra, pedido expresso de atendente pelo cliente, ou reclamações graves. ' +
+      'Se a busca retornou produtos e você já informou nome, SKU, valor e disponibilidade, NUNCA transfira. Dúvida sobre ano/modelo, quantidade ou posição se resolve perguntando ao cliente, não transferindo. Só transfira quando: o cliente pedir explicitamente um atendente; for reclamação grave; ou a busca não retornar NADA e você já tiver perguntado peça e veículo. Transferir com o produto na mão é erro grave: o cliente perde tempo e o atendente recebe um caso já resolvido.'
     // Tom de voz humano — aplicado depois do prompt configurado para ter prioridade
     const toneRules =
       '\n\n[TOM DE VOZ — COMO FALAR COM O CLIENTE]\n' +
@@ -2582,23 +2583,100 @@ onRecordAfterCreateSuccess((e) => {
             newCtrl.set('paused_reason', transferReason)
             $app.save(newCtrl)
           }
-          // Montar pacote de handoff estruturado para o atendente
-          const handoffHelper =
-            (typeof globalThis !== 'undefined' &&
-              (globalThis.__aiHandoffContext || globalThis.__aiHandoff)) ||
-            null
-          let handoffPacket = null
-          if (handoffHelper && typeof handoffHelper.buildHandoffPacket === 'function') {
-            try {
-              handoffPacket = handoffHelper.buildHandoffPacket($app, phone, {
-                motivo: transferReason,
-                itens_interesse: interestDetails ? JSON.stringify(interestDetails) : '',
-                chat_context: aiReply,
-              })
-            } catch (hErr) {
-              console.log('[AI-HANDOFF-PACKET-BUILD-ERR]', hErr.message || String(hErr))
-            }
+          // Pacote de handoff montado INLINE: globalThis não é compartilhado entre
+          // callbacks no JSVM do Skip, então ler helper de outro arquivo sempre dá null.
+          let handoffPacket = {
+            telefone: String(phone || ''),
+            motivo: transferReason,
+            cliente: null,
+            resumo_sessao: null,
+            itens_interesse: interestDetails ? JSON.stringify(interestDetails) : '',
+            ultimo_orcamento: null,
+            ultimo_pedido: null,
+            resposta_ia: String(aiReply || '').slice(0, 500),
+            gerado_em: new Date().toISOString(),
           }
+          try {
+            const digitsP = String(phone || '').replace(/\D/g, '')
+            const semDdi =
+              digitsP.startsWith('55') && digitsP.length >= 12 ? digitsP.slice(2) : digitsP
+            // Cliente
+            try {
+              const foundCust = $app.findRecordsByFilter(
+                'customers',
+                'phone ~ {:p1} || phone ~ {:p2}',
+                '-created',
+                1,
+                0,
+                { p1: digitsP, p2: semDdi },
+              )
+              if (foundCust && foundCust.length > 0) {
+                const c = foundCust[0]
+                handoffPacket.cliente = {
+                  nome: String(c.getString('name') || '') || null,
+                  documento: String(c.getString('cnpj') || c.getString('cpf') || '') || null,
+                  pipeline_status: String(c.getString('pipeline_status') || '') || null,
+                }
+              }
+            } catch (_) {}
+            // Resumo da conversa
+            try {
+              const sums = $app.findRecordsByFilter(
+                'chat_summaries',
+                'canonical_phone = {:cp}',
+                '-created',
+                1,
+                0,
+                { cp: semDdi },
+              )
+              if (sums && sums.length > 0) {
+                handoffPacket.resumo_sessao = {
+                  ultima_mensagem: String(sums[0].getString('last_message_preview') || '') || null,
+                }
+              }
+            } catch (_) {}
+            // Último orçamento
+            try {
+              if (handoffPacket.cliente) {
+                const foundCust2 = $app.findRecordsByFilter(
+                  'customers',
+                  'phone ~ {:p1} || phone ~ {:p2}',
+                  '-created',
+                  1,
+                  0,
+                  { p1: digitsP, p2: semDdi },
+                )
+                if (foundCust2 && foundCust2.length > 0) {
+                  const quotes = $app.findRecordsByFilter(
+                    'quotes',
+                    'customer = {:cid}',
+                    '-created',
+                    1,
+                    0,
+                    { cid: foundCust2[0].id },
+                  )
+                  if (quotes && quotes.length > 0) {
+                    const q = quotes[0]
+                    handoffPacket.ultimo_orcamento = {
+                      numero: String(q.getString('number') || q.id || ''),
+                      status: String(q.getString('status') || ''),
+                    }
+                  }
+                }
+              }
+            } catch (_) {}
+          } catch (packetErr) {
+            console.log('[AI-HANDOFF-INLINE-ERR]', String(packetErr))
+          }
+          console.log(
+            '[AI-HANDOFF-PACKET]',
+            JSON.stringify({
+              phone: maskedPhone,
+              motivo: transferReason,
+              temCliente: Boolean(handoffPacket.cliente),
+              temResumo: Boolean(handoffPacket.resumo_sessao),
+            }),
+          )
           console.log(
             '[HUMAN-MODE-ON]',
             JSON.stringify({

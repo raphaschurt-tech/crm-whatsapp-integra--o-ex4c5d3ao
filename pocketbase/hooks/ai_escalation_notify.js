@@ -145,28 +145,31 @@ onRecordAfterCreateSuccess((e) => {
               } catch (_) {
                 txt = ''
               }
+            } else if (typeof rawVal === 'object') {
+              txt = JSON.stringify(rawVal)
             } else {
               txt = String(rawVal || '')
             }
           } catch (_) {
             txt = ''
           }
-          if (txt) {
-            try {
-              const parsedTxt = JSON.parse(txt)
-              if (parsedTxt && typeof parsedTxt === 'object') {
-                txt = String(parsedTxt.message || parsedTxt.text || parsedTxt.conversation || '')
-              } else if (typeof parsedTxt === 'string') {
-                txt = parsedTxt
-              }
-            } catch (_) {
-              // não é JSON — usa o texto cru
+          // O campo text é JSON: extrai sempre o conteúdo de .message
+          let txtFinal = txt
+          try {
+            const parsed = JSON.parse(String(txt))
+            if (parsed && typeof parsed === 'object') {
+              txtFinal = String(parsed.message || parsed.text || parsed.body || '')
             }
-          }
-          txt = txt
+          } catch (_) {}
+          // Remove restos de JSON que tenham escapado
+          txtFinal = String(txtFinal)
+            .replace(/^\s*\{\s*"?message"?\s*:\s*/i, '')
+            .replace(/\}\s*$/, '')
+            .replace(/^["']|["']$/g, '')
             .replace(/[\r\n]+/g, ' ')
             .replace(/\s+/g, ' ')
             .trim()
+          txt = txtFinal
           if (txt) {
             subject = txt.length > 80 ? txt.slice(0, 77) + '...' : txt
           }
@@ -441,15 +444,56 @@ onRecordAfterUpdateSuccess((e) => {
           { p: canonPhone },
         )
         if (lastMsgs && lastMsgs.length > 0) {
-          let txt = ''
+          // Valor bruto de webhook_received: campo JSON 'text' pode chegar como
+          // []byte ou objeto no Goja — String() direto destrói o JSON.
+          let textoBruto = ''
           try {
-            txt = String(lastMsgs[0].get('text') || '')
+            const rawVal = lastMsgs[0].get('text')
+            if (rawVal === null || rawVal === undefined) {
+              textoBruto = ''
+            } else if (typeof rawVal === 'string') {
+              textoBruto = rawVal
+            } else if (
+              Array.isArray(rawVal) &&
+              rawVal.length > 0 &&
+              typeof rawVal[0] === 'number'
+            ) {
+              let pct = ''
+              for (let bi = 0; bi < rawVal.length; bi++) {
+                const b = Number(rawVal[bi]) & 0xff
+                pct += '%' + (b < 16 ? '0' : '') + b.toString(16)
+              }
+              try {
+                textoBruto = decodeURIComponent(pct)
+              } catch (_) {
+                textoBruto = ''
+              }
+            } else if (typeof rawVal === 'object') {
+              textoBruto = JSON.stringify(rawVal)
+            } else {
+              textoBruto = String(rawVal || '')
+            }
           } catch (_) {
-            txt = ''
+            textoBruto = ''
           }
-          txt = txt.replace(/[[\]"]/g, ' ').trim()
-          if (txt) {
-            const clean = txt.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ')
+          // O campo text é JSON: extrai sempre o conteúdo de .message
+          let txtFinal = textoBruto
+          try {
+            const parsed = JSON.parse(String(textoBruto))
+            if (parsed && typeof parsed === 'object') {
+              txtFinal = String(parsed.message || parsed.text || parsed.body || '')
+            }
+          } catch (_) {}
+          // Remove restos de JSON que tenham escapado
+          txtFinal = String(txtFinal)
+            .replace(/^\s*\{\s*"?message"?\s*:\s*/i, '')
+            .replace(/\}\s*$/, '')
+            .replace(/^["']|["']$/g, '')
+            .replace(/[\r\n]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+          if (txtFinal) {
+            const clean = txtFinal
             subject = clean.length > 80 ? clean.slice(0, 77) + '...' : clean
           }
         }
