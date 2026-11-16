@@ -4,6 +4,48 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
   // Precisa ser declarado DENTRO do callback: o JSVM do Skip roda cada callback
   // em pool de VM separado e não enxerga declaração de topo (daria ReferenceError).
   const OWNER_PHONE = '5511947518805'
+
+  // ==========================================
+  // SEGURANÇA: só a Z-API pode chamar este endpoint
+  // ==========================================
+  // Antes desta checagem, qualquer pessoa que descobrisse a URL conseguia gravar
+  // mensagem falsa no histórico do CRM (comprovado em 16/11). A Z-API permite
+  // enviar um header fixo em todos os callbacks; o valor vive em settings.
+  // Se `webhook_secret` estiver vazio, a rota aceita (compatibilidade) mas avisa no log.
+  let segredoEsperado = ''
+  try {
+    const setRecsSec = $app.findRecordsByFilter('settings', 'id != ""', '-created', 1, 0)
+    if (setRecsSec && setRecsSec.length > 0) {
+      segredoEsperado = String(setRecsSec[0].getString('webhook_secret') || '').trim()
+    }
+  } catch (_) {}
+
+  if (!segredoEsperado) {
+    console.log(
+      '[WEBHOOK-SECURITY-WARN] webhook_secret vazio em settings: endpoint aceita qualquer origem',
+    )
+  } else {
+    let recebidoSec = ''
+    try {
+      const infoSec = e.requestInfo()
+      const hsSec = infoSec.headers || {}
+      recebidoSec = String(
+        hsSec['x-webhook-secret'] || hsSec['X-Webhook-Secret'] || hsSec['x-zapi-secret'] || '',
+      ).trim()
+    } catch (_) {}
+    if (recebidoSec !== segredoEsperado) {
+      console.log(
+        '[WEBHOOK-UNAUTHORIZED]',
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          motivo: 'secret_invalido_ou_ausente',
+          temHeader: Boolean(recebidoSec),
+        }),
+      )
+      return e.json(401, { status: 'unauthorized' })
+    }
+  }
+
   let rawBody = e.requestInfo().body
   let body = {}
 

@@ -1,8 +1,14 @@
 // Cron leve a cada 2 minutos para verificar encerramento automático de atendimentos humanos por inatividade.
 // PocketBase JSVM isola os escopos de cada callback, portanto toda lógica é autocontida aqui dentro.
+// DESATIVADO em 16/11/2026 — a pedido do dono, após o incidente de segurança.
+// Este backfill varria a coleção `webhook_received` inteira (11.666 registros) a cada
+// minuto enquanto a flag `chat_summaries_migrated` não fosse gravada, o que fazia
+// conversas antigas subirem para o topo do painel e reprocessava histórico sem parar.
+// O resumo das conversas continua sendo atualizado no fluxo normal de mensagem.
 cronAdd('backfill_chat_summaries_job', '*/1 * * * *', () => {
+  return
   try {
-    const s = $app.findFirstRecordByFilter('settings', "id != ''")
+    const s = app.findFirstRecordByFilter('settings', "id != ''")
     if (s && s.get('chat_summaries_migrated')) {
       return // Migração já concluída
     }
