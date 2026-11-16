@@ -1,8 +1,9 @@
 // Rota POST explícita no caminho principal do webhook do WhatsApp (Z-API)
-// Telefone do dono: destino dos avisos de escalada e origem do comando /r
-const OWNER_PHONE = '5511947518805'
-
 routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
+  // Telefone do dono: destino dos avisos de escalada e origem do comando /r.
+  // Precisa ser declarado DENTRO do callback: o JSVM do Skip roda cada callback
+  // em pool de VM separado e não enxerga declaração de topo (daria ReferenceError).
+  const OWNER_PHONE = '5511947518805'
   let rawBody = e.requestInfo().body
   let body = {}
 

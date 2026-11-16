@@ -261,7 +261,7 @@ onRecordAfterCreateSuccess((e) => {
       )
     } catch (outboxErr) {
       console.log('[ESCALATION-OUTBOX-ERR]', String(outboxErr).slice(0, 200))
-    )
+    }
 
     // ---------- Z-API: credenciais de settings ----------
     let zapiCfg = null
