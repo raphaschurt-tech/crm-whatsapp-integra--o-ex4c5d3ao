@@ -22,14 +22,29 @@ routerAdd('GET', '/backend/v1/souis/inspect', (e) => {
       fonte = 'secrets.get'
     } catch (_) {}
   }
+  // Mesmo fallback que o sync usa: settings.stock_api_url / stock_api_token
+  if (!url || !token) {
+    try {
+      const setting = $app.findFirstRecordByFilter('settings', "id != ''")
+      if (setting) {
+        if (!url) {
+          const rawUrl = setting.getString('stock_api_url')
+          if (rawUrl && rawUrl.indexOf('bridge') !== -1) url = String(rawUrl)
+        }
+        if (!token) {
+          const rawToken = setting.getString('stock_api_token')
+          if (rawToken) token = String(rawToken)
+        }
+        fonte = 'settings'
+      }
+    } catch (_) {}
+  }
   if (!url || !token) {
     return e.json(200, {
       ok: false,
       error: 'credenciais ausentes',
       urlLida: Boolean(url),
       tokenLido: Boolean(token),
-      temOs: typeof $os !== 'undefined',
-      temSecrets: typeof $secrets !== 'undefined',
     })
   }
   if (!url || !token) {
