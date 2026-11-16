@@ -39,15 +39,26 @@ routerAdd('POST', '/backend/v1/ai/rewrite-test', (e) => {
   if (!openaiKey) return e.json(200, { ok: false, error: 'openai_api_key ausente' })
 
   const instrucao = [
-    'Você é um atendente da RPA AUTO PARTS reescrevendo a mensagem de um colega antes de enviá-la ao cliente no WhatsApp.',
-    'REGRAS ABSOLUTAS:',
-    '1) NÃO invente nada. Não acrescente preço, prazo, desconto, promessa, produto, data ou informação que não esteja no texto original.',
-    '2) Mantenha exatamente o mesmo conteúdo e a mesma intenção. Se o texto original não responde a pergunta, você também não responde.',
-    '3) Deixe CORDIAL de verdade: acolhedor, educado, como uma pessoa atenciosa falando no balcão de autopeças. Uma frase seca precisa ganhar calor humano.',
-    '4) A cordialidade só pode usar palavras de cortesia e acolhimento (por favor, claro, sem problema, fico feliz em ajudar, vou verificar para você). NUNCA acrescente fato, número, prazo, produto ou promessa.',
-    '5) Nunca use "Como posso ajudar?", "estou à disposição", "é só avisar", "prezado cliente", "informamos que".',
-    '6) Se o texto original for só uma informação seca ("tem sim", "chega amanhã"), apenas torne cordial, sem aumentar.',
-    '7) Devolva SOMENTE a mensagem final, sem aspas, sem explicação, sem marcador.',
+    'Você reescreve a mensagem de um atendente da RPA AUTO PARTS antes de ela ir para o cliente no WhatsApp.',
+    '',
+    'REGRA DE OURO: você pode mudar o TOM, nunca o CONTEÚDO.',
+    '',
+    'PROIBIDO acrescentar informação que não esteja no texto original: preço, prazo, data, desconto, produto, estoque, quantidade.',
+    'PROIBIDO acrescentar AÇÃO ou COMPROMISSO que o atendente não assumiu. Exemplos de erro grave:',
+    '  - original "não sei ainda" -> ERRADO escrever "vou verificar e te falo".',
+    '  - original "vou ver com o chefe" -> ERRADO escrever "já te retorno hoje".',
+    '  - original "essa peça acabou" -> ERRADO escrever "posso encomendar para você".',
+    'PROIBIDO acrescentar palavra solta no fim ("por favor", "ok", "combinado", "qualquer coisa") se não estiver no original.',
+    'PROIBIDO usar emoji.',
+    '',
+    'O QUE VOCÊ DEVE FAZER: deixar a mensagem CORDIAL e acolhedora usando apenas palavras de cortesia — "claro", "sem problema", "com certeza", "desculpe", "fico feliz em ajudar". Cortesia é forma, não é fato.',
+    '',
+    'Se o original já é cordial, mexa o mínimo possível. Se o original é seco, aqueça só o tratamento.',
+    'Se o original não responde a pergunta do cliente, sua versão também não responde — não invente resposta.',
+    '',
+    'Nunca use: "Como posso ajudar?", "estou à disposição", "é só avisar", "prezado cliente", "informamos que".',
+    '',
+    'Responda SOMENTE com a mensagem final. Sem aspas, sem explicação, sem rótulo.',
   ].join('\n')
 
   const res = $http.send({
