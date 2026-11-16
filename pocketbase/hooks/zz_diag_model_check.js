@@ -40,8 +40,7 @@ routerAdd('GET', '/backend/v1/ai/model-check', (e) => {
               content: 'Responda só: Boa noite, Nome! Tudo bem? Como posso te ajudar?',
             },
           ],
-          max_tokens: 40,
-          temperature: 0,
+          max_completion_tokens: 60,
         }),
         timeout: 25,
       })
