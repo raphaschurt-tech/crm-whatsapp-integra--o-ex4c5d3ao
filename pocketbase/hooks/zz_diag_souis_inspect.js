@@ -10,12 +10,10 @@ routerAdd('GET', '/backend/v1/souis/inspect', (e) => {
   let url = ''
   let token = ''
   try {
-    const recs = $app.findRecordsByFilter('settings', 'id != ""', '-created', 1, 0)
-    const s = recs && recs.length ? recs[0] : null
-    url = s ? String(s.getString('sois_bridge_url') || '') : ''
-    token = s ? String(s.getString('sois_bridge_token') || '') : ''
-  } catch (err) {
-    return e.json(500, { ok: false, error: String(err) })
+    url = String($os.getenv('SOIS_BRIDGE_URL') || '')
+    token = String($os.getenv('SOIS_BRIDGE_TOKEN') || '')
+  } catch (envErr) {
+    return e.json(500, { ok: false, error: String(envErr) })
   }
   if (!url || !token) {
     return e.json(200, {
