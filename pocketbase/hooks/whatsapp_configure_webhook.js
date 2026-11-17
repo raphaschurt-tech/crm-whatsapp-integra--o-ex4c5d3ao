@@ -31,9 +31,13 @@ onBootstrap((e) => {
     const zapiInstance = validRec.getString('zapi_instance_id')
     const zapiToken = validRec.getString('zapi_token')
     const zapiClientToken = validRec.getString('zapi_client_token')
+    // A Z-API padrão não envia header customizado, então o segredo vai na query
+    // string da URL do webhook (o hook do webhook aceita x-webhook-secret OU ?secret=).
+    let whSecret = String(validRec.getString('webhook_secret') || '').trim()
 
     const internalWebhookUrl =
-      'https://crm-whatsapp-integracao-aee3e.shrd00.internal.goskip.dev/backend/v1/whatsapp/webhook'
+      'https://crm-whatsapp-integracao-aee3e.shrd00.internal.goskip.dev/backend/v1/whatsapp/webhook' +
+      (whSecret ? '?secret=' + encodeURIComponent(whSecret) : '')
 
     const headers = {
       'Content-Type': 'application/json',
@@ -177,9 +181,13 @@ routerAdd('POST', '/backend/v1/whatsapp/configure-webhook', (e) => {
   const zapiInstance = validConfigRec.getString('zapi_instance_id')
   const zapiToken = validConfigRec.getString('zapi_token')
   const zapiClientToken = validConfigRec.getString('zapi_client_token')
+  // Mesma via do bootstrap: segredo na query string, porque a Z-API padrão não
+  // envia header customizado nos webhooks.
+  let whSecret = String(validConfigRec.getString('webhook_secret') || '').trim()
 
   const internalWebhookUrl =
-    'https://crm-whatsapp-integracao-aee3e.shrd00.internal.goskip.dev/backend/v1/whatsapp/webhook'
+    'https://crm-whatsapp-integracao-aee3e.shrd00.internal.goskip.dev/backend/v1/whatsapp/webhook' +
+    (whSecret ? '?secret=' + encodeURIComponent(whSecret) : '')
 
   const headers = {
     'Content-Type': 'application/json',

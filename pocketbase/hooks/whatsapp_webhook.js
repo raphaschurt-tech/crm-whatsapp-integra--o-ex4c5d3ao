@@ -32,6 +32,31 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       recebidoSec = String(
         hsSec['x-webhook-secret'] || hsSec['X-Webhook-Secret'] || hsSec['x-zapi-secret'] || '',
       ).trim()
+      // A Z-API padrão NÃO envia header customizado nos webhooks (isso só existe no
+      // Omni Z-API, outro produto). Sem esta segunda via o segredo nunca chegaria e
+      // toda mensagem recebida viraria 401 — a IA ficaria muda. O segredo também é
+      // aceito na query string da própria URL do webhook (?secret=...), que o
+      // configure-webhook grava na Z-API.
+      if (!recebidoSec) {
+        const qSec = infoSec.query || {}
+        let qv = qSec['secret'] || qSec['s'] || ''
+        if (Array.isArray(qv)) {
+          const arr = qv
+          if (arr.length > 0 && typeof arr[0] === 'number') {
+            // campo json/bytes: decodifica os bytes como UTF-8
+            try {
+              recebidoSec = decodeURIComponent(
+                arr.map((b) => '%' + ('0' + (b & 0xff).toString(16)).slice(-2)).join(''),
+              ).trim()
+            } catch (_) {
+              recebidoSec = ''
+            }
+          } else {
+            qv = arr[0] || ''
+          }
+        }
+        if (!recebidoSec) recebidoSec = String(qv).trim()
+      }
     } catch (_) {}
     if (recebidoSec !== segredoEsperado) {
       console.log(
