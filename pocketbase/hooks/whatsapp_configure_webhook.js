@@ -232,6 +232,8 @@ routerAdd('POST', '/backend/v1/whatsapp/configure-webhook', (e) => {
         setReceivedRes.statusCode +
         ' Delivery: ' +
         setReceivedDeliveryRes.statusCode +
+        ' segredoNaUrl: ' +
+        String(Boolean(whSecret)) +
         ' Url: ' +
         maskedUrl,
     )
@@ -240,7 +242,10 @@ routerAdd('POST', '/backend/v1/whatsapp/configure-webhook', (e) => {
       return e.json(200, {
         success: true,
         statusCode: setReceivedRes.statusCode,
-        message: 'Webhook Z-API atualizado com sucesso no endereço interno',
+        segredoNaUrl: Boolean(whSecret),
+        message:
+          'Webhook Z-API atualizado com sucesso no endereço interno' +
+          (whSecret ? ' (com segredo na URL)' : ' (SEM segredo: settings.webhook_secret vazio)'),
       })
     } else {
       const respData = setReceivedRes.json || setReceivedRes.body || {}
