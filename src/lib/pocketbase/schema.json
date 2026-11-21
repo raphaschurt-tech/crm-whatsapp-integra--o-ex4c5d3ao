@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-21T17:59:35.226Z",
+  "generatedAt": "2026-11-21T20:26:08.509Z",
   "collections": [
     {
       "name": "users",
@@ -335,6 +335,12 @@
         },
         {
           "name": "souis_ie",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "whatsapp_phone",
           "type": "text",
           "required": false,
           "system": false

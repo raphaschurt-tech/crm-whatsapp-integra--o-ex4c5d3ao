@@ -97,14 +97,25 @@ onRecordCreateRequest((e) => {
     // REGRA DO DONO (21/11): mesmo telefone é duplicata SÓ quando o documento
     // não separa as duas pessoas. Telefone igual com CNPJ/CPF DIFERENTE é
     // permitido — costuma ser duas empresas do mesmo dono ou familiares.
+    // Telefone também pode ser compartilhado entre um contato do WhatsApp e o
+    // cadastro oficial do ERP: a fusão é feita por PATCH no cadastro oficial,
+    // que é o mesmo registro e não constitui duplicata.
     if (phoneCore) {
       const existingPhoneCore = getCorePhoneKey(existing.getString('phone'))
-      if (existingPhoneCore && existingPhoneCore === phoneCore) {
+      const existingWaCore = getCorePhoneKey(existing.getString('whatsapp_phone'))
+      const bateuTelefone = Boolean(
+        (existingPhoneCore && existingPhoneCore === phoneCore) ||
+        (existingWaCore && existingWaCore === phoneCore),
+      )
+      if (bateuTelefone) {
         const existingDoc =
           cleanDigits(existing.getString('cnpj')) || cleanDigits(existing.getString('cpf'))
         const meuDoc = cleanCnpj || cleanCpf
         const docsConflitam = Boolean(existingDoc && meuDoc && existingDoc !== meuDoc)
-        if (!docsConflitam) {
+        // Se EU tenho o codigo do ERP, este registro e o cadastro oficial:
+        // assume o numero em vez de ser barrado por um contato de WhatsApp.
+        const euSouOficial = Boolean(record.getString('souis_code'))
+        if (!docsConflitam && !euSouOficial) {
           throw new BadRequestError(
             `Já existe um cadastro com este telefone: ${existingName} (${existingCustomerType}) [id:${existing.id}]. Se for a mesma pessoa, edite o cadastro e marque também como ${entityLabel}.`,
           )
@@ -203,14 +214,22 @@ onRecordUpdateRequest((e) => {
 
     // 3. Validar telefone. Mesmo telefone só bloqueia quando o documento
     // não separa as pessoas (regra do dono, 21/11).
+    // O cadastro oficial do ERP (com souis_code) pode assumir um número que
+    // já pertence a um contato de WhatsApp — é fusão do mesmo cliente.
     if (phoneCore) {
       const existingPhoneCore = getCorePhoneKey(existing.getString('phone'))
-      if (existingPhoneCore && existingPhoneCore === phoneCore) {
+      const existingWaCore = getCorePhoneKey(existing.getString('whatsapp_phone'))
+      const bateuTelefone = Boolean(
+        (existingPhoneCore && existingPhoneCore === phoneCore) ||
+        (existingWaCore && existingWaCore === phoneCore),
+      )
+      if (bateuTelefone) {
         const existingDoc =
           cleanDigits(existing.getString('cnpj')) || cleanDigits(existing.getString('cpf'))
         const meuDoc = cleanCnpj || cleanCpf
         const docsConflitam = Boolean(existingDoc && meuDoc && existingDoc !== meuDoc)
-        if (!docsConflitam) {
+        const euSouOficial = Boolean(record.getString('souis_code'))
+        if (!docsConflitam && !euSouOficial) {
           throw new BadRequestError(
             `Já existe um cadastro com este telefone: ${existingName} (${existingCustomerType}) [id:${existing.id}]`,
           )
