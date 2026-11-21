@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-21T20:26:08.509Z",
+  "generatedAt": "2026-11-21T20:42:38.137Z",
   "collections": [
     {
       "name": "users",
@@ -341,6 +341,12 @@
         },
         {
           "name": "whatsapp_phone",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "phones_extra",
           "type": "text",
           "required": false,
           "system": false
