@@ -84,6 +84,7 @@ cronAdd('whatsapp-contacts-hourly-sync', '0 * * * *', () => {
   let page = 1
   let totalFetched = 0
   let importedCount = 0
+  let updatedCount = 0
   let ignoredCount = 0
   let hasMore = true
   const maxPages = 200
@@ -228,9 +229,14 @@ cronAdd('whatsapp-contacts-hourly-sync', '0 * * * *', () => {
 
       if (!existingRec) {
         // Criar novo cliente SEM pipeline_status (vazio) — aparece em /clientes mas não entra no Pipeline
+        // REGRA DE NOMES (21/11): o nome do WhatsApp vive em contact_name.
+        // O campo 'name' é o nome do DOCUMENTO (razão social / nome civil) e é o que
+        // vai para nota fiscal, orçamento e OS. Para um contato que ainda não tem
+        // cadastro no ERP, o name recebe o nome do WhatsApp como valor provisório.
         try {
           const newCust = new Record(custCol)
           newCust.set('name', resolvedName)
+          newCust.set('contact_name', resolvedName)
           newCust.set('phone', normalizedPhone)
           newCust.set('type', 'PF')
           newCust.set('lead_source', 'whatsapp')
@@ -251,8 +257,41 @@ cronAdd('whatsapp-contacts-hourly-sync', '0 * * * *', () => {
           ignoredCount++
         }
       } else {
-        // Na rotina automática (cron 1h), criar apenas contatos novos — sem atualizar existentes (sem spam)
-        ignoredCount++
+        // Cliente já existe. O nome do WhatsApp é atualizado SEMPRE em contact_name,
+        // porque ele muda no telefone e o CRM precisa acompanhar.
+        // O campo 'name' só é atualizado quando o cadastro ainda NÃO veio do ERP
+        // (sem souis_code): nesse caso ele é um contato de WhatsApp e o nome provisório
+        // pode acompanhar. Com souis_code, o name é o nome do documento e NÃO se mexe.
+        try {
+          const existingName = String(existingRec.getString('contact_name') || '')
+          const temSouis = String(existingRec.getString('souis_code') || '')
+          let mudou = false
+
+          if (existingName !== resolvedName) {
+            existingRec.set('contact_name', resolvedName)
+            mudou = true
+          }
+          if (!temSouis && String(existingRec.getString('name') || '') !== resolvedName) {
+            existingRec.set('name', resolvedName)
+            mudou = true
+          }
+
+          if (mudou) {
+            $app.save(existingRec)
+            updatedCount++
+          } else {
+            ignoredCount++
+          }
+        } catch (updErr) {
+          console.log(
+            '[SYNC-CONTACTS-CRON-UPDATE-ERR]',
+            JSON.stringify({
+              phone: normalizedPhone,
+              error: updErr.message || String(updErr),
+            }),
+          )
+          ignoredCount++
+        }
       }
     }
 
@@ -268,6 +307,7 @@ cronAdd('whatsapp-contacts-hourly-sync', '0 * * * *', () => {
     JSON.stringify({
       timestamp: new Date().toISOString(),
       imported: importedCount,
+      updated: updatedCount,
       ignored: ignoredCount,
       totalFetched: totalFetched,
     }),
