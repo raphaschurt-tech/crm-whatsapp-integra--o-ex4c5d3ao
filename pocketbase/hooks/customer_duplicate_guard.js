@@ -115,10 +115,44 @@ onRecordCreateRequest((e) => {
         // Se EU tenho o codigo do ERP, este registro e o cadastro oficial:
         // assume o numero em vez de ser barrado por um contato de WhatsApp.
         const euSouOficial = Boolean(record.getString('souis_code'))
+        // Se o registro ja tem codigo do ERP, este numero veio junto com o
+        // cadastro oficial — nao e duplicata, e o mesmo cliente.
         if (!docsConflitam && !euSouOficial) {
           throw new BadRequestError(
             `Já existe um cadastro com este telefone: ${existingName} (${existingCustomerType}) [id:${existing.id}]. Se for a mesma pessoa, edite o cadastro e marque também como ${entityLabel}.`,
           )
+        }
+      }
+    }
+
+    // 4. Números extras (phones_extra): um mesmo numero nao pode estar em
+    // dois clientes diferentes. Só bloqueia quando o documento separa.
+    const meusExtras = String(record.getString('phones_extra') || '')
+      .split(';')
+      .map(function (x) {
+        return getCorePhoneKey(x)
+      })
+      .filter(function (x) {
+        return Boolean(x)
+      })
+    for (let j = 0; j < meusExtras.length; j++) {
+      const alvoExtra = meusExtras[j]
+      const exExtra = String(existing.getString('phones_extra') || '')
+        .split(';')
+        .map(function (x) {
+          return getCorePhoneKey(x)
+        })
+      for (let k = 0; k < exExtra.length; k++) {
+        if (exExtra[k] && exExtra[k] === alvoExtra) {
+          const existingDoc =
+            cleanDigits(existing.getString('cnpj')) || cleanDigits(existing.getString('cpf'))
+          const meuDoc = cleanCnpj || cleanCpf
+          const conflitam = Boolean(existingDoc && meuDoc && existingDoc !== meuDoc)
+          if (!conflitam) {
+            throw new BadRequestError(
+              `O número ${alvoExtra} já está em outro cadastro: ${existingName} [id:${existing.id}]`,
+            )
+          }
         }
       }
     }
