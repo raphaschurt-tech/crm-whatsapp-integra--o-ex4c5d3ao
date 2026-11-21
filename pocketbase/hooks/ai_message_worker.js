@@ -865,7 +865,9 @@ onRecordAfterCreateSuccess((e) => {
       ? !String(cadastroRec.getString('cpf') || '').trim() &&
         !String(cadastroRec.getString('cnpj') || '').trim()
       : true
-    const clienteSemEmail = cadastroRec ? !String(cadastroRec.getString('email') || '').trim() : true
+    const clienteSemEmail = cadastroRec
+      ? !String(cadastroRec.getString('email') || '').trim()
+      : true
     const clienteSemEndereco = cadastroRec
       ? !String(cadastroRec.getString('address_street') || '').trim()
       : true
@@ -893,6 +895,7 @@ onRecordAfterCreateSuccess((e) => {
         (nomeProvisorio
           ? 'O nome dele ainda é o número do telefone: descubra o nome na primeira oportunidade natural, sem parecer cadastro.'
           : 'O nome dele já é conhecido: use o primeiro nome.')
+    }
 
     const effectiveSystemPrompt =
       toneRules +
