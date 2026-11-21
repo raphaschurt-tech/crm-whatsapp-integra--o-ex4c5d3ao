@@ -52,6 +52,16 @@ export default function CustomerForm() {
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
   const [company, setCompany] = useState('')
+  const [addressStreet, setAddressStreet] = useState('')
+  const [addressNumber, setAddressNumber] = useState('')
+  const [addressComplement, setAddressComplement] = useState('')
+  const [addressNeighborhood, setAddressNeighborhood] = useState('')
+  const [addressCity, setAddressCity] = useState('')
+  const [addressState, setAddressState] = useState('')
+  const [addressZip, setAddressZip] = useState('')
+  const [birthDay, setBirthDay] = useState('')
+  const [birthMonth, setBirthMonth] = useState('')
+  const [souisCode, setSouisCode] = useState('')
   const [documentInput, setDocumentInput] = useState('')
   const [detectedDocType, setDetectedDocType] = useState<'CPF' | 'CNPJ' | 'UNKNOWN'>('UNKNOWN')
   const [leadSource, setLeadSource] = useState<LeadSource>('other')
@@ -85,6 +95,16 @@ export default function CustomerForm() {
           setEmail(c.email || '')
           setCompany(c.company || '')
           setNotes(c.notes || '')
+          setAddressStreet(c.address_street || '')
+          setAddressNumber(c.address_number || '')
+          setAddressComplement(c.address_complement || '')
+          setAddressNeighborhood(c.address_neighborhood || '')
+          setAddressCity(c.address_city || '')
+          setAddressState(c.address_state || '')
+          setAddressZip(c.address_zip || '')
+          setBirthDay(c.birth_day ? String(c.birth_day) : '')
+          setBirthMonth(c.birth_month ? String(c.birth_month) : '')
+          setSouisCode(c.souis_code || '')
 
           const rawType = (c.customer_type || '').toLowerCase()
           if (rawType === 'fornecedor') {
@@ -303,6 +323,16 @@ export default function CustomerForm() {
         email,
         company,
         notes,
+        address_street: addressStreet.trim() || undefined,
+        address_number: addressNumber.trim() || undefined,
+        address_complement: addressComplement.trim() || undefined,
+        address_neighborhood: addressNeighborhood.trim() || undefined,
+        address_city: addressCity.trim() || undefined,
+        address_state: addressState.trim() || undefined,
+        address_zip: addressZip.trim() || undefined,
+        birth_day: birthDay ? Number(birthDay) : undefined,
+        birth_month: birthMonth ? Number(birthMonth) : undefined,
+        souis_code: souisCode.trim() || undefined,
         type: isCnpj ? 'PJ' : 'PF',
         customer_type: customerType,
         roles,
@@ -732,6 +762,142 @@ export default function CustomerForm() {
               }}
               placeholder="carlos@empresa.com"
             />
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 p-4 space-y-4">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-800">Endereço</h3>
+            <span className="text-xs text-slate-500">usado na nota fiscal e na OS</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-1.5 md:col-span-2">
+              <Label>Logradouro</Label>
+              <Input
+                value={addressStreet}
+                onChange={(e) => {
+                  setAddressStreet(e.target.value)
+                  markDirty(true)
+                }}
+                placeholder="Rua, Avenida..."
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Número</Label>
+              <Input
+                value={addressNumber}
+                onChange={(e) => {
+                  setAddressNumber(e.target.value)
+                  markDirty(true)
+                }}
+                placeholder="123"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <Label>Bairro</Label>
+              <Input
+                value={addressNeighborhood}
+                onChange={(e) => {
+                  setAddressNeighborhood(e.target.value)
+                  markDirty(true)
+                }}
+                placeholder="Centro"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>CEP</Label>
+              <Input
+                value={addressZip}
+                onChange={(e) => {
+                  setAddressZip(e.target.value)
+                  markDirty(true)
+                }}
+                placeholder="00000-000"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Complemento</Label>
+              <Input
+                value={addressComplement}
+                onChange={(e) => {
+                  setAddressComplement(e.target.value)
+                  markDirty(true)
+                }}
+                placeholder="Apto, sala..."
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-1.5 md:col-span-2">
+              <Label>Cidade</Label>
+              <Input
+                value={addressCity}
+                onChange={(e) => {
+                  setAddressCity(e.target.value)
+                  markDirty(true)
+                }}
+                placeholder="São Paulo"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>UF</Label>
+              <Input
+                value={addressState}
+                onChange={(e) => {
+                  setAddressState(e.target.value.toUpperCase().slice(0, 2))
+                  markDirty(true)
+                }}
+                placeholder="SP"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 p-4 space-y-4">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-800">Dados extra</h3>
+            <span className="text-xs text-slate-500">aniversário e código no ERP</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <Label>Dia do aniversário</Label>
+              <Input
+                value={birthDay}
+                onChange={(e) => {
+                  setBirthDay(e.target.value.replace(/\\D/g, '').slice(0, 2))
+                  markDirty(true)
+                }}
+                placeholder="15"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Mês do aniversário</Label>
+              <Input
+                value={birthMonth}
+                onChange={(e) => {
+                  setBirthMonth(e.target.value.replace(/\\D/g, '').slice(0, 2))
+                  markDirty(true)
+                }}
+                placeholder="03"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Código no SOU.IS</Label>
+              <Input
+                value={souisCode}
+                onChange={(e) => {
+                  setSouisCode(e.target.value.replace(/\\D/g, ''))
+                  markDirty(true)
+                }}
+                placeholder="199975"
+              />
+            </div>
           </div>
         </div>
 
