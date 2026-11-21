@@ -10,6 +10,9 @@
 onRecordCreateRequest((e) => {
   const record = e.record
   if (record.getBool('deleted')) return e.next()
+  // CORRECAO 21/11: CNPJ, CPF e telefone passam a ser unicos em TODA a base,
+  // independente do tipo (cliente/fornecedor). Mesma entidade = um registro so,
+  // com os dois papeis. Antes, o mesmo CNPJ entrava como cliente E fornecedor.
 
   function cleanDigits(val) {
     if (!val) return ''
@@ -66,37 +69,36 @@ onRecordCreateRequest((e) => {
 
   for (let i = 0; i < allActive.length; i++) {
     const existing = allActive[i]
-    const existingGroupType = getGroupType(existing.getString('customer_type'))
-    if (existingGroupType !== targetGroupType) continue
 
     const existingName = existing.getString('name') || 'Sem Nome'
+    const existingCustomerType = existing.getString('customer_type') || 'Cliente'
 
-    // 1. Validar CNPJ exato
+    // 1. Validar CNPJ exato (unico em toda a base)
     if (cleanCnpj && cleanCnpj.length === 14) {
       const existingCnpj = cleanDigits(existing.getString('cnpj'))
       if (existingCnpj && existingCnpj === cleanCnpj) {
         throw new BadRequestError(
-          `Já existe um ${entityLabel} cadastrado com este CNPJ: ${existingName} [id:${existing.id}]`,
+          `Já existe um cadastro com este CNPJ: ${existingName} (${existingCustomerType}) [id:${existing.id}]. Se for a mesma pessoa, edite o cadastro e marque também como ${entityLabel}.`,
         )
       }
     }
 
-    // 2. Validar CPF exato
+    // 2. Validar CPF exato (unico em toda a base)
     if (cleanCpf && cleanCpf.length === 11) {
       const existingCpf = cleanDigits(existing.getString('cpf'))
       if (existingCpf && existingCpf === cleanCpf) {
         throw new BadRequestError(
-          `Já existe um ${entityLabel} cadastrado com este CPF: ${existingName} [id:${existing.id}]`,
+          `Já existe um cadastro com este CPF: ${existingName} (${existingCustomerType}) [id:${existing.id}]. Se for a mesma pessoa, edite o cadastro e marque também como ${entityLabel}.`,
         )
       }
     }
 
-    // 3. Validar telefone normalizado (chave principal para cliente PF e atendimento)
+    // 3. Validar telefone normalizado (unico em toda a base)
     if (phoneCore) {
       const existingPhoneCore = getCorePhoneKey(existing.getString('phone'))
       if (existingPhoneCore && existingPhoneCore === phoneCore) {
         throw new BadRequestError(
-          `Já existe um ${entityLabel} cadastrado com este telefone: ${existingName} [id:${existing.id}]`,
+          `Já existe um cadastro com este telefone: ${existingName} (${existingCustomerType}) [id:${existing.id}]. Se for a mesma pessoa, edite o cadastro e marque também como ${entityLabel}.`,
         )
       }
     }
@@ -167,37 +169,35 @@ onRecordUpdateRequest((e) => {
     const existing = allActive[i]
     if (existing.id === currentId) continue
 
-    const existingGroupType = getGroupType(existing.getString('customer_type'))
-    if (existingGroupType !== targetGroupType) continue
-
     const existingName = existing.getString('name') || 'Sem Nome'
+    const existingCustomerType = existing.getString('customer_type') || 'Cliente'
 
-    // 1. Validar CNPJ
+    // 1. Validar CNPJ (unico em toda a base)
     if (cleanCnpj && cleanCnpj.length === 14) {
       const existingCnpj = cleanDigits(existing.getString('cnpj'))
       if (existingCnpj && existingCnpj === cleanCnpj) {
         throw new BadRequestError(
-          `Já existe um ${entityLabel} cadastrado com este CNPJ: ${existingName} [id:${existing.id}]`,
+          `Já existe um cadastro com este CNPJ: ${existingName} (${existingCustomerType}) [id:${existing.id}]`,
         )
       }
     }
 
-    // 2. Validar CPF
+    // 2. Validar CPF (unico em toda a base)
     if (cleanCpf && cleanCpf.length === 11) {
       const existingCpf = cleanDigits(existing.getString('cpf'))
       if (existingCpf && existingCpf === cleanCpf) {
         throw new BadRequestError(
-          `Já existe um ${entityLabel} cadastrado com este CPF: ${existingName} [id:${existing.id}]`,
+          `Já existe um cadastro com este CPF: ${existingName} (${existingCustomerType}) [id:${existing.id}]`,
         )
       }
     }
 
-    // 3. Validar telefone
+    // 3. Validar telefone (unico em toda a base)
     if (phoneCore) {
       const existingPhoneCore = getCorePhoneKey(existing.getString('phone'))
       if (existingPhoneCore && existingPhoneCore === phoneCore) {
         throw new BadRequestError(
-          `Já existe um ${entityLabel} cadastrado com este telefone: ${existingName} [id:${existing.id}]`,
+          `Já existe um cadastro com este telefone: ${existingName} (${existingCustomerType}) [id:${existing.id}]`,
         )
       }
     }
