@@ -852,11 +852,54 @@ onRecordAfterCreateSuccess((e) => {
     // O bloco de tom vem PRIMEIRO de propósito: o prompt do banco (settings.ai_system_prompt)
     // ainda carrega instruções antigas de cumprimentar e ser formal, e quando vinha antes
     // ele anulava o toneRules na prática (bug de 15/11).
+    // ===== REGRA DE CADASTRO (21/11) =====
+    // Objetivo: completar o cadastro do cliente SEM espantar lead.
+    // O CRM só pergunta CPF/CNPJ em momento de confiança (negócio fechando,
+    // cliente antigo confirmando dados, ou pedido de nota/boleto).
+    // Lead novo que só pergunta preço NÃO é interrogado.
+    let cadastroRec = null
+    try {
+      cadastroRec = customerRecord
+    } catch (_) {}
+    const clienteSemDocumento = cadastroRec
+      ? !String(cadastroRec.getString('cpf') || '').trim() &&
+        !String(cadastroRec.getString('cnpj') || '').trim()
+      : true
+    const clienteSemEmail = cadastroRec ? !String(cadastroRec.getString('email') || '').trim() : true
+    const clienteSemEndereco = cadastroRec
+      ? !String(cadastroRec.getString('address_street') || '').trim()
+      : true
+    const nomeProvisorio = cadastroRec
+      ? String(cadastroRec.getString('name') || '') === String(cadastroRec.getString('phone') || '')
+      : true
+
+    let cadastroRules = ''
+    if (clienteSemDocumento || clienteSemEmail || clienteSemEndereco || nomeProvisorio) {
+      cadastroRules =
+        '\n\n[DADOS DE CADASTRO — REGRA DE ABORDAGEM]\n' +
+        'Você precisa dos dados do cliente para emitir nota e enviar o pedido, mas NUNCA peça isso na primeira mensagem. ' +
+        'Pedir documento cedo demais faz o cliente parar de responder.\n' +
+        '1. É PROIBIDO pedir CPF, CNPJ, e-mail ou endereço antes de existir conversa. Primeiro atenda o que ele veio buscar (peça, preço, disponibilidade, dúvida).\n' +
+        '2. Só peça quando o cliente demonstrar que vai FECHAR negócio: disse que quer comprar, pediu para reservar, pediu o total, pediu nota ou boleto, ou você já vai transferir para um atendente fechar.\n' +
+        '3. Se ele JÁ é cliente (existe histórico na conversa, já comprou antes), pode confirmar de forma leve no momento de fechar: "Só confirmo seus dados para a nota: CPF/CNPJ?" — nunca antes disso.\n' +
+        '4. Peça POUCA coisa por vez: no máximo dois campos por mensagem. Ordem sugerida: nome completo, depois CPF ou CNPJ, depois e-mail, depois endereço com CEP.\n' +
+        '5. Se o cliente recusar ou ignorar, NÃO insista. Siga o atendimento normalmente e não repita o pedido na mesma conversa.\n' +
+        '6. Quando ele informar algum dado, agradeça em uma linha e continue o assunto principal. NUNCA responda só com a pergunta de cadastro.\n' +
+        '7. Se pedir nota fiscal ou boleto, aí os dados são indispensáveis: peça com naturalidade, explicando que é necessário para emitir.\n' +
+        '8. Nunca peça dado que você já tem. ' +
+        (clienteSemDocumento ? '' : 'CPF/CNPJ: já cadastrado, não pergunte. ') +
+        (clienteSemEmail ? '' : 'E-mail: já cadastrado, não pergunte. ') +
+        (clienteSemEndereco ? '' : 'Endereço: já cadastrado, não pergunte. ') +
+        (nomeProvisorio
+          ? 'O nome dele ainda é o número do telefone: descubra o nome na primeira oportunidade natural, sem parecer cadastro.'
+          : 'O nome dele já é conhecido: use o primeiro nome.')
+
     const effectiveSystemPrompt =
       toneRules +
       (configuredPrompt.length > 0 ? configuredPrompt : fallbackPrompt) +
       firstReplyInstruction +
       toolsAndPriceRules +
+      cadastroRules +
       timeContextLine
     console.log(
       '[AI-TONE-APPLIED]',
@@ -959,9 +1002,11 @@ onRecordAfterCreateSuccess((e) => {
       }
       let customerRecord = null
       try {
+        // Procura em todos os numeros do cliente (principal, whatsapp e extras),
+        // para que um segundo celular encontre o cadastro em vez de duplicar.
         const foundList = $app.findRecordsByFilter(
           'customers',
-          'phone ~ {:p1} || phone ~ {:p2}',
+          'phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}',
           '-created',
           1,
           0,
@@ -970,7 +1015,21 @@ onRecordAfterCreateSuccess((e) => {
         if (foundList && foundList.length > 0) {
           customerRecord = foundList[0]
         }
-      } catch (_) {}
+      } catch (_) {
+        try {
+          const foundList2 = $app.findRecordsByFilter(
+            'customers',
+            'phone ~ {:p1} || phone ~ {:p2}',
+            '-created',
+            1,
+            0,
+            { p1: cleanPhoneDigits, p2: withoutDdi },
+          )
+          if (foundList2 && foundList2.length > 0) {
+            customerRecord = foundList2[0]
+          }
+        } catch (_) {}
+      }
       const nowIsoWorker = new Date().toISOString()
       // Se o cliente não existir (por exemplo se a mensagem foi enfileirada diretamente), cria agora
       if (!customerRecord) {
