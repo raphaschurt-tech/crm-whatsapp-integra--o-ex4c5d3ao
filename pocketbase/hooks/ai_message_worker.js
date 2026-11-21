@@ -2757,9 +2757,13 @@ onRecordAfterCreateSuccess((e) => {
           }
           let existingCustomer = null
           try {
+            // Procura o cliente em QUALQUER um dos números dele:
+            // phone (principal), whatsapp_phone e phones_extra (lista separada por ';').
+            // Isso permite que um segundo celular (do dono, da funcionária) encontre
+            // o cadastro já existente em vez de criar um contato novo.
             const foundCusts = $app.findRecordsByFilter(
               'customers',
-              'phone ~ {:p1} || phone ~ {:p2}',
+              'phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}',
               '-created',
               1,
               0,
@@ -2770,6 +2774,21 @@ onRecordAfterCreateSuccess((e) => {
             }
           } catch (findErr) {
             console.log('[CUSTOMER-FIND-FOR-LEAD-ERR]', String(findErr))
+            // Fallback: se o filtro composto falhar em alguma versao do runtime,
+            // mantem a busca antiga para nao perder o comportamento atual.
+            try {
+              const foundCusts2 = $app.findRecordsByFilter(
+                'customers',
+                'phone ~ {:p1} || phone ~ {:p2}',
+                '-created',
+                1,
+                0,
+                { p1: cleanP, p2: pWithoutDdi },
+              )
+              if (foundCusts2 && foundCusts2.length > 0) {
+                existingCustomer = foundCusts2[0]
+              }
+            } catch (_) {}
           }
           const buildInterestNote = (prevNotes) => {
             const timestampHeader = '[' + brasiliaTimeStr + ' - Interesse IA]'
