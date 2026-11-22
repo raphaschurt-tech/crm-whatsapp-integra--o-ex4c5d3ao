@@ -1299,12 +1299,48 @@ cronAdd('nfe-email-inbox-poller', '* * * * *', () => {
 
     let fetchRes = null
     try {
+      // AJUSTE 21/11: o filtro antigo era amplo demais ("xml" OR "nfe" OR "danfe" OR
+      // "faturamento") e trazia só 20 e-mails. Qualquer mensagem que apenas MENCIONASSE
+      // essas palavras (propaganda de fornecedor, assinatura) ocupava as 20 vagas e o
+      // anexo real podia ficar de fora sem que o log indicasse nada.
+      // Agora: prioriza e-mail COM ANEXO (has:attachment), em duas passadas —
+      // primeiro o que interessa de verdade, depois um fallback mais largo.
       fetchRes = $connectors.executeAsOwner('GMAIL_FETCH_EMAILS', {
-        query: 'filename:xml OR "xml" OR "nfe" OR "danfe" OR "faturamento"',
-        max_results: 20,
+        query: 'has:attachment (filename:xml OR filename:pdf)',
+        max_results: 50,
         include_payload: true,
         verbose: true,
       })
+
+      // Fallback: se a passada por anexo não trouxe nada, tenta a busca antiga,
+      // mas ainda com mais folga (50 em vez de 20) para não perder nota.
+      let mensagensDaBuscaPrincipal = []
+      try {
+        const raw0 = (fetchRes && fetchRes.data) || {}
+        if (Array.isArray(raw0)) mensagensDaBuscaPrincipal = raw0
+        else if (Array.isArray(raw0.messages)) mensagensDaBuscaPrincipal = raw0.messages
+        else if (Array.isArray(raw0.emails)) mensagensDaBuscaPrincipal = raw0.emails
+        else if (raw0.data && Array.isArray(raw0.data.messages))
+          mensagensDaBuscaPrincipal = raw0.data.messages
+      } catch (_) {}
+
+      if (mensagensDaBuscaPrincipal.length === 0) {
+        try {
+          fetchRes = $connectors.executeAsOwner('GMAIL_FETCH_EMAILS', {
+            query: 'filename:xml OR "nfe" OR "danfe"',
+            max_results: 50,
+            include_payload: true,
+            verbose: true,
+          })
+          console.log(
+            '[NFE-EMAIL-FALLBACK-QUERY]',
+            JSON.stringify({
+              horarioBrasilia: horarioBrasilia,
+              motivo: 'busca por anexo sem resultado',
+            }),
+          )
+        } catch (_) {}
+      }
     } catch (connErr) {
       // Correção 6: nunca engolir o erro do conector — log completo com contexto
       // e, se o erro for DEFINITIVO (caixa/conector não existe mais, ex.: SkipConnectorsError:
