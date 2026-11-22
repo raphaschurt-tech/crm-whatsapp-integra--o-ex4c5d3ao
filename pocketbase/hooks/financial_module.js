@@ -56,6 +56,72 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
     const fixedAmount = tmpl.getFloat('fixed_amount') || 0
     const valueType = tmpl.getString('value_type') || 'fixo'
 
+    // VALE TRANSPORTE (adicionado 22/11): quando o modelo é por dia útil, o valor
+    // do mês é "valor diário × dias úteis do mês de competência", descontando
+    // sábados, domingos e os feriados cadastrados no próprio modelo.
+    // O vencimento é o ÚLTIMO dia do mês (due_day será ignorado nesse modo).
+    let valorCalculado = fixedAmount
+    let vencimentoCalculado = ''
+    let diasUteisDoMes = 0
+    try {
+      const porDiaUtil = Boolean(tmpl.getBool('business_days_only'))
+      if (porDiaUtil) {
+        function feriadosDoModelo() {
+          const raw = String(tmpl.getString('holidays') || '')
+          const lista = {}
+          const partes = raw.split(';')
+          for (let h = 0; h < partes.length; h++) {
+            const p = partes[h].trim()
+            if (p) lista[p] = true
+          }
+          return lista
+        }
+        function ymd(y, m, d) {
+          return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0')
+        }
+
+        const feriados = feriadosDoModelo()
+        // competência do MÊS SEGUINTE ao pagamento: paga no fim do mês o mês que vem
+        let alvoAno = year
+        let alvoMes = brDate.getUTCMonth() + 1 // 1..12
+        alvoMes = alvoMes + 1
+        if (alvoMes > 12) {
+          alvoMes = 1
+          alvoAno = alvoAno + 1
+        }
+
+        // dias no mês alvo
+        const diasNoMes = new Date(Date.UTC(alvoAno, alvoMes, 0)).getUTCDate()
+        let uteis = 0
+        for (let dia = 1; dia <= diasNoMes; dia++) {
+          const dt = new Date(Date.UTC(alvoAno, alvoMes - 1, dia))
+          const dow = dt.getUTCDay() // 0=domingo, 6=sábado
+          if (dow === 0 || dow === 6) continue
+          if (feriados[ymd(alvoAno, alvoMes, dia)]) continue
+          uteis++
+        }
+        diasUteisDoMes = uteis
+        valorCalculado = Math.round(uteis * (tmpl.getFloat('daily_rate') || 0) * 100) / 100
+        // vencimento: último dia do mês corrente (o pagamento acontece no fim do mês)
+        const ultimoDia = new Date(Date.UTC(year, brDate.getUTCMonth() + 1, 0)).getUTCDate()
+        vencimentoCalculado = ymd(year, brDate.getUTCMonth() + 1, ultimoDia)
+
+        console.log(
+          '[FIN-VALE-TRANSPORTE]',
+          JSON.stringify({
+            competencia: alvoAno + '-' + String(alvoMes).padStart(2, '0'),
+            diasUteis: uteis,
+            valorDiario: tmpl.getFloat('daily_rate') || 0,
+            total: valorCalculado,
+            vencimento: vencimentoCalculado,
+          }),
+        )
+      }
+    } catch (eVT) {
+      console.log('[FIN-VALE-TRANSPORTE-ERR]', String(eVT).slice(0, 150))
+      valorCalculado = fixedAmount
+    }
+
     // Bloco D: Respeitar periodicidade mensal/anual.
     // Se o modelo for anual (ex: Certificado A1 ou notes/desc indicando anual), NÃO repete mensalmente.
     // Verifica se já existe QUALQUER lançamento deste modelo gerado nos últimos 330 dias ou no ano corrente.
@@ -113,12 +179,16 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
     // Calcular data de vencimento no mês corrente (ajustando para o último dia do mês se dueDay for maior)
     const maxDaysInMonth = new Date(year, Number(month), 0).getDate()
     const validDay = Math.min(dueDay, maxDaysInMonth)
-    const dueDateStr = `${year}-${month}-${String(validDay).padStart(2, '0')} 12:00:00.000Z`
+    let dueDateStr = `${year}-${month}-${String(validDay).padStart(2, '0')} 12:00:00.000Z`
+    // Vale transporte: vence no último dia do mês, independente do due_day.
+    if (vencimentoCalculado) {
+      dueDateStr = vencimentoCalculado + ' 12:00:00.000Z'
+    }
 
     // Bloco D: Modelo de valor VARIÁVEL (ou valor <= 0) NÃO gera lançamento R$ 0,00 —
     // nasce como pendente "a conferir", com marcação explícita na nota e descrição
-    const isVariable = valueType === 'variavel' || fixedAmount <= 0
-    const initialAmount = isVariable ? 0 : fixedAmount
+    const isVariable = !vencimentoCalculado && (valueType === 'variavel' || fixedAmount <= 0)
+    const initialAmount = isVariable ? 0 : vencimentoCalculado ? valorCalculado : fixedAmount
     const statusNote = isVariable
       ? ` [A CONFERIR: modelo de valor variável/sem valor fixo pendente de apuração na competência ${competence}]`
       : ''
