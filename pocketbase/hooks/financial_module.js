@@ -90,10 +90,16 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
           alvoAno = alvoAno + 1
         }
 
+        // limites opcionais: quando o mês não é trabalhado do dia 1 ao último.
+        // Ex.: janeiro começa no dia 4 (volta das férias).
+        const inicioDia = tmpl.getInt('start_day') || 1
+        const fimDiaDoModelo = tmpl.getInt('end_day') || 0
+
         // dias no mês alvo
         const diasNoMes = new Date(Date.UTC(alvoAno, alvoMes, 0)).getUTCDate()
+        const diaFinal = fimDiaDoModelo > 0 ? Math.min(fimDiaDoModelo, diasNoMes) : diasNoMes
         let uteis = 0
-        for (let dia = 1; dia <= diasNoMes; dia++) {
+        for (let dia = Math.max(1, inicioDia); dia <= diaFinal; dia++) {
           const dt = new Date(Date.UTC(alvoAno, alvoMes - 1, dia))
           const dow = dt.getUTCDay() // 0=domingo, 6=sábado
           if (dow === 0 || dow === 6) continue

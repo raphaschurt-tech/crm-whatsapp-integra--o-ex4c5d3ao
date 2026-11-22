@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-22T21:21:05.380Z",
+  "generatedAt": "2026-11-22T21:39:32.284Z",
   "collections": [
     {
       "name": "users",
@@ -2269,6 +2269,18 @@
         {
           "name": "holidays",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "start_day",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "end_day",
+          "type": "number",
           "required": false,
           "system": false
         }
