@@ -62,6 +62,7 @@ export default function CustomerForm() {
   const [birthDay, setBirthDay] = useState('')
   const [birthMonth, setBirthMonth] = useState('')
   const [souisCode, setSouisCode] = useState('')
+  const [souisIe, setSouisIe] = useState('')
   const [documentInput, setDocumentInput] = useState('')
   const [detectedDocType, setDetectedDocType] = useState<'CPF' | 'CNPJ' | 'UNKNOWN'>('UNKNOWN')
   const [leadSource, setLeadSource] = useState<LeadSource>('other')
@@ -105,6 +106,7 @@ export default function CustomerForm() {
           setBirthDay(c.birth_day ? String(c.birth_day) : '')
           setBirthMonth(c.birth_month ? String(c.birth_month) : '')
           setSouisCode(c.souis_code || '')
+          setSouisIe(c.souis_ie || '')
 
           const rawType = (c.customer_type || '').toLowerCase()
           if (rawType === 'fornecedor') {
@@ -333,6 +335,7 @@ export default function CustomerForm() {
         birth_day: birthDay ? Number(birthDay) : undefined,
         birth_month: birthMonth ? Number(birthMonth) : undefined,
         souis_code: souisCode.trim() || undefined,
+        souis_ie: souisIe.trim() || undefined,
         type: isCnpj ? 'PJ' : 'PF',
         customer_type: customerType,
         roles,
@@ -716,6 +719,25 @@ export default function CustomerForm() {
             }
           />
         </div>
+
+        {/* Inscrição Estadual — fica logo abaixo do CNPJ, para cadastro e edição.
+            Obrigatória na prática para emitir NF-e/DANFE de pessoa jurídica. */}
+        {(detectedDocType === 'CNPJ' || type === 'PJ') && (
+          <div className="space-y-1.5">
+            <Label>Inscrição Estadual</Label>
+            <Input
+              value={souisIe}
+              onChange={(e) => {
+                setSouisIe(e.target.value)
+                markDirty(true)
+              }}
+              placeholder="Ex: 116.102.397.118"
+            />
+            <p className="text-xs text-slate-500">
+              Necessária para emitir nota fiscal. Deixe em branco se o cliente for isento.
+            </p>
+          </div>
+        )}
 
         <div className="space-y-1.5">
           <Label>
