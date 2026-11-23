@@ -720,24 +720,23 @@ export default function CustomerForm() {
           />
         </div>
 
-        {/* Inscrição Estadual — fica logo abaixo do CNPJ, para cadastro e edição.
-            Obrigatória na prática para emitir NF-e/DANFE de pessoa jurídica. */}
-        {(detectedDocType === 'CNPJ' || type === 'PJ') && (
-          <div className="space-y-1.5">
-            <Label>Inscrição Estadual</Label>
-            <Input
-              value={souisIe}
-              onChange={(e) => {
-                setSouisIe(e.target.value)
-                markDirty(true)
-              }}
-              placeholder="Ex: 116.102.397.118"
-            />
-            <p className="text-xs text-slate-500">
-              Necessária para emitir nota fiscal. Deixe em branco se o cliente for isento.
-            </p>
-          </div>
-        )}
+        {/* Inscrição Estadual — sempre visível, logo abaixo do CNPJ.
+            Não depende de detecção automática: ao editar um cadastro antigo a
+            detecção pode não ter rodado ainda, e o campo sumia da tela. */}
+        <div className="space-y-1.5">
+          <Label>Inscrição Estadual</Label>
+          <Input
+            value={souisIe}
+            onChange={(e) => {
+              setSouisIe(e.target.value)
+              markDirty(true)
+            }}
+            placeholder="Ex: 116.102.397.118 — deixe vazio se isento"
+          />
+          <p className="text-xs text-slate-500">
+            Necessária para emitir nota fiscal de pessoa jurídica.
+          </p>
+        </div>
 
         <div className="space-y-1.5">
           <Label>
