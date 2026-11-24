@@ -2275,35 +2275,20 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       let semDdiFor = digitsFor
       if (semDdiFor.startsWith('55') && semDdiFor.length >= 12) semDdiFor = semDdiFor.slice(2)
       let listaForn = []
-      if (digitsFor) {
+      // Só bloqueia FORNECEDOR puro. 'Ambos' (cliente que também é fornecedor) e
+      // o próprio número do dono continuam atendidos: é cliente comprando.
+      if (digitsFor && digitsFor !== OWNER_PHONE && semDdiFor !== '947518805') {
         try {
           listaForn = $app.findRecordsByFilter(
             'customers',
-            '(phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}) && (customer_type = {:tf} || customer_type = {:ta})',
+            '(phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}) && customer_type = {:tf} && deleted != true',
             '-created',
             1,
             0,
-            { p1: digitsFor, p2: semDdiFor, tf: 'Fornecedor', ta: 'Ambos' },
+            { p1: digitsFor, p2: semDdiFor, tf: 'Fornecedor' },
           )
         } catch (_) {
           listaForn = []
-        }
-        // Plano B: registros antigos podem ter só o papel em `roles`
-        if (!listaForn || listaForn.length === 0) {
-          try {
-            const porPapeis = $app.findRecordsByFilter(
-              'customers',
-              '(phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}) && roles ~ {:r}',
-              '-created',
-              10,
-              0,
-              { p1: digitsFor, p2: semDdiFor, r: 'fornecedor' },
-            )
-            if (porPapeis && porPapeis.length > 0) {
-              // 'Ambos' também contém 'fornecedor'. Se for só fornecedor, bloqueia igual.
-              listaForn = porPapeis
-            }
-          } catch (_) {}
         }
       }
       if (listaForn && listaForn.length > 0) {
