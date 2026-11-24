@@ -2175,6 +2175,26 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
         destinoEhFornecedor = Boolean(fornDoDestino && fornDoDestino.length > 0)
       } catch (_) {}
 
+      // O /r NUNCA reformula/enviar mensagem QUE O SISTEMA MESMO GEROU (a "mensagem
+      // automática do WhatsApp" caindo na conversa do dono). Sem esta trava, ela é
+      // reformulada e mandada ao cliente/fornecedor como se fosse resposta dele.
+      // Aconteceu 12:09 com o Henrique DPA.
+      const ehMensagemAutomatica =
+        txtMin.indexOf('não estamos disponíveis') !== -1 ||
+        txtMin.indexOf('nao estamos disponiveis') !== -1 ||
+        txtMin.indexOf('nosso horário de funcionamento') !== -1 ||
+        txtMin.indexOf('nosso horario de funcionamento') !== -1 ||
+        txtMin.indexOf('atendimento encerrado por inatividade') !== -1 ||
+        txtMin.indexOf('mensagem automática') !== -1 ||
+        txtMin.indexOf('mensagem automatica') !== -1
+      if (!ehAvisoDoSistema && ehMensagemAutomatica) {
+        console.log(
+          '[R-BLOQUEADO-MENSAGEM-AUTOMATICA]',
+          JSON.stringify({ textSample: rawCmdText.slice(0, 90) }),
+        )
+        return e.json(200, { status: 'r_blocked_auto_message' })
+      }
+
       if (!ehAvisoDoSistema && (pareceConversaComAssistente || falandoDoSistema)) {
         console.log(
           '[R-BLOQUEADO-NAO-E-RESPOSTA-AO-CLIENTE]',
@@ -2323,6 +2343,10 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
                 const instrucaoR = [
                   'Você reescreve a mensagem de um atendente da RPA AUTO PARTS antes de ela ir para o cliente no WhatsApp.',
                   '',
+                  'REGRA Nº 1 (a mais importante): se o texto NÃO é uma resposta a uma pergunta do cliente —',
+                  'por exemplo pergunta interna, anotação, dúvida sobre o sistema, texto dirigido a um assistente,',
+                  'ou uma mensagem automática de horário — NÃO reescreva: responda exatamente NAO_ENVIAR.',
+                  '',
                   'REGRA DE OURO: você pode mudar o TOM, nunca o CONTEÚDO.',
                   '',
                   'PROIBIDO acrescentar informação que não esteja no texto original: preço, prazo, data, desconto, produto, estoque, quantidade.',
@@ -2369,6 +2393,14 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
                       ? String(resR.json.choices[0].message.content || '').trim()
                       : ''
                   if (outR) {
+                    // A IA pode recusar: NAO_ENVIAR = não é resposta a cliente, não envia.
+                    if (outR.toUpperCase().indexOf('NAO_ENVIAR') !== -1) {
+                      console.log(
+                        '[R-IA-RECUSOU-ENVIO]',
+                        JSON.stringify({ original: rawCmdText.slice(0, 90) }),
+                      )
+                      return e.json(200, { status: 'r_ai_refused_not_a_reply' })
+                    }
                     reformulado = outR
                     usouIA = true
                   }
