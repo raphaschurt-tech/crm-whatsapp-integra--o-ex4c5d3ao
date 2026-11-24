@@ -348,8 +348,12 @@ cronAdd('ai_human_chat_auto_close_cron', '*/2 * * * *', () => {
             timeoutMinutes: autoCloseMin,
           }),
         )
-        // 1. Enviar aviso de encerramento via Z-API ao cliente
-        if (zapiInstance && zapiToken && zapiClientToken) {
+        // Encerramento SILENCIOSO (decisao do dono, 24/11): a IA retoma o atendimento
+        // sem avisar o cliente. O cliente nao precisa saber que "uma maquina encerrou"
+        // no meio de uma conversa real. Se `ai_auto_close_silent` for false, mantem o aviso.
+        const enviarAviso = !Boolean(validConfigRec.get('ai_auto_close_silent'))
+        // 1. Aviso ao cliente (somente quando o modo silencioso estiver desligado)
+        if (enviarAviso && zapiInstance && zapiToken && zapiClientToken) {
           try {
             $http.send({
               url:
@@ -373,17 +377,22 @@ cronAdd('ai_human_chat_auto_close_cron', '*/2 * * * *', () => {
             console.log('[AUTO-CLOSE-SEND-ERR]', String(sendCloseErr))
           }
         }
-        // Gravar aviso em webhook_received como fromMe=true para constar no chat sem apagar nada
+        // Registro interno do encerramento: fica no historico para o dono ver, mas
+        // NUNCA vai para o cliente. No modo silencioso e uma nota interna.
         try {
           const colW = $app.findCollectionByNameOrId('webhook_received')
           const recW = new Record(colW)
-          recW.set('type', 'AgentSentMessage')
+          recW.set('type', enviarAviso ? 'AgentSentMessage' : 'InternalNote')
           recW.set('phone', { phone: ctrlPhone })
           recW.set('fromMe', true)
-          recW.set('text', { message: autoCloseMsg })
+          recW.set('text', {
+            message: enviarAviso
+              ? autoCloseMsg
+              : 'Atendimento encerrado por inatividade — IA retomou, sem mensagem ao cliente.',
+          })
           recW.set('chat', { phone: ctrlPhone })
-          recW.set('sender', { role: 'agent' })
-          recW.set('status', 'SENT')
+          recW.set('sender', { role: 'agent', internal: !enviarAviso })
+          recW.set('status', enviarAviso ? 'SENT' : 'INTERNAL')
           recW.set('messageId', 'autoclose_' + Date.now() + '_' + $security.randomString(6))
           recW.set('moment', Math.floor(Date.now() / 1000))
           $app.save(recW)
