@@ -404,6 +404,17 @@ onRecordAfterUpdateSuccess((e) => {
     const pausedReason = String(rec.get('paused_reason') || '').trim()
     const transition = 'update'
 
+    // paused_by='atendente' = o próprio atendente respondeu pelo celular e a IA saiu.
+    // Não é escalada de cliente pedindo humano: avisar o dono aqui é ruído
+    // (ele recebia "ESCALADA — Cliente X" por uma resposta que ele mesmo deu).
+    if (pausedBy === 'atendente') {
+      console.log(
+        '[ESCALATION-NOTIFY-SKIP]',
+        JSON.stringify({ reason: 'atendente_respondeu_sem_aviso', phone: phone }),
+      )
+      return
+    }
+
     console.log(
       '[ESCALATION-NOTIFY-START]',
       JSON.stringify({ chatControlId: chatControlId, phone: phone, transition: transition }),

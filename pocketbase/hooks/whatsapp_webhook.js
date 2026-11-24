@@ -2282,8 +2282,12 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
             { phone: normalizedPhone },
           )
           if (achou && achou.length > 0) ctrlAt = achou[0]
+          // Já estava em modo humano (ex.: a IA transferiu e o Raphael assumiu)?
+          // Então NÃO é uma pausa nova — não pode gerar aviso de escalada para ele mesmo.
+          let jaEmModoHumano = false
           if (ctrlAt) {
-            if (!Boolean(ctrlAt.get('human_mode'))) {
+            jaEmModoHumano = Boolean(ctrlAt.get('human_mode'))
+            if (!jaEmModoHumano) {
               ctrlAt.set('human_mode', true)
               ctrlAt.set('paused_by', 'atendente')
               ctrlAt.set('paused_reason', 'atendente_respondeu')
@@ -2299,12 +2303,15 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
             $app.save(novoCtrl)
           }
           console.log(
-            '[IA-PAUSADA-ATENDENTE-RESPONDEU]',
+            jaEmModoHumano
+              ? '[IA-JA-EM-MODO-HUMANO-SEM-NOVA-PAUSA]'
+              : '[IA-PAUSADA-ATENDENTE-RESPONDEU]',
             JSON.stringify({
               timestamp: new Date().toISOString(),
               phone: maskedSenderPhone,
               messageId: messageId,
               origem: origemMsg,
+              jaEmModoHumano: jaEmModoHumano,
             }),
           )
         } catch (pauseErr) {
