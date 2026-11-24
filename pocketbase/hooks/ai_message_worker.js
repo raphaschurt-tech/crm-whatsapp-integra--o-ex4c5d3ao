@@ -632,20 +632,10 @@ onRecordAfterCreateSuccess((e) => {
       ? cleanAuthPhoneDigits.slice(2)
       : cleanAuthPhoneDigits
   const aiOpenToAll = Boolean(validConfigRec.get('ai_open_to_all'))
-  // TRAVA (24/11): a IA NUNCA conversa com o próprio número da empresa nem com o
-  // número de teste do dono. Foi assim que o vazamento para o Roger nasceu:
-  // ele escreveu "Roger é fornecedor" no número da empresa, a IA respondeu como se
-  // fosse cliente, e o /r pegou essa resposta e enviou ao fornecedor.
-  const ehNumeroDoDono =
-    cleanPhoneDigits === '5511947518805' ||
-    phoneWithoutDdi === '947518805' ||
-    cleanPhoneDigits === '5511947861439' ||
-    phoneWithoutDdi === '947861439'
   const isAuthorizedNumber =
-    !ehNumeroDoDono &&
-    (aiOpenToAll ||
-      (Boolean(cleanAuthPhoneDigits) &&
-        (cleanPhoneDigits === cleanAuthPhoneDigits || phoneWithoutDdi === authWithoutDdi)))
+    aiOpenToAll ||
+    (Boolean(cleanAuthPhoneDigits) &&
+      (cleanPhoneDigits === cleanAuthPhoneDigits || phoneWithoutDdi === authWithoutDdi))
   if (!isAuthorizedNumber) {
     console.log(
       '[UNAUTHORIZED-PHONE-IGNORED]',

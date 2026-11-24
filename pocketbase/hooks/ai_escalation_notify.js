@@ -320,9 +320,37 @@ onRecordAfterCreateSuccess((e) => {
       })
       const status = res.statusCode
       if (status >= 200 && status < 300) {
+        // Guarda o ID da mensagem do aviso. O /r usa esse ID para saber, sem
+        // adivinhar, se o texto do dono é resposta àquele aviso (referenceMessageId).
+        let idAviso = ''
+        try {
+          const corpo = res.json || {}
+          idAviso = String(corpo.messageId || corpo.id || '').trim()
+        } catch (_) {}
+        if (idAviso) {
+          try {
+            const outsAviso = $app.findRecordsByFilter(
+              'escalation_outbox',
+              'owner_phone = {:o} && status = {:s}',
+              '-created',
+              1,
+              0,
+              { o: '5511947518805', s: 'aguardando' },
+            )
+            if (outsAviso && outsAviso.length > 0) {
+              outsAviso[0].set('notice_message_id', idAviso)
+              $app.save(outsAviso[0])
+            }
+          } catch (_) {}
+        }
         console.log(
           '[ESCALATION-NOTIFY-SENT]',
-          JSON.stringify({ target: '5511947518805', status: status, chatControlId: chatControlId }),
+          JSON.stringify({
+            target: '5511947518805',
+            status: status,
+            chatControlId: chatControlId,
+            noticeMessageId: idAviso,
+          }),
         )
       } else {
         const bodyStr = String(res.body || '')

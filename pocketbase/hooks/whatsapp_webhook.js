@@ -2201,20 +2201,45 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
         let destino = null
         try {
           if (refId) {
-            // o aviso citado é desta conversa/perfil? então é resposta de verdade
+            // O texto do dono RESPONDE à mensagem do aviso? Compara o ID citado com o
+            // `notice_message_id` que o ai_escalation_notify gravou ao enviar o aviso.
             const outs = $app.findRecordsByFilter(
               'escalation_outbox',
               'owner_phone = {:o} && status = {:s}',
               '-updated',
-              5,
+              10,
               0,
               { o: OWNER_PHONE, s: 'aguardando' },
             )
-            if (outs && outs.length > 0) destino = outs[0]
-            console.log(
-              '[R-REPLY-CONFIRMADO]',
-              JSON.stringify({ referenceMessageId: refId, destino: destino ? destino.id : null }),
-            )
+            let achou = null
+            for (let oi = 0; oi < outs.length; oi++) {
+              let idAviso = ''
+              try {
+                idAviso = String(outs[oi].get('notice_message_id') || '').trim()
+              } catch (_) {}
+              if (
+                idAviso &&
+                (idAviso === refId ||
+                  idAviso.indexOf(refId) !== -1 ||
+                  refId.indexOf(idAviso) !== -1)
+              ) {
+                achou = outs[oi]
+                break
+              }
+            }
+            if (achou) {
+              destino = achou
+              console.log(
+                '[R-REPLY-CONFIRMADO]',
+                JSON.stringify({ referenceMessageId: refId, destino: achou.id }),
+              )
+            } else {
+              console.log(
+                '[R-BLOQUEADO-REFERENCIA-NAO-E-AVISO]',
+                JSON.stringify({ referenceMessageId: refId, textSample: rawCmdText.slice(0, 70) }),
+              )
+              return e.json(200, { status: 'r_blocked_not_an_escalation_reply' })
+            }
           } else {
             const outs = $app.findRecordsByFilter(
               'escalation_outbox',
