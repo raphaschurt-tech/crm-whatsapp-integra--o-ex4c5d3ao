@@ -2095,7 +2095,16 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       //   (d) número que é FORNECEDOR puro: o /r nunca manda para fornecedor.
       let pareceConversaComAssistente = false
       const txtMin = rawCmdText.toLowerCase()
-      if (txtMin.indexOf('?') !== -1) pareceConversaComAssistente = true
+      // Cumprimento/agradecimento curto é resposta normal ao cliente ("Boa tarde, tudo bem?")
+      const ehCumprimento =
+        txtMin.length <= 40 &&
+        (txtMin.indexOf('tudo bem') !== -1 ||
+          txtMin.indexOf('bom dia') !== -1 ||
+          txtMin.indexOf('boa tarde') !== -1 ||
+          txtMin.indexOf('boa noite') !== -1 ||
+          txtMin.indexOf('obrigad') !== -1 ||
+          txtMin.indexOf('valeu') !== -1)
+      if (txtMin.indexOf('?') !== -1 && !ehCumprimento) pareceConversaComAssistente = true
       const chamandoAssistente = [
         'assistente',
         'chatbot',
@@ -2124,20 +2133,23 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
           break
         }
       }
+      // Termos que NUNCA aparecem numa resposta ao cliente: são conversa interna.
+      // "preço", "estoque" e "produto" NÃO entram aqui — ele fala isso com o cliente
+      // ("o preço dessa peça é 160" precisa passar).
       const assuntoDoSistema = [
-        'fornecedor',
         'worker',
-        'sku',
-        'estoque',
+        ' sku',
+        'sku ',
         'cadastro',
-        'preço',
-        'preco',
         'planilha',
         'relatório',
         'relatorio',
-        'produto',
         'migração',
         'migracao',
+        'é fornecedor',
+        'e fornecedor',
+        'atendimento automático',
+        'atendimento automatico',
       ]
       let falandoDoSistema = false
       for (let si = 0; si < assuntoDoSistema.length; si++) {
