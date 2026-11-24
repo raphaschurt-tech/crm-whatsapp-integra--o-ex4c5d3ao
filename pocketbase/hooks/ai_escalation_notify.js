@@ -203,6 +203,17 @@ onRecordAfterCreateSuccess((e) => {
       timeStr = hh + ':' + mm
     } catch (_) {}
 
+    // ---------- Nota da transferência (qual peça ele precisa resolver) ----------
+    // Vem do ai_message_worker no momento em que a IA transferiu. Sem isso o dono
+    // tinha que abrir a conversa para descobrir o que o cliente queria.
+    let notaTransf = ''
+    try {
+      notaTransf = String(rec.get('transfer_note') || '')
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+    } catch (_) {}
+    if (notaTransf.length > 90) notaTransf = notaTransf.slice(0, 87) + '...'
+
     // ---------- Mensagem final ----------
     const clientPart = customerName ? customerName + ' (' + phoneDisplay + ')' : phoneDisplay
     const finalMessage =
@@ -210,6 +221,7 @@ onRecordAfterCreateSuccess((e) => {
       clientPart +
       ' | Motivo: ' +
       reasonLabel +
+      (notaTransf ? ' | Peça: ' + notaTransf : '') +
       ' | Assunto: ' +
       subject +
       ' | ' +

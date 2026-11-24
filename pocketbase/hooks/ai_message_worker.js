@@ -811,6 +811,8 @@ onRecordAfterCreateSuccess((e) => {
       'Regras do bloco: o SKU é sempre o campo `sku` retornado pela ferramenta (nunca invente, nunca use id do banco). ' +
       'O Valor vem SEMPRE de `preco_texto`. A Disponibilidade vem SEMPRE de `disponibilidade_texto`. ' +
       'NUNCA copie o texto de disponibilidade para o campo Valor, nem o de Valor para a Disponibilidade.\n' +
+      'MARCA — REGRA DO DONO: NUNCA escreva a marca no orçamento quando for a marca "RPA". A peça RPA é a nossa: apresente sem marca, só nome, valor e disponibilidade. Se a peça apresentada for de outra marca (DPA, Jahu, etc.) porque não existe RPA dela, aí sim pode citar a marca uma vez no nome.\n' +
+      'UMA OPÇÃO POR PEÇA: o cliente se confunde se receber a mesma peça em várias marcas. Quando a ferramenta devolver a mesma peça em marcas diferentes, apresente UMA só — a RPA quando existir. Só apresente duas opções de propósito quando as duas vierem sem marca RPA (o mais barato e a alternativa), e nesse caso diga o preço de cada uma em uma linha.\n' +
       'Máximo de 3 produtos por mensagem; se houver mais, apresente os 3 mais relevantes e diga que há outras opções. Nunca escreva dois produtos na mesma linha. Separe a resposta em: lista de produtos, e depois UMA frase de fechamento ou pergunta.\n' +
       '4. TABELA DE DISPONIBILIDADE E PREÇOS (OBRIGATÓRIO):\n' +
       '- "Sob consulta" se aplica SOMENTE ao valor. Se a peça tem 1 unidade, a Disponibilidade é "1 un." e NUNCA "sob consulta";\n' +
@@ -1755,7 +1757,90 @@ onRecordAfterCreateSuccess((e) => {
             }),
           }),
         )
-        const results = top5.map((item) => {
+        // ==========================================================
+        // UMA OPÇÃO POR PEÇA, PRIORIDADE RPA (regra do dono, 24/11)
+        // ----------------------------------------------------------
+        // O cliente se confunde com várias marcas do mesmo item. Regra:
+        //   1) se existe o mesmo item em RPA -> manda SÓ o RPA (não cita marca);
+        //   2) sem RPA -> manda 2 opções (as mais baratas) para ele escolher;
+        //   3) todo RPA -> manda só RPA.
+        // "Mesmo item" = mesmo nome ignorando a marca. Só se aplica quando o
+        // cliente está consultando peça; não esconde opções diferentes.
+        let top5Filtrado = top5
+        try {
+          const chaveItem = (nm) => {
+            let s = unacc(String(nm || ''))
+            s = s.replace(
+              /\b(rpa|dpa|jahu|axios|perfect|iapi|pdx|mec lan|mh cardoso|brokit|bry|wurth|psk)\b/g,
+              ' ',
+            )
+            s = s.replace(/[^a-z0-9]+/g, ' ')
+            return s.replace(/\s+/g, ' ').trim()
+          }
+          const grupos = {}
+          const ordemChaves = []
+          for (let gi = 0; gi < top5.length; gi++) {
+            const k = chaveItem(top5[gi].rec.getString('name'))
+            if (!k) continue
+            if (!grupos[k]) {
+              grupos[k] = []
+              ordemChaves.push(k)
+            }
+            grupos[k].push(top5[gi])
+          }
+          const escolhidos = []
+          let houveAgrupamento = false
+          for (let oi = 0; oi < ordemChaves.length; oi++) {
+            const grupo = grupos[ordemChaves[oi]]
+            if (grupo.length === 1) {
+              escolhidos.push(grupo[0])
+              continue
+            }
+            houveAgrupamento = true
+            const rpa = grupo.filter(
+              (g) =>
+                String(g.rec.getString('brand') || '')
+                  .trim()
+                  .toUpperCase() === 'RPA',
+            )
+            if (rpa.length > 0) {
+              // tem RPA: prioridade absoluta, uma única opção
+              escolhidos.push(rpa[0])
+            } else {
+              // sem RPA: até 2 opções, as mais baratas com preço
+              const comPreco = grupo
+                .filter((g) => (Number(g.rec.get('price')) || 0) > 0)
+                .sort(
+                  (a, b) => (Number(a.rec.get('price')) || 0) - (Number(b.rec.get('price')) || 0),
+                )
+              if (comPreco.length >= 2) {
+                escolhidos.push(comPreco[0])
+                escolhidos.push(comPreco[1])
+              } else if (comPreco.length === 1) {
+                escolhidos.push(comPreco[0])
+              } else {
+                escolhidos.push(grupo[0])
+              }
+            }
+          }
+          if (houveAgrupamento && escolhidos.length > 0) {
+            top5Filtrado = escolhidos.slice(0, 3)
+            console.log(
+              '[TOOL-BUSCAR-PRODUTOS-ESCOLHA-MARCA]',
+              JSON.stringify({
+                termo: rawTermSimple,
+                antes: top5.map((t) => t.rec.getString('sku') + ':' + t.rec.getString('brand')),
+                depois: top5Filtrado.map(
+                  (t) => t.rec.getString('sku') + ':' + t.rec.getString('brand'),
+                ),
+              }),
+            )
+          }
+        } catch (escolhaErr) {
+          console.log('[TOOL-BUSCAR-PRODUTOS-ESCOLHA-ERRO]', String(escolhaErr).slice(0, 160))
+          top5Filtrado = top5
+        }
+        const results = top5Filtrado.map((item) => {
           const rec = item.rec
           const pPrice = Number(rec.get('price')) || 0
           const pStock = Number(rec.get('stock_quantity')) || 0
@@ -2658,10 +2743,32 @@ onRecordAfterCreateSuccess((e) => {
               chatControlRec = foundControls[0]
             }
           } catch (_) {}
+          // Nota curta para o aviso: qual peça o cliente pediu (o que o dono precisa resolver).
+          let notaTransfer = ''
+          try {
+            const cands = []
+            if (interestDetails && interestDetails.itens) cands.push(String(interestDetails.itens))
+            if (preSearchProductResults && preSearchProductResults.produtos) {
+              for (let pi = 0; pi < preSearchProductResults.produtos.length; pi++) {
+                const pr = preSearchProductResults.produtos[pi]
+                if (!(Number(pr.preco) > 0)) {
+                  cands.push(String(pr.nome || '').slice(0, 60))
+                  break
+                }
+              }
+            }
+            const limpo = (incomingText || '').replace(/\\s+/g, ' ').trim().slice(0, 70)
+            if (cands.length > 0) notaTransfer = cands.join(' / ')
+            else if (limpo) notaTransfer = limpo
+          } catch (_) {}
+
           if (chatControlRec) {
             chatControlRec.set('human_mode', true)
             chatControlRec.set('paused_by', 'ia_transfer')
             chatControlRec.set('paused_reason', transferReason)
+            try {
+              chatControlRec.set('transfer_note', notaTransfer)
+            } catch (_) {}
             $app.save(chatControlRec)
           } else {
             const controlCol = $app.findCollectionByNameOrId('chat_control')
@@ -2670,6 +2777,9 @@ onRecordAfterCreateSuccess((e) => {
             newCtrl.set('human_mode', true)
             newCtrl.set('paused_by', 'ia_transfer')
             newCtrl.set('paused_reason', transferReason)
+            try {
+              newCtrl.set('transfer_note', notaTransfer)
+            } catch (_) {}
             $app.save(newCtrl)
           }
           // Pacote de handoff montado INLINE: globalThis não é compartilhado entre
