@@ -2190,19 +2190,67 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       }
 
       if (!ehAvisoDoSistema) {
+        // ==========================================================
+        // TRAVA PRINCIPAL (24/11): SÓ ENVIA SE FOR RESPOSTA AO AVISO.
+        // ----------------------------------------------------------
+        // O vínculo só vale quando a mensagem do dono RESPONDE à mensagem do aviso
+        // de escalada (a Z-API manda `referenceMessageId` nesse caso). Antes, um
+        // vínculo "aguardando" antigo fazia QUALQUER texto do dono virar mensagem
+        // ao cliente. Foi assim que "Roger é fornecedor" foi parar no fornecedor.
+        const refId = String(body.referenceMessageId || '').trim()
         let destino = null
         try {
-          // Busca o vínculo mais recente ainda aberto para o dono.
-          // Ordem por -updated (o vínculo é renovado a cada aviso).
-          const outs = $app.findRecordsByFilter(
-            'escalation_outbox',
-            'owner_phone = {:o} && status = {:s}',
-            '-updated',
-            1,
-            0,
-            { o: OWNER_PHONE, s: 'aguardando' },
-          )
-          if (outs && outs.length > 0) destino = outs[0]
+          if (refId) {
+            // o aviso citado é desta conversa/perfil? então é resposta de verdade
+            const outs = $app.findRecordsByFilter(
+              'escalation_outbox',
+              'owner_phone = {:o} && status = {:s}',
+              '-updated',
+              5,
+              0,
+              { o: OWNER_PHONE, s: 'aguardando' },
+            )
+            if (outs && outs.length > 0) destino = outs[0]
+            console.log(
+              '[R-REPLY-CONFIRMADO]',
+              JSON.stringify({ referenceMessageId: refId, destino: destino ? destino.id : null }),
+            )
+          } else {
+            const outs = $app.findRecordsByFilter(
+              'escalation_outbox',
+              'owner_phone = {:o} && status = {:s}',
+              '-updated',
+              1,
+              0,
+              { o: OWNER_PHONE, s: 'aguardando' },
+            )
+            const vinculo = outs && outs.length > 0 ? outs[0] : null
+            const criadoEm = vinculo
+              ? new Date(
+                  String(vinculo.getString('created') || '').replace(' ', 'T') + 'Z',
+                ).getTime()
+              : 0
+            const idadeMin = criadoEm > 0 ? (Date.now() - criadoEm) / 60000 : 99999
+            // Sem referência, só aceita se o aviso acabou de sair (5 min): é a janela
+            // real de alguém ler o aviso e responder. Fora dela, é conversa interna.
+            if (vinculo && idadeMin <= 5) {
+              destino = vinculo
+              console.log(
+                '[R-JANELA-RECENTE]',
+                JSON.stringify({ destino: vinculo.id, idadeMin: Math.round(idadeMin) }),
+              )
+            } else {
+              console.log(
+                '[R-BLOQUEADO-SEM-REFERENCIA]',
+                JSON.stringify({
+                  textSample: rawCmdText.slice(0, 70),
+                  idadeMin: Math.round(idadeMin),
+                  reason: 'Nao e resposta a um aviso de escalada',
+                }),
+              )
+              return e.json(200, { status: 'r_blocked_not_a_reply' })
+            }
+          }
         } catch (_) {}
 
         if (destino) {
@@ -2401,14 +2449,19 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
     // fica calada nessa conversa até o auto-close ou o comando /ia.
     // Não vale para as mensagens que o PRÓPRIO CRM envia (AgentSentMessage / agent_*),
     // senão a IA se desligaria sozinha a cada resposta dela.
-    if (normalizedPhone && normalizedPhone !== OWNER_PHONE) {
+    // Também vale para mensagem no PRÓPRIO número da empresa (OWNER_PHONE): ele só
+    // consegue escrever ali pelo celular, então é o atendente falando.
+    if (normalizedPhone) {
       const origemMsg = String(body.type || eventType || '')
       const mid = String(messageId || '')
       const enviadaPeloCrm =
         origemMsg === 'AgentSentMessage' ||
         mid.indexOf('agent_') === 0 ||
         mid.indexOf('autoclose_') === 0
-      if (!enviadaPeloCrm) {
+      // fromApi distingue mensagem que saiu pela API de mensagem digitada no celular.
+      // A Z-API manda fromApi=false quando foi digitada no aparelho.
+      const digitadaNoTelefone = body.fromApi === false || body.fromApi === 'false'
+      if (!enviadaPeloCrm && (digitadaNoTelefone || origemMsg === 'ReceivedCallback')) {
         try {
           let ctrlAt = null
           const achou = $app.findRecordsByFilter(
