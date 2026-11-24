@@ -631,9 +631,11 @@ onRecordAfterCreateSuccess((e) => {
     cleanAuthPhoneDigits.startsWith('55') && cleanAuthPhoneDigits.length >= 12
       ? cleanAuthPhoneDigits.slice(2)
       : cleanAuthPhoneDigits
+  const aiOpenToAll = Boolean(validConfigRec.get('ai_open_to_all'))
   const isAuthorizedNumber =
-    Boolean(cleanAuthPhoneDigits) &&
-    (cleanPhoneDigits === cleanAuthPhoneDigits || phoneWithoutDdi === authWithoutDdi)
+    aiOpenToAll ||
+    (Boolean(cleanAuthPhoneDigits) &&
+      (cleanPhoneDigits === cleanAuthPhoneDigits || phoneWithoutDdi === authWithoutDdi))
   if (!isAuthorizedNumber) {
     console.log(
       '[UNAUTHORIZED-PHONE-IGNORED]',
@@ -651,7 +653,12 @@ onRecordAfterCreateSuccess((e) => {
     } catch (_) {}
     return e.next()
   }
-  console.log('[WORKER-STEP] 1. Authorized allowlist check passed for phone=' + maskedPhone)
+  console.log(
+    '[WORKER-STEP] 1. Authorized allowlist check passed for phone=' +
+      maskedPhone +
+      ' openToAll=' +
+      aiOpenToAll,
+  )
   try {
     // 4. Formatação de data/hora atual no fuso America/Sao_Paulo (horário de Brasília)
     let dateTimeSP = ''
@@ -808,7 +815,8 @@ onRecordAfterCreateSuccess((e) => {
       '4. TABELA DE DISPONIBILIDADE E PREÇOS (OBRIGATÓRIO):\n' +
       '- "Sob consulta" se aplica SOMENTE ao valor. Se a peça tem 1 unidade, a Disponibilidade é "1 un." e NUNCA "sob consulta";\n' +
       '- Estoque 0 (ou sem estoque): NUNCA use a palavra "indisponível" ou "sem estoque". Responda sempre: "disponível em até 48 horas" (pedido sob encomenda). O preço de venda deve ser informado normalmente se price > 0;\n' +
-      '- Preço 0 ou sem preço: informe "Sob consulta" no lugar do valor;\n' +
+      '- PREÇO AUSENTE (price = 0 ou vazio): NUNCA invente, NUNCA escreva "Sob consulta" e NUNCA chute valor. Nesse caso responda "Vou pedir o preço dessa peça para o Raphael e já te retorno" e acrescente [TRANSFERIR-HUMANO] e [MOTIVO: preco] na MESMA resposta;\n' +
+      '- Se vieram VÁRIAS peças e só ALGUMAS têm preço: apresente só as que TÊM preço e acrescente [TRANSFERIR-HUMANO] [MOTIVO: preco] para as demais;\n' +
       '- Caso composto (Preço 0 E Estoque 0): os dois avisos saem juntos: "Sob consulta" e "disponível em até 48 horas";\n' +
       '- Estoque > 0 e Preço > 0: informe o preço em R$ e a quantidade (ex.: "6 un.");\n' +
       '- REGRA PERMANENTE: É PROIBIDO USAR A PALAVRA "indisponível" EM QUALQUER RESPOSTA.\n' +
@@ -1755,11 +1763,12 @@ onRecordAfterCreateSuccess((e) => {
           const pDesc = String(rec.getString('description') || '').trim()
           let status = ''
           if (pStock > 0 && pPrice > 0) status = 'R$ ' + pPrice.toFixed(2) + ' (' + pStock + ' un.)'
-          else if (pStock <= 0 && pPrice <= 0) status = 'Sob consulta - disponível em até 48 horas'
+          else if (pStock <= 0 && pPrice <= 0)
+            status = 'PREÇO NÃO CADASTRADO - disponível em até 48 horas'
           else if (pStock <= 0) status = 'R$ ' + pPrice.toFixed(2) + ' - disponível em até 48 horas'
-          else status = 'Sob consulta (' + pStock + ' un.)'
+          else status = 'PREÇO NÃO CADASTRADO (' + pStock + ' un.)'
           const precoTexto =
-            pPrice > 0 ? 'R$ ' + pPrice.toFixed(2).replace('.', ',') : 'Sob consulta'
+            pPrice > 0 ? 'R$ ' + pPrice.toFixed(2).replace('.', ',') : 'PREÇO NÃO CADASTRADO'
           const disponibilidadeTexto = pStock > 0 ? pStock + ' un.' : 'disponível em até 48 horas'
           const obj = {
             sku: pSku,
@@ -1909,11 +1918,11 @@ onRecordAfterCreateSuccess((e) => {
           if (curStock > 0 && curPrice > 0) {
             statusAoVivo = 'R$ ' + curPrice.toFixed(2) + ' (' + curStock + ' un.)'
           } else if (curStock <= 0 && curPrice <= 0) {
-            statusAoVivo = 'Sob consulta - disponível em até 48 horas'
+            statusAoVivo = 'PREÇO NÃO CADASTRADO - disponível em até 48 horas'
           } else if (curStock <= 0) {
             statusAoVivo = 'R$ ' + curPrice.toFixed(2) + ' - disponível em até 48 horas'
           } else {
-            statusAoVivo = 'Sob consulta (' + curStock + ' un.)'
+            statusAoVivo = 'PREÇO NÃO CADASTRADO (' + curStock + ' un.)'
           }
           productInfo = {
             sku: cleanSku,
@@ -1934,7 +1943,7 @@ onRecordAfterCreateSuccess((e) => {
             estoque: liveStk,
             disponibilidade_info:
               liveStk <= 0 ? 'disponível em até 48 horas' : liveStk + ' un. em estoque',
-            status_consulta: 'Sob consulta - disponível em até 48 horas',
+            status_consulta: 'PREÇO NÃO CADASTRADO - disponível em até 48 horas',
             nao_encontrado: true,
           }
         }
@@ -2105,6 +2114,9 @@ onRecordAfterCreateSuccess((e) => {
       preSearchProductResults.produtos &&
       preSearchProductResults.produtos.length > 0
     ) {
+      const preSearchTemSemPreco = preSearchProductResults.produtos.some(
+        (p) => !(Number(p.preco) > 0),
+      )
       const preFoundList = preSearchProductResults.produtos.map((p) => {
         return (
           '- SKU: ' +
@@ -2114,7 +2126,7 @@ onRecordAfterCreateSuccess((e) => {
           ' | Marca: ' +
           (p.marca || 'N/D') +
           ' | Valor: ' +
-          (p.preco_texto || (p.preco > 0 ? 'R$ ' + p.preco.toFixed(2) : 'Sob consulta')) +
+          (p.preco > 0 ? p.preco_texto || 'R$ ' + p.preco.toFixed(2) : 'PREÇO NÃO CADASTRADO') +
           ' | Disponibilidade: ' +
           (p.disponibilidade_texto ||
             (p.estoque > 0 ? p.estoque + ' un.' : 'disponível em até 48 horas'))
@@ -2124,7 +2136,11 @@ onRecordAfterCreateSuccess((e) => {
         '[PRODUTOS REAIS ENCONTRADOS DETERMINISTICAMENTE NO CATÁLOGO DO ERP]:\n' +
         'A busca determinística pré-IA já consultou o banco para a mensagem do cliente e encontrou os seguintes produtos correspondentes:\n' +
         preFoundList.join('\n') +
-        '\n\nREGRA MANDATÓRIA: Os produtos acima EXISTEM em nosso estoque/catálogo. NUNCA responda "não encontrei", "não temos" ou "não trabalho com isso". Apresente os itens encontrados informando os valores e prazos (estoque 0 → "disponível em até 48 horas"; preço 0 → "Sob consulta"; os dois juntos só quando as duas condições ocorrerem). Nunca junte os dois avisos quando houver estoque.'
+        '\n\nREGRA MANDATÓRIA: Os produtos acima EXISTEM em nosso estoque/catálogo. NUNCA responda "não encontrei", "não temos" ou "não trabalho com isso". Estoque 0 significa "disponível em até 48 horas". ' +
+        (preSearchTemSemPreco
+          ? 'ATENÇÃO: uma ou mais peças acima estão SEM PREÇO cadastrado. Para essas NUNCA escreva "Sob consulta" nem invente valor: diga "Vou pedir o preço dessa peça para o Raphael e já te retorno" e acrescente [TRANSFERIR-HUMANO] e [MOTIVO: preco] na mesma resposta. As que TÊM preço podem ser apresentadas normalmente.'
+          : 'Todas as peças acima têm preço cadastrado: apresente o valor em R$ normalmente.') +
+        ' Nunca junte os dois avisos quando houver estoque.'
       chatMessages.push({
         role: 'system',
         content: preSearchNotice,
@@ -2501,6 +2517,7 @@ onRecordAfterCreateSuccess((e) => {
     let cleanAiReply = aiReply
       .replace(purchaseInterestRegex, '')
       .replace(transferMarkerRegex, '')
+      .replace(/\[MOTIVO:\s*[^\]]*\]/gi, '')
       .replace(/\r\n/g, '\n')
       .replace(/[^\S\r\n]{2,}/g, ' ')
       .replace(/\n{3,}/g, '\n\n')
@@ -2587,7 +2604,10 @@ onRecordAfterCreateSuccess((e) => {
           const reasonMarkerMatch = aiReply.match(
             /\[\s*TRANSFERIR\s*-\s*HUMANO\s*:\s*([^\]]+)\s*\]/i,
           )
-          if (reasonMarkerMatch && reasonMarkerMatch[1]) {
+          const explicitMotivo = aiReply.match(/\[MOTIVO:\s*([^\]]+)\]/i)
+          if (explicitMotivo && explicitMotivo[1]) {
+            transferReason = explicitMotivo[1].trim().toLowerCase()
+          } else if (reasonMarkerMatch && reasonMarkerMatch[1]) {
             transferReason = reasonMarkerMatch[1].trim()
           } else {
             const lowerContext = (incomingText + ' ' + aiReply).toLowerCase()
