@@ -2263,6 +2263,67 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
   // Se a conversa estiver com human_mode = true na collection chat_control,
   // retornar ignored_human_mode com status 200, sem enfileirar e sem chamar OpenAI.
   if (normalizedPhone) {
+    // ==========================================
+    // BLOQUEIO DE FORNECEDORES (regra do dono, 24/11)
+    // ==========================================
+    // Se o número é fornecedor no cadastro, a IA NÃO entra na conversa:
+    // não responde catálogo, não responde bom dia, não responde nada.
+    // O dono negocia direto com o fornecedor; robô só atrapalha.
+    // Também cobre quem está marcado como 'Ambos' (cliente + fornecedor).
+    try {
+      const digitsFor = String(normalizedPhone || '').replace(/\D/g, '')
+      let semDdiFor = digitsFor
+      if (semDdiFor.startsWith('55') && semDdiFor.length >= 12) semDdiFor = semDdiFor.slice(2)
+      let listaForn = []
+      if (digitsFor) {
+        try {
+          listaForn = $app.findRecordsByFilter(
+            'customers',
+            '(phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}) && (customer_type = {:tf} || customer_type = {:ta})',
+            '-created',
+            1,
+            0,
+            { p1: digitsFor, p2: semDdiFor, tf: 'Fornecedor', ta: 'Ambos' },
+          )
+        } catch (_) {
+          listaForn = []
+        }
+        // Plano B: registros antigos podem ter só o papel em `roles`
+        if (!listaForn || listaForn.length === 0) {
+          try {
+            const porPapeis = $app.findRecordsByFilter(
+              'customers',
+              '(phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}) && roles ~ {:r}',
+              '-created',
+              10,
+              0,
+              { p1: digitsFor, p2: semDdiFor, r: 'fornecedor' },
+            )
+            if (porPapeis && porPapeis.length > 0) {
+              // 'Ambos' também contém 'fornecedor'. Se for só fornecedor, bloqueia igual.
+              listaForn = porPapeis
+            }
+          } catch (_) {}
+        }
+      }
+      if (listaForn && listaForn.length > 0) {
+        console.log(
+          '[FORNECEDOR-IA-IGNORADO]',
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            phone: maskedSenderPhone,
+            messageId: messageId,
+            customer: String(listaForn[0].getString('name') || '').slice(0, 40),
+            customer_type: String(listaForn[0].getString('customer_type') || ''),
+            reason: 'Numero cadastrado como fornecedor: IA nao entra na conversa',
+          }),
+        )
+        return e.json(200, { status: 'ignored_fornecedor' })
+      }
+    } catch (fornErr) {
+      console.log('[FORNECEDOR-CHECK-ERR]', String(fornErr).slice(0, 200))
+    }
+
     try {
       const activeControls = $app.findRecordsByFilter(
         'chat_control',
