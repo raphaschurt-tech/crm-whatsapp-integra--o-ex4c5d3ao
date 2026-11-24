@@ -2254,6 +2254,65 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       }
     }
 
+    // ==========================================
+    // ATENDENTE RESPONDEU DO CELULAR -> IA SAI DA CONVERSA (regra do dono, 24/11)
+    // ==========================================
+    // Quando o Raphael (ou qualquer atendente) responde pelo celular, esta mensagem
+    // chega como fromMe=true. Antes, a IA continuava e falava por cima ("Como posso
+    // te ajudar?" depois de ele já ter respondido). Agora: liga human_mode e a IA
+    // fica calada nessa conversa até o auto-close ou o comando /ia.
+    // Não vale para as mensagens que o PRÓPRIO CRM envia (AgentSentMessage / agent_*),
+    // senão a IA se desligaria sozinha a cada resposta dela.
+    if (normalizedPhone && normalizedPhone !== OWNER_PHONE) {
+      const origemMsg = String(body.type || eventType || '')
+      const mid = String(messageId || '')
+      const enviadaPeloCrm =
+        origemMsg === 'AgentSentMessage' ||
+        mid.indexOf('agent_') === 0 ||
+        mid.indexOf('autoclose_') === 0
+      if (!enviadaPeloCrm) {
+        try {
+          let ctrlAt = null
+          const achou = $app.findRecordsByFilter(
+            'chat_control',
+            'phone = {:phone}',
+            '-created',
+            1,
+            0,
+            { phone: normalizedPhone },
+          )
+          if (achou && achou.length > 0) ctrlAt = achou[0]
+          if (ctrlAt) {
+            if (!Boolean(ctrlAt.get('human_mode'))) {
+              ctrlAt.set('human_mode', true)
+              ctrlAt.set('paused_by', 'atendente')
+              ctrlAt.set('paused_reason', 'atendente_respondeu')
+              $app.save(ctrlAt)
+            }
+          } else {
+            const colCtrl = $app.findCollectionByNameOrId('chat_control')
+            const novoCtrl = new Record(colCtrl)
+            novoCtrl.set('phone', normalizedPhone)
+            novoCtrl.set('human_mode', true)
+            novoCtrl.set('paused_by', 'atendente')
+            novoCtrl.set('paused_reason', 'atendente_respondeu')
+            $app.save(novoCtrl)
+          }
+          console.log(
+            '[IA-PAUSADA-ATENDENTE-RESPONDEU]',
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              phone: maskedSenderPhone,
+              messageId: messageId,
+              origem: origemMsg,
+            }),
+          )
+        } catch (pauseErr) {
+          console.log('[IA-PAUSADA-ERR]', String(pauseErr).slice(0, 200))
+        }
+      }
+    }
+
     return e.json(200, { status: 'ignored_from_me' })
   }
 
