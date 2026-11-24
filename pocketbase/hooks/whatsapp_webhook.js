@@ -2081,6 +2081,102 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
         lowerCmdText.indexOf('/ia') === 0 ||
         lowerCmdText.indexOf('/atendente') === 0 ||
         lowerCmdText.indexOf('/r') === 0
+
+      // ==========================================================
+      // TRAVA ANTI-ECO (24/11): só reformula o que é RESPOSTA AO CLIENTE.
+      // ----------------------------------------------------------
+      // O /r aceitava qualquer texto do dono e mandava para o cliente. Resultado
+      // real: ele escreveu "Entendi, Roger é fornecedor. O que você gostaria de
+      // informar a ele?" pensando em falar comigo, e isso foi enviado AO FORNECEDOR
+      // ([AI-REWRITE-SENT] 13:44:16). Bloqueios:
+      //   (a) pergunta de análise/dúvida -> é conversa com o assistente, não resposta;
+      //   (b) texto dirigido a assistente/bot/IA/robô;
+      //   (c) comandos e saúde do sistema (worker/fornecedor/sku preço etc.);
+      //   (d) número que é FORNECEDOR puro: o /r nunca manda para fornecedor.
+      let pareceConversaComAssistente = false
+      const txtMin = rawCmdText.toLowerCase()
+      if (txtMin.indexOf('?') !== -1) pareceConversaComAssistente = true
+      const chamandoAssistente = [
+        'assistente',
+        'chatbot',
+        ' robô',
+        ' robo',
+        'bot ',
+        ' ia ',
+        'você gostaria',
+        'voce gostaria',
+        'o que você',
+        'o que voce',
+        'você pode',
+        'voce pode',
+        'me diga',
+        'me diz',
+        'confirma',
+        'verifica',
+        'analisa',
+        'como assim',
+        'não entendi',
+        'nao entendi',
+      ]
+      for (let ci = 0; ci < chamandoAssistente.length; ci++) {
+        if ((' ' + txtMin + ' ').indexOf(chamandoAssistente[ci]) !== -1) {
+          pareceConversaComAssistente = true
+          break
+        }
+      }
+      const assuntoDoSistema = [
+        'fornecedor',
+        'worker',
+        'sku',
+        'estoque',
+        'cadastro',
+        'preço',
+        'preco',
+        'planilha',
+        'relatório',
+        'relatorio',
+        'produto',
+        'migração',
+        'migracao',
+      ]
+      let falandoDoSistema = false
+      for (let si = 0; si < assuntoDoSistema.length; si++) {
+        if (txtMin.indexOf(assuntoDoSistema[si]) !== -1) {
+          falandoDoSistema = true
+          break
+        }
+      }
+      // número de destino é fornecedor puro? então nunca envia
+      let destinoEhFornecedor = false
+      try {
+        const digitsCli = String(normalizedPhone || '').replace(/\D/g, '')
+        let semDdiCli = digitsCli
+        if (semDdiCli.startsWith('55') && semDdiCli.length >= 12) semDdiCli = semDdiCli.slice(2)
+        const fornDoDestino = $app.findRecordsByFilter(
+          'customers',
+          'phone ~ {:p1} && customer_type = {:t} && deleted != true',
+          '-created',
+          1,
+          0,
+          { p1: digitsCli, t: 'Fornecedor' },
+        )
+        destinoEhFornecedor = Boolean(fornDoDestino && fornDoDestino.length > 0)
+      } catch (_) {}
+
+      if (!ehAvisoDoSistema && (pareceConversaComAssistente || falandoDoSistema)) {
+        console.log(
+          '[R-BLOQUEADO-NAO-E-RESPOSTA-AO-CLIENTE]',
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            textSample: rawCmdText.slice(0, 90),
+            pergunta: pareceConversaComAssistente,
+            assuntoSistema: falandoDoSistema,
+            reason: 'Texto parece conversa com o assistente; nao vai para cliente',
+          }),
+        )
+        return e.json(200, { status: 'r_blocked_not_a_client_reply' })
+      }
+
       if (!ehAvisoDoSistema) {
         let destino = null
         try {
@@ -2102,6 +2198,36 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
           const clienteNome = String(destino.getString('cliente_nome') || '').trim()
           // Se o dono quiser responder ao próprio cliente de teste, o vínculo aponta para ele mesmo.
           if (clientePhone) {
+            // Trava (24/11): o /r NUNCA envia para fornecedor. O fornecedor é parceiro,
+            // não cliente; resposta reformulada ali só gera confusão e vazamento.
+            let destinoForn = false
+            try {
+              const digitsDest = String(clientePhone || '').replace(/\\D/g, '')
+              let semDdiDest = digitsDest
+              if (semDdiDest.startsWith('55') && semDdiDest.length >= 12) {
+                semDdiDest = semDdiDest.slice(2)
+              }
+              const fornDest = $app.findRecordsByFilter(
+                'customers',
+                '(phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2}) && customer_type = {:t} && deleted != true',
+                '-created',
+                1,
+                0,
+                { p1: digitsDest, p2: semDdiDest, t: 'Fornecedor' },
+              )
+              destinoForn = Boolean(fornDest && fornDest.length > 0)
+            } catch (_) {}
+            if (destinoForn) {
+              console.log(
+                '[R-BLOQUEADO-DESTINO-FORNECEDOR]',
+                JSON.stringify({
+                  timestamp: new Date().toISOString(),
+                  cliente: maskedSenderPhone,
+                  textSample: rawCmdText.slice(0, 80),
+                }),
+              )
+              return e.json(200, { status: 'r_blocked_supplier_destination' })
+            }
             let reformulado = ''
             let usouIA = false
             try {
