@@ -746,21 +746,31 @@ onRecordAfterCreateSuccess((e) => {
     // resposta da IA para este telefone foi há mais de 12 horas (ou nunca houve).
     // Antes era "existe qualquer resposta anterior?" — isso deixava todo cliente
     // antigo sem cumprimento para sempre (158 registros = nunca mais cumprimenta).
+    // 5. Primeira mensagem desta CONVERSA (não "primeira resposta da IA").
+    // Antes contava só respostas da IA em message_processing: se o atendente tinha
+    // escrito pelo celular ("Bom dia") e a IA ainda não, ela se achava no começo do
+    // atendimento e cumprimentava de novo. Caso Gildo, 25/11 10:49.
     let isFirstAiReplyInConversation = false
     let horasDesdeUltimaResposta = null
     try {
       const cleanP = String(phone || '').replace(/'/g, "\\'")
-      const prevReplies = $app.findRecordsByFilter(
-        'message_processing',
-        "phone = '" + cleanP + "' && replySent = true && id != '" + recordId + "'",
+      const prevMsgs = $app.findRecordsByFilter(
+        'webhook_received',
+        "(phone.phone = '" +
+          cleanP +
+          "' || chat.phone = '" +
+          cleanP +
+          "') && messageId != '" +
+          String(messageId || '').replace(/'/g, "\\'") +
+          "'",
         '-created',
         1,
         0,
       )
-      if (!prevReplies || prevReplies.length === 0) {
+      if (!prevMsgs || prevMsgs.length === 0) {
         isFirstAiReplyInConversation = true
       } else {
-        const rawCreated = prevReplies[0].getString('created') || prevReplies[0].created
+        const rawCreated = prevMsgs[0].getString('created') || prevMsgs[0].created
         let lastMs = 0
         if (rawCreated instanceof Date) {
           lastMs = rawCreated.getTime()
@@ -773,6 +783,8 @@ onRecordAfterCreateSuccess((e) => {
           if (Date.now() - lastMs > 12 * 3600 * 1000) {
             isFirstAiReplyInConversation = true
           }
+        } else {
+          isFirstAiReplyInConversation = true
         }
       }
     } catch (firstReplyCheckErr) {
@@ -1003,12 +1015,146 @@ onRecordAfterCreateSuccess((e) => {
         }
       }
     }
+    // ==========================================
+    // HISTÓRICO REAL DA CONVERSA (todas as mensagens, não só as que a IA respondeu)
+    // ==========================================
+    // BUG CORRIGIDO (caso Gildo, 25/11): o histórico vinha SÓ de message_processing,
+    // que só guarda mensagens que a IA respondeu. Tudo que o atendente escreveu pelo
+    // celular ("ficou pronta a caixa") ficava de fora — a IA não sabia de qual peça o
+    // cliente falava, não sabia que a conversa já existia e cumprimentava de novo.
+    // Agora a conversa vem de webhook_received, que registra TODAS as mensagens.
+    const eventosConversa = []
+    const textosJaNaConversa = {}
+    for (let k = 1; k < chatMessages.length; k++) {
+      if (chatMessages[k].role === 'assistant') {
+        const tc = String(chatMessages[k].content || '').trim()
+        if (tc) textosJaNaConversa[tc] = true
+      }
+    }
+    const msDoRegistro = (rec) => {
+      try {
+        const momentVal = Number(rec.get('moment'))
+        if (momentVal && momentVal > 0) return momentVal * 1000
+      } catch (_) {}
+      try {
+        const raw = rec.getString('created') || rec.created
+        if (raw instanceof Date) return raw.getTime()
+        const s = String(raw || '')
+        const ms = new Date(s.replace(' ', 'T').replace(/Z?$/, 'Z')).getTime()
+        return isNaN(ms) ? 0 : ms
+      } catch (_) {
+        return 0
+      }
+    }
+    const lerTextoDoWebhook = (rec) => {
+      try {
+        const rawText = rec.getString('text') || ''
+        if (!rawText) return ''
+        try {
+          const parsed = JSON.parse(rawText)
+          if (parsed && typeof parsed === 'object') {
+            return String(parsed.message || parsed.text || parsed.conversation || '').trim()
+          }
+          return String(parsed || '').trim()
+        } catch (_) {
+          return String(rawText).trim()
+        }
+      } catch (_) {
+        return ''
+      }
+    }
+    let mensagensDoAtendente = 0
+    try {
+      const corteConversa = new Date(Date.now() - 6 * 3600 * 1000).toISOString()
+      const foneSql = String(phone || '').replace(/'/g, "\\'")
+      const conversaRecente = $app.findRecordsByFilter(
+        'webhook_received',
+        "(phone.phone = '" +
+          foneSql +
+          "' || chat.phone = '" +
+          foneSql +
+          "') && created >= {:corte}",
+        '-created',
+        40,
+        0,
+        { corte: corteConversa },
+      )
+      const jaIncluida = {}
+      const idAtualW = String(messageId || '')
+      if (idAtualW) jaIncluida[idAtualW] = true
+      for (let i = (conversaRecente || []).length - 1; i >= 0; i--) {
+        const recW = conversaRecente[i]
+        const mid = String(recW.getString('messageId') || '')
+        if (mid && jaIncluida[mid]) continue
+        const txt = lerTextoDoWebhook(recW)
+        if (!txt) continue
+        const veioDeMim = Boolean(recW.get('fromMe'))
+        if (veioDeMim) {
+          // Eco da própria resposta da IA: já está na conversa pelo histórico acima.
+          if (textosJaNaConversa[txt]) {
+            if (mid) jaIncluida[mid] = true
+            continue
+          }
+          mensagensDoAtendente++
+        }
+        if (mid) jaIncluida[mid] = true
+        eventosConversa.push({
+          ms: msDoRegistro(recW),
+          role: veioDeMim ? 'assistant' : 'user',
+          texto: veioDeMim ? '[O atendente da loja escreveu ao cliente]: ' + txt : txt,
+        })
+      }
+    } catch (convErr) {
+      console.log('[AI-CONVERSA-REAL-ERR]', String(convErr).slice(0, 160))
+    }
+    eventosConversa.sort((a, b) => a.ms - b.ms)
+    if (eventosConversa.length > 0) {
+      // Monta do zero: system + conversa real + mensagem atual.
+      // O histórico de message_processing vira fallback só do que não veio no webhook.
+      const conversaFinal = chatMessages.slice(1)
+      chatMessages.length = 1
+      const jaTemNoWebhook = {}
+      for (let i = 0; i < eventosConversa.length; i++) {
+        const t = eventosConversa[i].texto.replace(
+          '[O atendente da loja escreveu ao cliente]: ',
+          '',
+        )
+        if (t) jaTemNoWebhook[t] = true
+      }
+      for (let i = 0; i < conversaFinal.length; i++) {
+        const conteudo = String(conversaFinal[i].content || '').trim()
+        if (!conteudo) continue
+        // Só entra o que o webhook_received não trouxe (mensagem antiga já purgada da coleção).
+        if (!jaTemNoWebhook[conteudo]) {
+          eventosConversa.push({ ms: 0, role: conversaFinal[i].role, texto: conteudo })
+        }
+      }
+      eventosConversa.sort((a, b) => a.ms - b.ms)
+      const janela =
+        eventosConversa.length > MAX_HISTORY_SENT * 2
+          ? eventosConversa.slice(eventosConversa.length - MAX_HISTORY_SENT * 2)
+          : eventosConversa
+      for (let i = 0; i < janela.length; i++) {
+        if (!janela[i].texto) continue
+        chatMessages.push({ role: janela[i].role, content: janela[i].texto })
+        historyTurnsCount++
+      }
+    }
     // Limita a janela: descarta as interações mais antigas mantendo o system prompt no índice 0
     if (chatMessages.length - 1 > MAX_HISTORY_SENT * 2) {
       const excesso = chatMessages.length - 1 - MAX_HISTORY_SENT * 2
       chatMessages.splice(1, excesso)
       historyTurnsCount = Math.max(0, historyTurnsCount - excesso)
     }
+    console.log(
+      '[AI-HISTORICO-REAL]',
+      JSON.stringify({
+        phone: maskedPhone,
+        mensagensDaConversa: eventosConversa.length,
+        turnosEnviados: chatMessages.length - 1,
+        mensagensDoAtendente: mensagensDoAtendente,
+      }),
+    )
     console.log(
       '[AI-HISTORY-DEBUG]',
       JSON.stringify({

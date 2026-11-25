@@ -342,6 +342,53 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
     }
   }
 
+  // ==========================================
+  // 1b. REPARO: religar no cadastro as mensagens antigas que ficaram presas no LID
+  // ==========================================
+  // BUG CORRIGIDO (caso Gildo, 25/11): o Raphael escreveu "Bom dia" e "ficou pronta a
+  // caixa" pelo celular. Essas mensagens chegaram com isLid=true e SEM telefone. Como
+  // ele é o dono, a mensagem não passa pelo cadastro de LID e ficava gravada como
+  // {"isLid":true,"phone":"252793235456163"} — fora da conversa do cliente. A IA não
+  // via que ele já tinha falado, não sabia de qual peça se tratava e cumprimentava de
+  // novo. Provado no log: o mapa LID->telefone do Gildo só nasceu às 13:49:39Z, DEPOIS
+  // das duas mensagens do dono (13:49:11Z e 13:49:18Z).
+  // Agora, sempre que um LID é mapeado para um telefone, as mensagens daquele LID que
+  // já estavam no banco sem telefone são religadas — o histórico passa a ser contínuo.
+  if (!isFromMe && detectedLid && normalizedPhone && normalizedPhone.length >= 10) {
+    try {
+      const lidLimpo = String(detectedLid).replace(/'/g, "\\'")
+      const presas = $app.findRecordsByFilter(
+        'webhook_received',
+        "chat.phone = '" + lidLimpo + "'",
+        '-created',
+        300,
+        0,
+      )
+      let religadas = 0
+      for (let i = 0; i < (presas || []).length; i++) {
+        const recP = presas[i]
+        try {
+          recP.set('phone', { phone: normalizedPhone })
+          recP.set('chat', { phone: normalizedPhone })
+          $app.save(recP)
+          religadas++
+        } catch (_) {}
+      }
+      if (religadas > 0) {
+        console.log(
+          '[LID-HISTORICO-RELIGADO]',
+          JSON.stringify({
+            lid: detectedLid,
+            telefone: normalizedPhone.slice(0, 4) + '****' + normalizedPhone.slice(-2),
+            mensagensReligadas: religadas,
+          }),
+        )
+      }
+    } catch (reparoErr) {
+      console.log('[LID-HISTORICO-ERR]', String(reparoErr).slice(0, 150))
+    }
+  }
+
   // 2. RESOLUÇÃO: se for fromMe=true e NÃO tiver telefone resolvido, mas tiver detectedLid (ou hasLid),
   // consultamos whatsapp_lid_maps para encontrar o telefone real correspondente!
   if (isFromMe && !normalizedPhone && detectedLid) {
@@ -2518,7 +2565,43 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       // fromApi distingue mensagem que saiu pela API de mensagem digitada no celular.
       // A Z-API manda fromApi=false quando foi digitada no aparelho.
       const digitadaNoTelefone = body.fromApi === false || body.fromApi === 'false'
-      if (!enviadaPeloCrm && (digitadaNoTelefone || origemMsg === 'ReceivedCallback')) {
+      // BUG CORRIGIDO (caso Gildo, 25/11 10:49 BRT): a IA se pausava sozinha.
+      // O texto que o PRÓPRIO worker da IA envia também volta como eco
+      // fromMe=true / ReceivedCallback; sem esta checagem ele entrava na regra
+      // "atendente respondeu" e ligava human_mode — com paused_by=atendente
+      // logo depois de uma resposta da IA. Se o texto é igual a uma resposta
+      // recente da IA para este telefone, não é o atendente: é a própria IA.
+      let ehEcoDaPropriaIa = false
+      if (!enviadaPeloCrm) {
+        try {
+          const textoEco = String(incomingText || '').trim()
+          if (textoEco) {
+            const corteEco = new Date(Date.now() - 10 * 60 * 1000).toISOString()
+            const respostasIa = $app.findRecordsByFilter(
+              'message_processing',
+              'phone = {:phone} && replySent = true && created >= {:corte}',
+              '-created',
+              10,
+              0,
+              { phone: normalizedPhone, corte: corteEco },
+            )
+            for (let i = 0; i < (respostasIa || []).length; i++) {
+              if (String(respostasIa[i].getString('aiReplyText') || '').trim() === textoEco) {
+                ehEcoDaPropriaIa = true
+                break
+              }
+            }
+          }
+        } catch (ecoErr) {
+          console.log('[IA-ECO-CHECK-ERR]', String(ecoErr).slice(0, 120))
+        }
+      }
+      if (ehEcoDaPropriaIa) {
+        console.log(
+          '[IA-ECO-NAO-PAUSA-IA]',
+          JSON.stringify({ phone: maskedSenderPhone, messageId: messageId }),
+        )
+      } else if (!enviadaPeloCrm && (digitadaNoTelefone || origemMsg === 'ReceivedCallback')) {
         try {
           let ctrlAt = null
           const achou = $app.findRecordsByFilter(
