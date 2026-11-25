@@ -52,6 +52,21 @@ routerAdd('GET', '/backend/v1/souis/imagens-probe', (e) => {
     }
   }
 
+  // Passthrough restrito a /diag/* para testar limites do bridge sem republicar.
+  const extraPath = String(e.request.url.query().get('path') || '')
+  if (extraPath) {
+    if (extraPath.indexOf('/diag/') !== 0) {
+      return e.json(400, { ok: false, erro: 'path permitido apenas em /diag/' })
+    }
+    const r = call(extraPath)
+    return e.json(200, {
+      ok: r.status === 200,
+      status: r.status,
+      temToken: Boolean(bridgeToken),
+      body: r.body,
+    })
+  }
+
   const qtd = Number(e.request.url.query().get('linhas') || '100')
 
   const schema = call('/diag/schema?busca=IMAGENS')
@@ -98,9 +113,48 @@ routerAdd('GET', '/backend/v1/souis/imagens-probe', (e) => {
     if (porCod[key].arquivos.length < 6) porCod[key].arquivos.push(arq)
   }
 
+  // Cruzamento com o CRM: cada CODPROD da amostra existe como products.sku?
+  const conferencia = []
+  let achouNoCrm = 0
+  let naoAchouNoCrm = 0
+  for (let i = 0; i < linhas.length && i < 20; i++) {
+    const cod = String(linhas[i].CODPROD || '').trim()
+    if (!cod) continue
+    let prod = null
+    try {
+      prod = $app.findFirstRecordByFilter('products', 'sku = {:s}', { s: cod })
+    } catch (errP) {
+      prod = null
+    }
+    if (prod) {
+      achouNoCrm++
+      if (conferencia.length < 10) {
+        conferencia.push({
+          sku: cod,
+          crm_name: prod.getString('name'),
+          souis_name: String(linhas[i].nmprod || ''),
+          pasta: linhas[i].pasta,
+        })
+      }
+    } else {
+      naoAchouNoCrm++
+      if (conferencia.length < 10) {
+        conferencia.push({
+          sku: cod,
+          crm_name: '(NAO EXISTE NO CRM)',
+          souis_name: String(linhas[i].nmprod || ''),
+          pasta: linhas[i].pasta,
+        })
+      }
+    }
+  }
+
   return e.json(200, {
     ok: true,
     temToken: Boolean(bridgeToken),
+    achouNoCrm: achouNoCrm,
+    naoAchouNoCrm: naoAchouNoCrm,
+    conferencia: conferencia,
     schemaStatus: schema.status,
     amostraStatus: amostra.status,
     erroAmostra: cut(erroAmostra),
