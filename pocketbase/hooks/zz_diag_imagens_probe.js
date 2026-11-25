@@ -52,24 +52,65 @@ routerAdd('GET', '/backend/v1/souis/imagens-probe', (e) => {
     }
   }
 
-  const schema = call('/diag/schema?busca=IMAGENS')
-  const amostra = call('/diag/amostra?tabela=VW_PRODUTO_IMAGENS&linhas=5')
+  const qtd = Number(e.request.url.query().get('linhas') || '100')
 
-  let contagem = null
-  const todas = call('/diag/amostra?tabela=VW_PRODUTO_IMAGENS&linhas=50')
-  if (todas.json) {
-    const arr = Array.isArray(todas.json)
-      ? todas.json
-      : todas.json.rows || todas.json.data || todas.json.linhas || null
-    if (arr) contagem = { amostraLinhas: arr.length, primeira: cut(arr[0] || null) }
+  const schema = call('/diag/schema?busca=IMAGENS')
+  const amostra = call('/diag/amostra?tabela=VW_PRODUTO_IMAGENS&linhas=' + qtd)
+
+  let linhas = []
+  let erroAmostra = ''
+  if (amostra.json && Array.isArray(amostra.json.amostra)) {
+    linhas = amostra.json.amostra
+  } else if (amostra.status !== 200) {
+    erroAmostra = amostra.body
+  }
+
+  // Diagnóstico: código do produto x nome da pasta x nome do arquivo
+  const porCod = {}
+  let arquivoComExtensao = 0
+  let arquivoSemExtensao = 0
+  let pastaDifereDoCodigo = 0
+  const exemplosDiferenca = []
+  let semArquivo = 0
+
+  for (let i = 0; i < linhas.length; i++) {
+    const r = linhas[i] || {}
+    const cod = String(r.CODPROD === undefined || r.CODPROD === null ? '' : r.CODPROD).trim()
+    const pasta = String(r.pasta === undefined || r.pasta === null ? '' : r.pasta).trim()
+    const arq = String(
+      r.nomearquivo === undefined || r.nomearquivo === null ? '' : r.nomearquivo,
+    ).trim()
+
+    if (!arq) semArquivo++
+
+    if (arq.indexOf('.') !== -1) arquivoComExtensao++
+    else if (arq) arquivoSemExtensao++
+
+    if (cod && pasta && cod !== pasta) {
+      pastaDifereDoCodigo++
+      if (exemplosDiferenca.length < 10) {
+        exemplosDiferenca.push({ CODPROD: cod, pasta: pasta, arquivo: arq })
+      }
+    }
+
+    const key = cod || '(vazio)'
+    if (!porCod[key]) porCod[key] = { CODPROD: key, pasta: pasta, arquivos: [] }
+    if (porCod[key].arquivos.length < 6) porCod[key].arquivos.push(arq)
   }
 
   return e.json(200, {
     ok: true,
-    bridgeHost: cut(bridgeUrl),
     temToken: Boolean(bridgeToken),
-    schema: { status: schema.status, body: schema.body },
-    amostra: { status: amostra.status, body: amostra.body },
-    contagem: contagem,
+    schemaStatus: schema.status,
+    amostraStatus: amostra.status,
+    erroAmostra: cut(erroAmostra),
+    linhasLidas: linhas.length,
+    produtosDistintos: Object.keys(porCod).length,
+    arquivoComExtensao: arquivoComExtensao,
+    arquivoSemExtensao: arquivoSemExtensao,
+    semArquivo: semArquivo,
+    pastaDifereDoCodigo: pastaDifereDoCodigo,
+    exemplosDiferenca: exemplosDiferenca,
+    primeirasLinhas: linhas.slice(0, 15),
   })
 })
