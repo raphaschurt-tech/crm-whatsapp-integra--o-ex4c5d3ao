@@ -377,26 +377,36 @@ cronAdd('ai_human_chat_auto_close_cron', '*/2 * * * *', () => {
             console.log('[AUTO-CLOSE-SEND-ERR]', String(sendCloseErr))
           }
         }
-        // Registro interno do encerramento: fica no historico para o dono ver, mas
-        // NUNCA vai para o cliente. No modo silencioso e uma nota interna.
-        try {
-          const colW = $app.findCollectionByNameOrId('webhook_received')
-          const recW = new Record(colW)
-          recW.set('type', enviarAviso ? 'AgentSentMessage' : 'InternalNote')
-          recW.set('phone', { phone: ctrlPhone })
-          recW.set('fromMe', true)
-          recW.set('text', {
-            message: enviarAviso
-              ? autoCloseMsg
-              : 'Atendimento encerrado por inatividade — IA retomou, sem mensagem ao cliente.',
-          })
-          recW.set('chat', { phone: ctrlPhone })
-          recW.set('sender', { role: 'agent', internal: !enviarAviso })
-          recW.set('status', enviarAviso ? 'SENT' : 'INTERNAL')
-          recW.set('messageId', 'autoclose_' + Date.now() + '_' + $security.randomString(6))
-          recW.set('moment', Math.floor(Date.now() / 1000))
-          $app.save(recW)
-        } catch (_) {}
+        // CORRECAO 25/11: no modo silencioso NAO GRAVA NADA em webhook_received.
+        // A nota interna era gravada nessa colecao com fromMe=true, e os hooks que
+        // reagem a mensagem (e o proprio envio) a tratavam como mensagem real — ela
+        // vazou para 20 clientes/fornecedores em 24/11 (ex.: Jurandir Max Kit 21:40).
+        // Agora o encerramento silencioso existe APENAS no log, nunca como mensagem.
+        if (enviarAviso) {
+          try {
+            const colW = $app.findCollectionByNameOrId('webhook_received')
+            const recW = new Record(colW)
+            recW.set('type', 'AgentSentMessage')
+            recW.set('phone', { phone: ctrlPhone })
+            recW.set('fromMe', true)
+            recW.set('text', { message: autoCloseMsg })
+            recW.set('chat', { phone: ctrlPhone })
+            recW.set('sender', { role: 'agent' })
+            recW.set('status', 'SENT')
+            recW.set('messageId', 'autoclose_' + Date.now() + '_' + $security.randomString(6))
+            recW.set('moment', Math.floor(Date.now() / 1000))
+            $app.save(recW)
+          } catch (_) {}
+        } else {
+          console.log(
+            '[AUTO-CLOSE-SILENCIOSO]',
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              phone: ctrlPhone.slice(0, 4) + '****' + ctrlPhone.slice(-2),
+              nota: 'Nenhuma mensagem enviada ao cliente.',
+            }),
+          )
+        }
         // 2. Reativar a IA (human_mode = false) LIMPANDO a marcação de motivo (paused_by)
         ctrl.set('human_mode', false)
         ctrl.set('paused_by', '')
