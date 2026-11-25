@@ -58,12 +58,66 @@ routerAdd('GET', '/backend/v1/souis/imagens-probe', (e) => {
     if (extraPath.indexOf('/diag/') !== 0) {
       return e.json(400, { ok: false, erro: 'path permitido apenas em /diag/' })
     }
-    const r = call(extraPath)
+    let raw = ''
+    let st = 0
+    try {
+      const res = $http.send({
+        url: bridgeUrl + extraPath,
+        method: 'GET',
+        headers: headers,
+        timeout: 60,
+      })
+      st = res.statusCode
+      raw = JSON.stringify(res.json || null)
+      if (raw === 'null' && res.body) {
+        // body pode vir como array de bytes; decodifica
+        try {
+          const arr = JSON.parse(String(res.body))
+          if (Array.isArray(arr)) {
+            let s = ''
+            for (let i = 0; i < arr.length; i++) s += String.fromCharCode(arr[i])
+            raw = s
+          } else {
+            raw = String(res.body)
+          }
+        } catch (errBody) {
+          raw = String(res.body)
+        }
+      }
+    } catch (errRaw) {
+      raw = 'ERRO: ' + String(errRaw)
+    }
+
+    let codigos = []
+    let total = null
+    try {
+      const j = JSON.parse(raw)
+      const arr = Array.isArray(j) ? j : j.amostra || null
+      if (arr) {
+        total = arr.length
+        for (let i = 0; i < arr.length && i < 25; i++) {
+          codigos.push(String(arr[i].CODPROD) + '|' + String(arr[i].pasta))
+        }
+      } else if (j && j.linhas !== undefined) {
+        total = j.linhas
+      }
+    } catch (errParse) {
+      return e.json(200, {
+        ok: false,
+        status: st,
+        erroParse: String(errParse),
+        tamanho: raw.length,
+        inicio: raw.substring(0, 600),
+      })
+    }
+
     return e.json(200, {
-      ok: r.status === 200,
-      status: r.status,
+      ok: st === 200,
+      status: st,
       temToken: Boolean(bridgeToken),
-      body: r.body,
+      total: total,
+      tamanho: raw.length,
+      codigos: codigos,
     })
   }
 
