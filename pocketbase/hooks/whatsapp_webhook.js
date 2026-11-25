@@ -1828,7 +1828,7 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       try {
         const matchingCustomers = $app.findRecordsByFilter(
           'customers',
-          'phone ~ {:p1} || phone ~ {:p2}',
+          'phones_all ~ {:p1} || phones_all ~ {:p2} || phone ~ {:p1} || phone ~ {:p2}',
           '-created',
           1,
           0,
@@ -2595,7 +2595,7 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
         try {
           listaForn = $app.findRecordsByFilter(
             'customers',
-            '(phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}) && customer_type = {:tf} && deleted != true',
+            '(phones_all ~ {:p1} || phones_all ~ {:p2} || phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}) && customer_type = {:tf} && deleted != true',
             '-created',
             1,
             0,

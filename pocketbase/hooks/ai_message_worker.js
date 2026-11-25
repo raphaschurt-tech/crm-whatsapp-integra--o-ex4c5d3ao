@@ -1039,7 +1039,7 @@ onRecordAfterCreateSuccess((e) => {
         // para que um segundo celular encontre o cadastro em vez de duplicar.
         const foundList = $app.findRecordsByFilter(
           'customers',
-          'phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}',
+          'phones_all ~ {:p1} || phones_all ~ {:p2} || phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}',
           '-created',
           1,
           0,
@@ -2975,7 +2975,7 @@ onRecordAfterCreateSuccess((e) => {
             // o cadastro já existente em vez de criar um contato novo.
             const foundCusts = $app.findRecordsByFilter(
               'customers',
-              'phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}',
+              'phones_all ~ {:p1} || phones_all ~ {:p2} || phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}',
               '-created',
               1,
               0,
