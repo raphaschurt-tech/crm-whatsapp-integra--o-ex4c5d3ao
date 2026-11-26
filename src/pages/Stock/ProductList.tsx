@@ -420,7 +420,7 @@ export default function ProductList() {
                       className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer h-4 w-4"
                     />
                   </th>
-                  <th className="p-4 w-16">Foto</th>
+                  <th className="p-4 w-28">Foto</th>
                   <th className="p-4">Produto / SKU</th>
                   <th className="p-4">Naturezas</th>
                   <th className="p-4">Preço</th>
@@ -469,7 +469,7 @@ export default function ProductList() {
                         <button
                           type="button"
                           onClick={() => navigate(`/produtos/${p.id}`)}
-                          className="block h-12 w-12 overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+                          className="block h-[88px] w-[88px] overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
                           title="Abrir produto"
                         >
                           {p.images && p.images.length > 0 ? (
