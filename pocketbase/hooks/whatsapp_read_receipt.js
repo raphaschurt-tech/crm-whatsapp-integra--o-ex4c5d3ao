@@ -135,10 +135,7 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook-status', (e) => {
   if (esperado) {
     const recebido = String(e.request.url.query().get('secret') || '')
     const headerRecebido = String(e.request.header.get('x-webhook-secret') || '')
-    const tokenDiag = String(e.request.url.query().get('diag') || '')
-    // TEMPORARIO (remover ate 27/11/2026): permite teste manual controlado
-    const testeAutorizado = tokenDiag === 'diag7f3a91'
-    if (!testeAutorizado && recebido !== esperado && headerRecebido !== esperado) {
+    if (recebido !== esperado && headerRecebido !== esperado) {
       console.log('[READ-WEBHOOK-401] segredo invalido')
       return e.json(401, { error: 'unauthorized' })
     }

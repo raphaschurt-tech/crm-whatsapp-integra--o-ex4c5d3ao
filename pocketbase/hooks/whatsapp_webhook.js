@@ -2596,12 +2596,48 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
           console.log('[IA-ECO-CHECK-ERR]', String(ecoErr).slice(0, 120))
         }
       }
+      // BUG CORRIGIDO (26/11 18:33 BRT, caso DWS 5511991744145): a mensagem
+      // AUTOMATICA de fora do horario do WhatsApp Business ("No momento nao estamos
+      // disponiveis...") sai com fromMe=true e NAO vem do CRM. Ela entrava na regra
+      // "o atendente respondeu" e PAUSAVA a IA naquela conversa — logo depois de o
+      // Raphael ter respondido o cliente pelo celular ("ficaram prontas").
+      // Provado no banco: chat_control atualizado as 21:33:03.528Z, 4 ms depois da
+      // mensagem automatica das 21:33:03.524Z. Texto que NAO e do atendente nao pode
+      // desligar a IA.
+      const textoPausa = String(incomingText || '').toLowerCase()
+      const padroesAutomaticos = [
+        'no momento não estamos disponíveis',
+        'no momento nao estamos disponiveis',
+        'nosso horário de funcionamento é das',
+        'nosso horario de funcionamento e das',
+        'fora do horário de atendimento',
+        'fora do horario de atendimento',
+        'esta é uma mensagem automática',
+        'esta e uma mensagem automatica',
+      ]
+      let ehMensagemAutomatica = false
+      for (let i = 0; i < padroesAutomaticos.length; i++) {
+        if (textoPausa.indexOf(padroesAutomaticos[i]) >= 0) {
+          ehMensagemAutomatica = true
+          break
+        }
+      }
+      if (ehMensagemAutomatica) {
+        console.log(
+          '[IA-NAO-PAUSA-POR-MENSAGEM-AUTOMATICA]',
+          JSON.stringify({ phone: maskedSenderPhone, messageId: messageId }),
+        )
+      }
       if (ehEcoDaPropriaIa) {
         console.log(
           '[IA-ECO-NAO-PAUSA-IA]',
           JSON.stringify({ phone: maskedSenderPhone, messageId: messageId }),
         )
-      } else if (!enviadaPeloCrm && (digitadaNoTelefone || origemMsg === 'ReceivedCallback')) {
+      } else if (
+        !ehMensagemAutomatica &&
+        !enviadaPeloCrm &&
+        (digitadaNoTelefone || origemMsg === 'ReceivedCallback')
+      ) {
         try {
           let ctrlAt = null
           const achou = $app.findRecordsByFilter(
