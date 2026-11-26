@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-26T01:10:48.203Z",
+  "generatedAt": "2026-11-26T18:18:41.112Z",
   "collections": [
     {
       "name": "users",
@@ -541,6 +541,12 @@
         {
           "name": "is_active",
           "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "images",
+          "type": "file",
           "required": false,
           "system": false
         }
