@@ -406,7 +406,7 @@ export default function QuoteForm() {
                 <div key={index} className="p-4 border rounded-xl bg-slate-50/50 space-y-3">
                   <div className="flex items-start gap-3">
                     <div
-                      className="hidden sm:block h-[88px] w-[88px] shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white"
+                      className="hidden sm:block h-[132px] w-[132px] shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
                       title={selectedProd ? selectedProd.name : 'Sem produto selecionado'}
                     >
                       {selectedProd && selectedProd.images && selectedProd.images.length > 0 ? (

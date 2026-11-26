@@ -228,7 +228,7 @@ export function ProductSearchCombobox({
       {isOpen && !disabled && (
         <div
           ref={dropdownRef}
-          className="absolute left-0 top-full mt-1.5 w-full z-50 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-96 overflow-y-auto animate-in fade-in-50 zoom-in-95"
+          className="absolute left-0 top-full mt-1.5 w-full z-50 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-[560px] overflow-y-auto animate-in fade-in-50 zoom-in-95"
         >
           {filteredProducts.length === 0 ? (
             <div className="p-6 text-center text-sm text-slate-500 space-y-1">
@@ -274,7 +274,7 @@ export function ProductSearchCombobox({
                       <div className="flex items-start gap-3 min-w-0 flex-1">
                         <div
                           className={cn(
-                            'h-[88px] w-[88px] shrink-0 overflow-hidden rounded-lg border mt-0.5 transition-colors flex items-center justify-center',
+                            'h-[132px] w-[132px] shrink-0 overflow-hidden rounded-xl border mt-0.5 transition-colors flex items-center justify-center',
                             isSelected
                               ? 'border-emerald-300 bg-emerald-50'
                               : 'border-slate-200 bg-slate-50',
@@ -288,7 +288,7 @@ export function ProductSearchCombobox({
                               loading="lazy"
                             />
                           ) : (
-                            <Package className="h-4 w-4 text-slate-400" />
+                            <Package className="h-8 w-8 text-slate-300" />
                           )}
                         </div>
                         <div className="min-w-0 flex-1 space-y-1">
