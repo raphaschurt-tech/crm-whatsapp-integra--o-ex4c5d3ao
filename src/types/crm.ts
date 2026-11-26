@@ -84,6 +84,7 @@ export interface Product extends RecordModel {
   reduced_code?: string
   sou_family?: string
   is_active?: boolean
+  images?: string[]
 }
 
 export interface ItemFamily extends RecordModel {

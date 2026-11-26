@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { searchProducts, deleteProduct } from '@/services/products'
 import { PrintLabelsModal } from '@/components/PrintLabelsModal'
+import pb from '@/lib/pocketbase/client'
 import { syncStock, lookupStock } from '@/services/stock'
 import { Product } from '@/types/crm'
 import { matchProductSearch } from '@/lib/fuzzySearch'
@@ -419,6 +420,7 @@ export default function ProductList() {
                       className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer h-4 w-4"
                     />
                   </th>
+                  <th className="p-4 w-16">Foto</th>
                   <th className="p-4">Produto / SKU</th>
                   <th className="p-4">Naturezas</th>
                   <th className="p-4">Preço</th>
@@ -462,6 +464,27 @@ export default function ProductList() {
                           }}
                           className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer h-4 w-4"
                         />
+                      </td>
+                      <td className="p-4">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/produtos/${p.id}`)}
+                          className="block h-12 w-12 overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+                          title="Abrir produto"
+                        >
+                          {p.images && p.images.length > 0 ? (
+                            <img
+                              src={`${pb.baseUrl}/api/files/products/${p.id}/${p.images[0]}?thumb=400x400`}
+                              alt={p.name}
+                              className="h-full w-full object-cover"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <span className="flex h-full w-full items-center justify-center text-[10px] text-slate-300">
+                              —
+                            </span>
+                          )}
+                        </button>
                       </td>
                       <td className="p-4">
                         <button

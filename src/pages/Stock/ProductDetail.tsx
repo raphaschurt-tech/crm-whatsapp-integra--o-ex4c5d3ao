@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { getProduct, deleteProduct } from '@/services/products'
 import { PrintLabelsModal } from '@/components/PrintLabelsModal'
+import { ProductImages } from '@/components/Products/ProductImages'
 import { lookupStock } from '@/services/stock'
 import { Product } from '@/types/crm'
 import { formatCurrency } from '@/lib/whatsapp'
@@ -219,75 +220,50 @@ export default function ProductDetail() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <Card className="border-slate-200">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-semibold text-slate-500 uppercase">
-              Preço de Venda
-            </CardTitle>
-            <DollarSign className="h-4 w-4 text-emerald-600" />
-          </CardHeader>
-          <CardContent>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+        <ProductImages productId={product.id} images={product.images} height={320} />
+
+        <div className="grid grid-cols-1 gap-4">
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <span className="text-xs font-semibold uppercase text-slate-500">Preço de Venda</span>
             {!product.stock_quantity || product.stock_quantity <= 0 ? (
-              <div>
-                <div className="text-xl font-bold text-amber-700 bg-amber-50 px-2.5 py-1 rounded inline-block border border-amber-200">
-                  Sob consulta
-                </div>
-                <p className="text-xs text-slate-500 mt-1.5 italic">
-                  Item sem estoque imediato. Valor sob consulta.
-                </p>
-              </div>
+              <span className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1 text-sm font-bold text-amber-700">
+                Sob consulta
+              </span>
             ) : (
-              <>
-                <div className="text-2xl font-bold text-emerald-600">
+              <div className="text-right">
+                <div className="text-xl font-bold text-emerald-600">
                   {formatCurrency(product.price)}
                 </div>
                 {product.cost && product.cost > 0 && (
-                  <p className="text-xs text-slate-500 mt-1">
-                    Custo: {formatCurrency(product.cost)} | Margem:{' '}
-                    {(((product.price - product.cost) / product.price) * 100).toFixed(1)}%
+                  <p className="text-[11px] text-slate-500">
+                    Custo {formatCurrency(product.cost)} · Margem{' '}
+                    {(((product.price - product.cost) / product.price) * 100).toFixed(0)}%
                   </p>
                 )}
-              </>
+              </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
 
-        <Card className="border-slate-200">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-semibold text-slate-500 uppercase">
-              Estoque Atual
-            </CardTitle>
-            <Package className="h-4 w-4 text-blue-600" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-slate-900">{product.stock_quantity} un.</div>
-            <p className="text-xs text-slate-500 mt-1">
-              Mínimo recomendado: {product.min_stock || 0} un.
-            </p>
-          </CardContent>
-        </Card>
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <span className="text-xs font-semibold uppercase text-slate-500">Estoque Atual</span>
+            <div className="text-right">
+              <div className="text-xl font-bold text-slate-900">{product.stock_quantity} un.</div>
+              <p className="text-[11px] text-slate-500">Mínimo {product.min_stock || 0} un.</p>
+            </div>
+          </div>
 
-        <Card className="border-slate-200">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-xs font-semibold text-slate-500 uppercase">
-              Status do Item
-            </CardTitle>
-            <Layers className="h-4 w-4 text-indigo-600" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-base font-bold text-slate-800">
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <span className="text-xs font-semibold uppercase text-slate-500">Status</span>
+            <span className="text-sm font-bold text-slate-800">
               {product.stock_quantity === 0
                 ? 'Esgotado'
                 : product.stock_quantity <= (product.min_stock || 0)
                   ? 'Abaixo do Mínimo'
                   : 'Estoque Regular'}
-            </div>
-            <p className="text-xs text-slate-500 mt-1">
-              Cadastrado em {new Date(product.created).toLocaleDateString('pt-BR')}
-            </p>
-          </CardContent>
-        </Card>
+            </span>
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
