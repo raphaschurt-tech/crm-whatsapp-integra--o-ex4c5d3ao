@@ -45,6 +45,8 @@ export function ProductSearchCombobox({
   const [isOpen, setIsOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [visibleCount, setVisibleCount] = useState(60)
+  // Posição do painel largo (wide): fixo, centralizado na tela e logo abaixo do campo.
+  const [widePos, setWidePos] = useState<{ left: number; top: number; width: number } | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -116,6 +118,26 @@ export function ProductSearchCombobox({
   const filteredProducts = useMemo(() => {
     return matchingProducts.slice(0, visibleCount)
   }, [matchingProducts, visibleCount])
+
+  // Mantém o painel largo preso ao campo (rolagem, resize) e centralizado na tela
+  useEffect(() => {
+    if (!wide || !isOpen) return
+    const calcula = () => {
+      const campo = containerRef.current
+      if (!campo) return
+      const r = campo.getBoundingClientRect()
+      const largura = Math.min(1020, window.innerWidth - 80)
+      const esquerda = Math.max(20, (window.innerWidth - largura) / 2)
+      setWidePos({ left: esquerda, top: r.bottom + 6, width: largura })
+    }
+    calcula()
+    window.addEventListener('resize', calcula)
+    window.addEventListener('scroll', calcula, true)
+    return () => {
+      window.removeEventListener('resize', calcula)
+      window.removeEventListener('scroll', calcula, true)
+    }
+  }, [wide, isOpen])
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -232,10 +254,14 @@ export function ProductSearchCombobox({
         <div
           ref={dropdownRef}
           className={cn(
-            'absolute left-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-[560px] overflow-y-auto animate-in fade-in-50 zoom-in-95',
-            !wide && 'w-full',
+            'z-50 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-[560px] overflow-y-auto animate-in fade-in-50 zoom-in-95',
+            wide ? 'fixed' : 'absolute left-0 top-full mt-1.5 w-full',
           )}
-          style={wide ? { width: '1020px', maxWidth: 'calc(100vw - 300px)' } : undefined}
+          style={
+            wide && widePos
+              ? { left: widePos.left, top: widePos.top, width: widePos.width }
+              : undefined
+          }
         >
           {filteredProducts.length === 0 ? (
             <div className="p-6 text-center text-sm text-slate-500 space-y-1">
