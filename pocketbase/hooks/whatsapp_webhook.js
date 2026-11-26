@@ -2678,7 +2678,10 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
         try {
           listaForn = $app.findRecordsByFilter(
             'customers',
-            '(phones_all ~ {:p1} || phones_all ~ {:p2} || phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}) && customer_type = {:tf} && deleted != true',
+            // REGRA DO RAPHAEL (25/11): fornecedor EXCLUIDO continua bloqueado.
+            // Por isso nao filtramos `deleted` — quem foi cadastrado como fornecedor
+            // segue sendo fornecedor mesmo com o cadastro apagado (caso Walmar).
+            '(phones_all ~ {:p1} || phones_all ~ {:p2} || phone ~ {:p1} || phone ~ {:p2} || whatsapp_phone ~ {:p1} || whatsapp_phone ~ {:p2} || phones_extra ~ {:p1} || phones_extra ~ {:p2}) && customer_type = {:tf}',
             '-created',
             1,
             0,
