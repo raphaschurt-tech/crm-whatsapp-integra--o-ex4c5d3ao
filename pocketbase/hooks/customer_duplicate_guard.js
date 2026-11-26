@@ -111,7 +111,11 @@ onRecordCreateRequest((e) => {
         const existingDoc =
           cleanDigits(existing.getString('cnpj')) || cleanDigits(existing.getString('cpf'))
         const meuDoc = cleanCnpj || cleanCpf
-        const docsConflitam = Boolean(existingDoc && meuDoc && existingDoc !== meuDoc)
+        // Caso Thales/Pietro Schurt (26/11): mae ou pai cadastra o filho com o
+        // MESMO celular da familia. O existente (Pietro) nao tem CPF e o novo tem
+        // CPF proprio — sao pessoas diferentes. Se EU tenho documento e o existente
+        // nao tem, nao e duplicata: e outra pessoa usando o telefone da casa.
+        const docsConflitam = Boolean(meuDoc && (!existingDoc || existingDoc !== meuDoc))
         // Se EU tenho o codigo do ERP, este registro e o cadastro oficial:
         // assume o numero em vez de ser barrado por um contato de WhatsApp.
         const euSouOficial = Boolean(record.getString('souis_code'))
