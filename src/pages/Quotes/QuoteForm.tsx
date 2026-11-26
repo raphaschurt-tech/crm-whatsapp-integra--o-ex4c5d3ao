@@ -434,6 +434,7 @@ export default function QuoteForm() {
                             mode="venda"
                             allowedFamilies={allowedFamilies}
                             className="static"
+                            wide
                           />
                         </div>
 

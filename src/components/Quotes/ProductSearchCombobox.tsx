@@ -24,6 +24,8 @@ interface ProductSearchComboboxProps {
   allowedFamilies?: string[]
   /** Texto legado ou texto atual para exibir caso o valor não bata com nenhum produto por ID */
   displayValue?: string
+  /** Abre o painel de resultados bem mais largo que o campo (usado no orçamento) */
+  wide?: boolean
 }
 
 export function ProductSearchCombobox({
@@ -38,6 +40,7 @@ export function ProductSearchCombobox({
   mode = 'venda',
   allowedFamilies = [],
   displayValue,
+  wide = false,
 }: ProductSearchComboboxProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
@@ -228,7 +231,10 @@ export function ProductSearchCombobox({
       {isOpen && !disabled && (
         <div
           ref={dropdownRef}
-          className="absolute left-0 top-full mt-1.5 w-full z-50 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-[560px] overflow-y-auto animate-in fade-in-50 zoom-in-95"
+          className={cn(
+            'absolute left-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-[560px] overflow-y-auto animate-in fade-in-50 zoom-in-95',
+            wide ? 'w-[min(1040px,calc(100vw-260px))]' : 'w-full',
+          )}
         >
           {filteredProducts.length === 0 ? (
             <div className="p-6 text-center text-sm text-slate-500 space-y-1">
