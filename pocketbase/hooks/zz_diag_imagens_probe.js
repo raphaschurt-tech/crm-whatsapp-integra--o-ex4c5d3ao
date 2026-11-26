@@ -167,6 +167,47 @@ routerAdd('GET', '/backend/v1/souis/imagens-probe', (e) => {
     if (porCod[key].arquivos.length < 6) porCod[key].arquivos.push(arq)
   }
 
+  // Modo codigos: recebe ?codigos=1,2,3 e devolve quais existem em products.sku
+  const listaCodigos = String(e.request.url.query().get('codigos') || '')
+  if (listaCodigos) {
+    const arr = listaCodigos
+      .split(',')
+      .map(function (x) {
+        return String(x).trim()
+      })
+      .filter(function (x) {
+        return x !== ''
+      })
+    const achados = []
+    const faltando = []
+    for (let i = 0; i < arr.length; i++) {
+      const cod = arr[i]
+      let prod = null
+      try {
+        prod = $app.findFirstRecordByFilter('products', 'sku = {:s}', { s: cod })
+      } catch (errC) {
+        prod = null
+      }
+      if (prod) {
+        achados.push({
+          sku: cod,
+          name: prod.getString('name'),
+          brand: prod.getString('brand'),
+        })
+      } else {
+        faltando.push(cod)
+      }
+    }
+    return e.json(200, {
+      ok: true,
+      consultados: arr.length,
+      existeNoCrm: achados.length,
+      naoCadastrado: faltando.length,
+      achados: achados,
+      faltando: faltando,
+    })
+  }
+
   // Cruzamento com o CRM: cada CODPROD da amostra existe como products.sku?
   const conferencia = []
   let achouNoCrm = 0
