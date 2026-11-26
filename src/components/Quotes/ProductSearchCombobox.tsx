@@ -48,6 +48,7 @@ export function ProductSearchCombobox({
   // Painel largo (wide): fica fixo e sempre centralizado na horizontal da tela.
   // Na vertical: logo abaixo do campo quando cabe; senão, centralizado na tela.
   const [widePos, setWidePos] = useState<{
+    left: number
     width: number
     top?: number
     centered: boolean
@@ -137,13 +138,21 @@ export function ProductSearchCombobox({
       const abaixo = r.bottom + 8
       const cabeAbaixo = abaixo + 120 < window.innerHeight
       const cabeAcima = r.top - 8 - alturaMax > 0
+      // Sempre centralizado na horizontal da TELA (não do campo nem da página)
+      const esquerda = Math.max(0, Math.round((window.innerWidth - largura) / 2))
       if (cabeAbaixo) {
-        setWidePos({ width: largura, top: abaixo, centered: false })
+        setWidePos({ left: esquerda, width: largura, top: abaixo, centered: false })
       } else if (cabeAcima) {
-        setWidePos({ width: largura, top: Math.max(12, r.top - 8 - alturaMax), centered: false })
+        setWidePos({
+          left: esquerda,
+          width: largura,
+          top: Math.max(12, r.top - 8 - alturaMax),
+          centered: false,
+        })
       } else {
-        // Não cabe dos lados do campo: centraliza na tela (o caso mais comum)
-        setWidePos({ width: largura, centered: true })
+        // Não cabe dos lados do campo: centraliza também na vertical
+        const topo = Math.max(12, Math.round((window.innerHeight - alturaMax) / 2))
+        setWidePos({ left: esquerda, width: largura, top: topo, centered: true })
       }
     }
     calcula()
@@ -275,21 +284,12 @@ export function ProductSearchCombobox({
           )}
           style={
             wide && widePos
-              ? widePos.centered
-                ? {
-                    left: '50%',
-                    top: '50%',
-                    transform: 'translate(-50%, -50%)',
-                    width: widePos.width,
-                    maxHeight: '80vh',
-                  }
-                : {
-                    left: '50%',
-                    transform: 'translateX(-50%)',
-                    top: widePos.top,
-                    width: widePos.width,
-                    maxHeight: '80vh',
-                  }
+              ? {
+                  left: widePos.left,
+                  top: widePos.top,
+                  width: widePos.width,
+                  maxHeight: '80vh',
+                }
               : undefined
           }
         >
