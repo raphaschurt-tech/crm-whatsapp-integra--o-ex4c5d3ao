@@ -2745,6 +2745,43 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       console.log('[FORNECEDOR-CHECK-ERR]', String(fornErr).slice(0, 200))
     }
 
+    // ==========================================
+    // FUNCIONARIO / NUMERO INTERNO -> IA NUNCA RESPONDE
+    // ==========================================
+    // Pedido do Raphael (26/11): "hoje os funcionarios que eu tenho aqui e o Flavio,
+    // o Kennedy e o Caetano, pode desligar a IA para eles". A IA tratava funcionario
+    // como cliente e cumprimentava ("Bom dia, Kennedy! Como posso ajudar?").
+    // Vale para conversa interna tambem: 9% das mensagens eram o dono falando com eles.
+    if (normalizedPhone) {
+      try {
+        const digitsInt = String(normalizedPhone).replace(/\D/g, '')
+        let semDdiInt = digitsInt
+        if (semDdiInt.startsWith('55') && semDdiInt.length >= 12) semDdiInt = semDdiInt.slice(2)
+        const listaInterno = $app.findRecordsByFilter(
+          'customers',
+          '(phones_all ~ {:p1} || phones_all ~ {:p2} || phone ~ {:p1} || phone ~ {:p2}) && is_internal = true',
+          '-created',
+          1,
+          0,
+          { p1: digitsInt, p2: semDdiInt },
+        )
+        if (listaInterno && listaInterno.length > 0) {
+          console.log(
+            '[INTERNO-IA-IGNORADO]',
+            JSON.stringify({
+              phone: maskedSenderPhone,
+              messageId: messageId,
+              interno: String(listaInterno[0].getString('name') || '').slice(0, 40),
+              role: String(listaInterno[0].getString('internal_role') || ''),
+            }),
+          )
+          return e.json(200, { status: 'ignored_interno' })
+        }
+      } catch (intErr) {
+        console.log('[INTERNO-CHECK-ERR]', String(intErr).slice(0, 160))
+      }
+    }
+
     try {
       const activeControls = $app.findRecordsByFilter(
         'chat_control',
