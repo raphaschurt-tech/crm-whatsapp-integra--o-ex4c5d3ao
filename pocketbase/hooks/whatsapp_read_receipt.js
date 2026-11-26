@@ -221,11 +221,51 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook-status', (e) => {
     }
   }
 
-  if (zeradas === 0) {
+  // 6. A etiqueta "Novo" na tela NÃO vem do unread_count: vem de
+  //    customers.whatsapp_status. Se ficou "novo", a conversa continua aparecendo
+  //    como não visualizada mesmo com o badge zerado. Ao ler no celular, ela passa
+  //    a "em_atendimento".
+  let clientesAtualizados = 0
+  const filtrosCliente = [
+    'phone = "' + canonica + '"',
+    'phone = "' + bruto + '"',
+    'whatsapp_phone = "' + canonica + '"',
+    'whatsapp_phone = "' + bruto + '"',
+  ]
+  const vistos = {}
+  for (let g = 0; g < filtrosCliente.length; g++) {
+    let clientes = []
+    try {
+      clientes = $app.findRecordsByFilter('customers', filtrosCliente[g], '-created', 5, 0)
+    } catch (_) {
+      clientes = []
+    }
+    for (let k = 0; k < clientes.length; k++) {
+      const cli = clientes[k]
+      if (vistos[cli.id]) continue
+      vistos[cli.id] = true
+      if (Boolean(cli.get('deleted'))) continue
+      const situacao = String(cli.getString('whatsapp_status') || '')
+      if (situacao !== 'novo') continue
+      try {
+        cli.set('whatsapp_status', 'em_atendimento')
+        $app.save(cli)
+        clientesAtualizados++
+        console.log(
+          '[READ-BY-ME-STATUS] ' +
+            JSON.stringify({ fim: canonica.slice(-4), de: 'novo', para: 'em_atendimento' }),
+        )
+      } catch (cliErr) {
+        console.log('[READ-BY-ME-STATUS-ERR] ' + String(cliErr.message || cliErr).slice(0, 120))
+      }
+    }
+  }
+
+  if (zeradas === 0 && clientesAtualizados === 0) {
     console.log(
       '[READ-BY-ME-NOTHING] ' + JSON.stringify({ fim: canonica.slice(-4), mensagens: ids.length }),
     )
   }
 
-  return e.json(200, { ok: true, zeradas: zeradas })
+  return e.json(200, { ok: true, zeradas: zeradas, clientesAtualizados: clientesAtualizados })
 })
