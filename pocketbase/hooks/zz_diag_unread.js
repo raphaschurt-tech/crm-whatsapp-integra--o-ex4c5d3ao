@@ -22,6 +22,33 @@ routerAdd('GET', '/backend/v1/zz_diag_unread', (e) => {
   const clientToken = String(cfg.get('zapi_client_token') || '')
   const headers = { 'Content-Type': 'application/json', 'Client-Token': clientToken }
 
+  // Modo 1: consulta UM telefone específico (?phone=5511...)
+  const telefone = String(e.request.url.query().get('phone') || '').replace(/\D/g, '')
+  if (telefone) {
+    let um = null
+    try {
+      um = $http.send({
+        url:
+          'https://api.z-api.io/instances/' +
+          encodeURIComponent(inst) +
+          '/token/' +
+          encodeURIComponent(token) +
+          '/chats/' +
+          telefone,
+        method: 'GET',
+        headers: headers,
+        timeout: 30,
+      })
+    } catch (ex) {
+      return e.json(500, { error: String(ex.message || ex) })
+    }
+    return e.json(200, {
+      telefone: telefone,
+      status: um.statusCode,
+      corpo: um.json || String(um.body || '').slice(0, 400),
+    })
+  }
+
   const pagina = String(e.request.url.query().get('page') || '1')
   const tamanho = String(e.request.url.query().get('pageSize') || '100')
 
