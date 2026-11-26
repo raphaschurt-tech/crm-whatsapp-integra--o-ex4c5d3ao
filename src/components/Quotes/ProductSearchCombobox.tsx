@@ -233,7 +233,7 @@ export function ProductSearchCombobox({
           ref={dropdownRef}
           className={cn(
             'absolute left-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-[560px] overflow-y-auto animate-in fade-in-50 zoom-in-95',
-            wide ? 'w-[min(1040px,calc(100vw-260px))]' : 'w-full',
+            wide ? 'w-[1020px] max-w-[calc(100vw-300px)]' : 'w-full',
           )}
         >
           {filteredProducts.length === 0 ? (
