@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
+import pb from '@/lib/pocketbase/client'
 
 interface ProductSearchComboboxProps {
   products: Product[]
@@ -273,13 +274,22 @@ export function ProductSearchCombobox({
                       <div className="flex items-start gap-3 min-w-0 flex-1">
                         <div
                           className={cn(
-                            'p-2 rounded-lg mt-0.5 shrink-0 transition-colors',
+                            'h-[88px] w-[88px] shrink-0 overflow-hidden rounded-lg border mt-0.5 transition-colors flex items-center justify-center',
                             isSelected
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-slate-100 text-slate-600 group-hover:bg-emerald-100/60 group-hover:text-emerald-700',
+                              ? 'border-emerald-300 bg-emerald-50'
+                              : 'border-slate-200 bg-slate-50',
                           )}
                         >
-                          <Package className="h-4 w-4" />
+                          {p.images && p.images.length > 0 ? (
+                            <img
+                              src={`${pb.baseUrl}/api/files/products/${p.id}/${p.images[0]}?thumb=400x400`}
+                              alt={p.name}
+                              className="h-full w-full object-cover"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <Package className="h-4 w-4 text-slate-400" />
+                          )}
                         </div>
                         <div className="min-w-0 flex-1 space-y-1">
                           {/* Linha 1: Nome do produto e Preço / Sob Consulta */}
