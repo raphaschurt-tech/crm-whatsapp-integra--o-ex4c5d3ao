@@ -16,34 +16,15 @@
 // Regra de segurança: só mexemos quando a Z-API responde EXPLICITAMENTE um número.
 // Resposta vazia, erro, timeout ou campo ausente NÃO altera nada (perder mensagem
 // não lida é muito pior do que mostrar badge a mais).
-
-const UNREAD_MAX_POR_CICLO = 20
-
-function unreadTelefoneZapi(rec) {
-  let bruto = ''
-  try {
-    bruto = String(rec.getString('raw_phone') || '')
-  } catch (_) {
-    bruto = ''
-  }
-  let digitos = bruto.replace(/\D/g, '')
-  if (!digitos) {
-    try {
-      digitos = String(rec.getString('canonical_phone') || '').replace(/\D/g, '')
-    } catch (_) {
-      digitos = ''
-    }
-  }
-  if (digitos.length === 10 || digitos.length === 11) digitos = '55' + digitos
-  if (digitos.length < 12 || digitos.length > 13) return ''
-  return digitos
-}
+//
+// NOTA JSVM: toda a lógica fica DENTRO do callback. O Pool do PocketBase executa
+// cada callback em uma VM separada, então função/const no topo do arquivo não
+// existe em tempo de execução (Hook scoping error).
 
 cronAdd('whatsapp-unread-reconcile', '*/5 * * * *', () => {
   console.log('[UNREAD-RECONCILE-START]', new Date().toISOString())
 
-  // 0. Modo: medir ou aplicar
-  let modoAplicar = false
+  // 0. Credenciais Z-API + modo de operação
   let cfg = null
   try {
     const lista = $app.findRecordsByFilter(
@@ -54,7 +35,6 @@ cronAdd('whatsapp-unread-reconcile', '*/5 * * * *', () => {
       0,
     )
     if (lista && lista.length === 1) cfg = lista[0]
-    if (cfg) modoAplicar = Boolean(cfg.get('ai_unread_reconcile_live'))
   } catch (err) {
     console.log('[UNREAD-RECONCILE-ERR] falha ao ler settings: ' + (err.message || String(err)))
     return
@@ -65,6 +45,7 @@ cronAdd('whatsapp-unread-reconcile', '*/5 * * * *', () => {
     return
   }
 
+  const modoAplicar = Boolean(cfg.get('ai_unread_reconcile_live'))
   const inst = String(cfg.get('zapi_instance_id') || '')
   const token = String(cfg.get('zapi_token') || '')
   const clientToken = String(cfg.get('zapi_client_token') || '')
@@ -77,7 +58,7 @@ cronAdd('whatsapp-unread-reconcile', '*/5 * * * *', () => {
       'chat_summaries',
       'unread_count > 0',
       '-last_message_at',
-      UNREAD_MAX_POR_CICLO,
+      20,
       0,
     )
   } catch (err) {
@@ -102,13 +83,23 @@ cronAdd('whatsapp-unread-reconcile', '*/5 * * * *', () => {
     const canonica = String(rec.getString('canonical_phone') || '')
     const atual = Number(rec.get('unread_count')) || 0
 
-    const digitos = unreadTelefoneZapi(rec)
-    if (!digitos) {
+    // 2. Telefone no formato que a Z-API usa (55 + DDD + numero)
+    let bruto = ''
+    try {
+      bruto = String(rec.getString('raw_phone') || '')
+    } catch (_) {
+      bruto = ''
+    }
+    let digitos = bruto.replace(/\D/g, '')
+    if (!digitos) digitos = canonica.replace(/\D/g, '')
+    if (digitos.length === 10 || digitos.length === 11) digitos = '55' + digitos
+
+    if (digitos.length < 12 || digitos.length > 13) {
       falhas.push({ canonica: canonica, motivo: 'telefone_invalido' })
       continue
     }
 
-    // 2. Perguntar à Z-API o estado real do chat
+    // 3. Perguntar à Z-API o estado real do chat
     let lido = null
     let detalheErro = ''
     try {
@@ -130,7 +121,7 @@ cronAdd('whatsapp-unread-reconcile', '*/5 * * * *', () => {
         const valor =
           corpo.unread !== undefined && corpo.unread !== null ? corpo.unread : corpo.messagesUnread
         if (valor !== undefined && valor !== null && String(valor).trim() !== '') {
-          const numero = Number(String(valor).replace(/\D/g, ''))
+          const numero = Number(String(valor).replace(/[^0-9]/g, ''))
           if (!isNaN(numero)) lido = numero
           else detalheErro = 'unread_nao_numerico'
         } else {
@@ -143,7 +134,7 @@ cronAdd('whatsapp-unread-reconcile', '*/5 * * * *', () => {
       detalheErro = 'excecao: ' + String(ex.message || ex).slice(0, 80)
     }
 
-    // 3. Decidir (leitura falhou: não mexe)
+    // 4. Decidir (leitura falhou: não mexe em nada)
     if (lido === null) {
       falhas.push({ canonica: canonica, motivo: detalheErro })
       continue
@@ -151,7 +142,7 @@ cronAdd('whatsapp-unread-reconcile', '*/5 * * * *', () => {
 
     if (lido === 0 && atual > 0) {
       if (!modoAplicar) {
-        zeradas.push({ canonica: canonica, antes: atual, zapi: 0, aplicado: false })
+        zeradas.push({ canonica: canonica, antes: atual, aplicado: false })
         console.log(
           '[UNREAD-RECONCILE-DRY] ' +
             JSON.stringify({ fim: digitos.slice(-4), crm: atual, zapi: 0, acao: 'zeraria' }),
