@@ -81,7 +81,11 @@ routerAdd('POST', '/backend/v1/dfe/ingest', (e) => {
 
     // Encaminhar para o pipeline de NF-e via chamada HTTP interna (porta 8090)
     // CF-3b: Aceita XML bruto no MESMO formato do upload manual, marcando origem "dfe" e repassando NSU se fornecido
-    const appUrl = $os.getenv('APP_URL') || 'http://127.0.0.1:8090'
+    // FIX 27/11: APP_URL nao existe neste projeto, entao o codigo caia em
+    // 'http://127.0.0.1:8090' e fazia uma chamada HTTP para si mesmo, que nunca
+    // respondia -> "context deadline exceeded" em 30s e 500 para o worker.
+    // Agora a URL e RELATIVA (mesmo host) e o timeout interno e maior que o do roteador.
+    const appUrl = String($os.getenv('APP_URL') || '').replace(/\/+$/, '')
     const res = $http.send({
       url: appUrl + '/backend/v1/nfe/upload',
       method: 'POST',
@@ -93,7 +97,7 @@ routerAdd('POST', '/backend/v1/dfe/ingest', (e) => {
         source_channel: 'dfe',
         nsu: body.nsu || '',
       }),
-      timeout: 30,
+      timeout: 120,
     })
 
     let respData = {}
@@ -1170,7 +1174,8 @@ routerAdd('POST', '/backend/v1/dfe/key-download', (e) => {
     }
 
     // Se veio o XML da SEFAZ: Ingestão normal no pipeline com rastro de auditoria
-    const appUrl = $os.getenv('APP_URL') || 'http://127.0.0.1:8090'
+    // FIX 27/11: mesmo defeito do /dfe/ingest — APP_URL nao existe, caia no 127.0.0.1:8090.
+    const appUrl = String($os.getenv('APP_URL') || '').replace(/\/+$/, '')
     const uploadRes = $http.send({
       url: appUrl + '/backend/v1/nfe/upload',
       method: 'POST',
@@ -1182,7 +1187,7 @@ routerAdd('POST', '/backend/v1/dfe/key-download', (e) => {
         source_channel: auditTrail.origin || 'danfe_pdf',
         pdf_audit_trail: auditTrail,
       }),
-      timeout: 30,
+      timeout: 120,
     })
 
     let respData = {}
