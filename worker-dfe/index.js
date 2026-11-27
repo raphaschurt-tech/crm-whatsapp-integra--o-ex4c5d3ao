@@ -67,7 +67,7 @@ const {
 })()
 
 // FIX HEAP-OOM (item 2): lote máximo de documentos processados por ciclo.
-const MAX_DOCS_PER_CYCLE = 10
+const MAX_DOCS_PER_CYCLE = 50 // uma pagina inteira da SEFAZ (evita pular documento)
 // FIX HEAP-OOM (item 4): limite de tempo de processamento de UM documento no ingest.
 const SINGLE_DOC_TIMEOUT_MS = 90000
 const MAX_BACKLOG_PAGES_PER_CYCLE = 25 // Guard de segurança anti-loop infinito de paginação
@@ -636,7 +636,15 @@ async function processSingleDoc(doc) {
         `[DFE-INGEST] Enviando NF-e completa para pipeline oficial CRM (Chave: ${doc.accessKey}, NSU: ${doc.nsu})...`,
       )
       const ingestRes = await crm.ingestXml(doc.rawXml, doc.nsu)
-      if (ingestRes.duplicate) {
+      if (ingestRes && ingestRes.queued) {
+        // FILA: o CRM aceitou o documento e vai processar em segundo plano.
+        // Isto e SUCESSO do ponto de vista do worker: o XML saiu da maquina e
+        // esta guardado no CRM. Conta como processado para o ponteiro avancar.
+        console.log(
+          `[DFE-QUEUED] NF-e ${doc.accessKey} entregue na fila do CRM (id: ${ingestRes.queue_id || 'n/d'}). Processamento em segundo plano.`,
+        )
+        summary = { kind: 'processed' }
+      } else if (ingestRes && ingestRes.duplicate) {
         console.log(
           `[DFE-DEDUPE] Chave ${doc.accessKey} já existia no CRM (deduplicada entre canais - D1).`,
         )
@@ -932,19 +940,71 @@ async function runDfeCycle(trigger = 'cron') {
         .filter((n) => !isNaN(n))
         .sort((a, b) => a - b)
       const batchLimit = MAX_DOCS_PER_CYCLE - totalDocsReceived
-      const alreadyCovered =
-        pageNsuList.length > 0 &&
-        currentUltNsu &&
-        pageNsuList[pageNsuList.length - 1] <= parseInt(currentUltNsu, 10)
+      const ponteiroNum = currentUltNsu ? parseInt(currentUltNsu, 10) : NaN
+      const temPonteiro = !isNaN(ponteiroNum)
+      const ultNsuNum = parseInt(String(ultNSU || '0'), 10)
+      const sefazAvancou =
+        !isNaN(ultNsuNum) && ultNsuNum > 0 && (!temPonteiro || ultNsuNum > ponteiroNum)
 
-      if (batchLimit <= 0 || alreadyCovered) {
-        console.log(
-          `[DFE-BATCH-LIMIT] Lote do ciclo esgotado (${totalDocsReceived}/${MAX_DOCS_PER_CYCLE} docs). Retomando o restante no próximo ciclo a partir de ultNSU=${currentUltNsu}.`,
-        )
+      // FIX 27/11: o guard antigo comparava o MAIOR NSU da pagina com o ponteiro.
+      // Como a SEFAZ devolve pagina que termina acima do ultNSU informado, o guard
+      // quase nunca disparava; e quando o nsu vinha vazio do parser virava 0 e ele
+      // descartava a pagina INTEIRA sem processar e sem avancar o ponteiro (travava).
+      // Agora: so deduplica quando existe NSU confiavel, e o ponteiro SEMPRE avanca
+      // quando a SEFAZ informa um ultNSU maior.
+      const docsComNsu = docs.filter((d) => {
+        const n = parseInt(String(d.nsu || '').replace(/\D/g, ''), 10)
+        return !isNaN(n) && n > 0
+      })
+      const nsuConfiavel = docsComNsu.length > 0
+
+      let docsNovos = docs
+      if (nsuConfiavel && temPonteiro) {
+        docsNovos = docsComNsu.filter((d) => parseInt(String(d.nsu || ''), 10) > ponteiroNum)
+      }
+
+      if (docsNovos.length === 0) {
+        if (sefazAvancou) {
+          console.log(
+            `[DFE-POINTER-ADVANCE] Nenhum documento novo (${docs.length} recebidos). Avancando ponteiro ${currentUltNsu} -> ${ultNSU}.`,
+          )
+          try {
+            await crm.updatePointer({
+              success: true,
+              ult_nsu: ultNSU,
+              max_nsu: maxNSU || ultNSU,
+              is_initialized: true,
+              cstat_last: cStat,
+              worker_mode: dfeAdapter.getMode().mode,
+              cert_cnpj: cert.extractedCnpj,
+              cert_valid_until: cert.notAfter,
+              cert_days_remaining: cert.daysRemaining,
+            })
+          } catch (_) {}
+          persistLocalPointer({
+            ult_nsu: ultNSU,
+            max_nsu: maxNSU || ultNSU,
+            is_initialized: true,
+            cstat_last: cStat,
+            worker_mode: dfeAdapter.getMode().mode,
+          })
+          currentUltNsu = ultNSU
+        } else {
+          console.log(
+            `[DFE-BATCH-LIMIT] Lote do ciclo esgotado (${totalDocsReceived}/${MAX_DOCS_PER_CYCLE} docs). Permanecendo em ultNSU=${currentUltNsu}.`,
+          )
+        }
+        keepPaging = false
         break
       }
 
-      const docsBatch = docs.slice(0, batchLimit)
+      if (nsuConfiavel && docsNovos.length < docs.length) {
+        console.log(
+          `[DFE-BATCH-SKIP] Pagina traz ${docs.length} docs; ${docs.length - docsNovos.length} ja cobertos pelo ponteiro ${currentUltNsu}; processando ${docsNovos.length} novos.`,
+        )
+      }
+
+      const docsBatch = docsNovos.slice(0, batchLimit)
       totalDocsReceived += docsBatch.length
       console.log(
         `[DFE-BATCH] Lote deste ciclo: ${docsBatch.length}/${MAX_DOCS_PER_CYCLE} (docs na página: ${docs.length}) — processamento SEQUENCIAL um por vez.`,

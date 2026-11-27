@@ -81,38 +81,94 @@ routerAdd('POST', '/backend/v1/dfe/ingest', (e) => {
 
     // Encaminhar para o pipeline de NF-e via chamada HTTP interna (porta 8090)
     // CF-3b: Aceita XML bruto no MESMO formato do upload manual, marcando origem "dfe" e repassando NSU se fornecido
-    // FIX 27/11: a variavel APP_URL nao existe neste projeto, entao o codigo caia em
-    // 'http://127.0.0.1:8090' (que nao responde) e o ingest estourava com
-    // "context deadline exceeded". $http.send exige URL ABSOLUTA, entao usamos
-    // SITE_URL (que existe) e, como a chamada e interna ao mesmo processo, o
-    // timeout fica em 60s — dentro dos 90s que o worker espera.
-    const appUrl = String(
-      $os.getenv('APP_URL') ||
-        $os.getenv('SITE_URL') ||
-        'https://crm-whatsapp-integracao-aee3e.goskip.app',
-    ).replace(/\/+$/, '')
-    const res = $http.send({
-      url: appUrl + '/backend/v1/nfe/upload',
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        xml: xmlContent,
-        source_channel: 'dfe',
-        nsu: body.nsu || '',
-      }),
-      timeout: 60,
-    })
-
-    let respData = {}
+    // FIX 27/11 — FILA: antes esta rota chamava /backend/v1/nfe/upload de forma
+    // SINCRONA. O pipeline inteiro rodava dentro deste pedido HTTP e estourava o
+    // tempo limite (500), fazendo o worker parar o lote inteiro.
+    // Agora so ENFILEIRA e responde imediatamente. O processamento pesado roda no
+    // cron 'nfe-ingest-queue-worker' (1 nota por minuto, cada uma em seu pedido).
+    let accessKeyFila = ''
     try {
-      respData = JSON.parse(res.rawText)
-    } catch (_) {
-      respData = { status: res.statusCode, raw: res.rawText }
+      const mCh = String(xmlContent).match(/Id\s*=\s*["']NFe([0-9]{44})["']/i)
+      if (mCh && mCh[1]) accessKeyFila = mCh[1]
+      else {
+        const mCh2 = String(xmlContent).match(/<chNFe>\s*([0-9]{44})\s*<\/chNFe>/i)
+        if (mCh2 && mCh2[1]) accessKeyFila = mCh2[1]
+      }
+    } catch (_) {}
+
+    let jaNaFila = false
+    try {
+      if (accessKeyFila) {
+        const jaEntrou = $app.findRecordsByFilter(
+          'nfe_ingest_queue',
+          "access_key = {:k} && status != 'erro'",
+          '-created',
+          1,
+          0,
+          { k: accessKeyFila },
+        )
+        if (jaEntrou && jaEntrou.length > 0) jaNaFila = true
+      }
+    } catch (_) {}
+
+    if (jaNaFila) {
+      return e.json(200, {
+        success: true,
+        queued: false,
+        duplicate: true,
+        access_key: accessKeyFila,
+        message: 'Documento já está na fila de processamento.',
+      })
     }
 
-    return e.json(res.statusCode, respData)
+    try {
+      const filaCol = $app.findCollectionByNameOrId('nfe_ingest_queue')
+      const fila = new Record(filaCol)
+      fila.set('access_key', accessKeyFila)
+      fila.set('nsu', String(body.nsu || ''))
+      fila.set('source_channel', 'dfe')
+      fila.set('status', 'pendente')
+      fila.set('attempts', 0)
+      fila.set('xml_payload', xmlContent)
+      $app.save(fila)
+
+      // marca no ponteiro que o ultimo lote foi aceito na fila
+      try {
+        const ptrRec = $app.findFirstRecordByFilter('dfe_pointer_state', "id != ''")
+        if (ptrRec) {
+          ptrRec.set(
+            'last_queue_at',
+            new Date(Date.now() - 3 * 3600 * 1000).toISOString().replace('Z', '-03:00'),
+          )
+          const qtd = Number(ptrRec.get('queued_last')) || 0
+          ptrRec.set('queued_last', qtd + 1)
+          $app.save(ptrRec)
+        }
+      } catch (_) {}
+
+      console.log(
+        '[DFE-INGEST-QUEUED]',
+        JSON.stringify({
+          accessKey: accessKeyFila,
+          nsu: String(body.nsu || ''),
+          filaId: fila.id,
+          tamanhoXml: String(xmlContent).length,
+        }),
+      )
+
+      return e.json(200, {
+        success: true,
+        queued: true,
+        access_key: accessKeyFila,
+        queue_id: fila.id,
+        message: 'Documento enfileirado. O processamento ocorre em segundo plano.',
+      })
+    } catch (filaErr) {
+      return e.json(500, {
+        success: false,
+        error: 'Falha ao enfileirar: ' + (filaErr.message || String(filaErr)),
+      })
+    }
   } catch (err) {
     return e.json(500, { success: false, error: err.message || String(err) })
   }
