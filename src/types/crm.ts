@@ -87,6 +87,21 @@ export interface Product extends RecordModel {
   images?: string[]
 }
 
+// Mao de obra / servico (colecao services). O orcamento pode lancar
+// servico alem de produto, com descricao livre e valor.
+export interface Service extends RecordModel {
+  name: string
+  description?: string
+  souis_code?: string
+  service_group?: string
+  price?: number
+  cost?: number
+  duration_minutes?: number
+  active?: boolean
+  ai_enabled?: boolean
+  notes?: string
+}
+
 export interface ItemFamily extends RecordModel {
   name: string
   description?: string
@@ -159,9 +174,16 @@ export interface Quote extends RecordModel {
 
 export interface QuoteItem extends RecordModel {
   quote: string
+  // Produto ou servico? Servico usa descricao livre e nao tem product.
+  item_type?: 'produto' | 'servico'
   product?: string
+  // Descricao livre do servico digitada no orcamento
+  service_description?: string
+  // Servico do cadastro (services), quando escolhido de uma lista
+  service?: string
   expand?: {
     product?: Product
+    service?: Service
   }
   quantity: number
   unit_price: number

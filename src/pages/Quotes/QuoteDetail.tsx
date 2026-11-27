@@ -184,8 +184,9 @@ export default function QuoteDetail() {
     })
   }
 
-  // Itens sem estoque disponível
+  // Itens sem estoque disponível — servico nao tem estoque, nunca entra aqui
   const outOfStockItems = items.filter((it) => {
+    if (it.item_type === 'servico') return false
     const stock = it.expand?.product?.stock_quantity
     return stock === undefined || stock <= 0 || stock < it.quantity
   })
@@ -606,10 +607,12 @@ export default function QuoteDetail() {
           <CardContent className="space-y-4">
             <div className="divide-y divide-slate-100">
               {items.map((item) => {
+                // Servico nao tem estoque nem compra: vale pela descricao e valor.
+                const isServico = item.item_type === 'servico'
                 const prodStock = item.expand?.product?.stock_quantity
                 const isOutOfStock = prodStock === undefined || prodStock <= 0
                 const isInsufficient = !isOutOfStock && (prodStock || 0) < item.quantity
-                const hasLinkedPurchase = isItemInLinkedPurchase(item)
+                const hasLinkedPurchase = isServico ? false : isItemInLinkedPurchase(item)
 
                 return (
                   <div
@@ -619,15 +622,22 @@ export default function QuoteDetail() {
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="font-semibold text-slate-800 text-sm">
-                          {item.expand?.product?.name || item.product || 'Produto'}
+                          {isServico
+                            ? item.service_description || item.expand?.service?.name || 'Serviço'
+                            : item.expand?.product?.name || item.product || 'Produto'}
                         </p>
-                        {item.expand?.product?.sku && (
+                        {isServico && (
+                          <span className="text-[10px] font-semibold uppercase tracking-wide bg-violet-100 text-violet-700 px-1.5 py-0.2 rounded">
+                            Serviço
+                          </span>
+                        )}
+                        {!isServico && item.expand?.product?.sku && (
                           <span className="text-[10px] font-mono bg-slate-100 px-1.5 py-0.2 rounded text-slate-600">
                             {item.expand.product.sku}
                           </span>
                         )}
-                        {/* Indicadores de estoque */}
-                        {isOutOfStock ? (
+                        {/* Indicadores de estoque — só fazem sentido para produto */}
+                        {isServico ? null : isOutOfStock ? (
                           <Badge className="bg-rose-100 text-rose-800 border-rose-200 text-[10px]">
                             Sem estoque (0 un.)
                           </Badge>
@@ -664,7 +674,7 @@ export default function QuoteDetail() {
                       </span>
 
                       {/* Ação do Fluxo Inverso: Criar card de compra para este item se não estiver em estoque e ainda não tiver compra */}
-                      {(isOutOfStock || isInsufficient) && !hasLinkedPurchase && (
+                      {!isServico && (isOutOfStock || isInsufficient) && !hasLinkedPurchase && (
                         <Button
                           type="button"
                           variant="outline"

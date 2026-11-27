@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useTabState } from '@/hooks/use-tab-state'
-import { Plus, Trash2, AlertCircle, Save, MessageCircle, RefreshCw, Send } from 'lucide-react'
+import {
+  Plus,
+  Trash2,
+  AlertCircle,
+  Save,
+  MessageCircle,
+  RefreshCw,
+  Send,
+  Wrench,
+} from 'lucide-react'
 import { getCustomers, createCustomer, updateCustomer } from '@/services/customers'
 import { getProducts } from '@/services/products'
 import { getSettings } from '@/services/settings'
@@ -11,9 +20,10 @@ import {
   createQuoteWithItems,
   updateQuoteWithItems,
   findRecentDuplicateQuote,
+  getServices,
 } from '@/services/quotes'
 import { lookupStock } from '@/services/stock'
-import { Customer, Product, Quote, QuoteItem } from '@/types/crm'
+import { Customer, Product, Quote, QuoteItem, Service } from '@/types/crm'
 import { formatCurrency } from '@/lib/whatsapp'
 import { SendQuoteDialog } from '@/components/Quotes/SendQuoteDialog'
 import { Button } from '@/components/ui/button'
@@ -34,11 +44,35 @@ import { toast } from '@/hooks/use-toast'
 
 interface ItemRow {
   id?: string
+  item_type: 'produto' | 'servico'
   product: string
+  // Servico: descricao livre (o que ele digita) e servico do cadastro (opcional)
+  service_description: string
+  service: string
   quantity: number
   unit_price: number
   total: number
 }
+
+const itemProduto = (): ItemRow => ({
+  item_type: 'produto',
+  product: '',
+  service_description: '',
+  service: '',
+  quantity: 1,
+  unit_price: 0,
+  total: 0,
+})
+
+const itemServico = (): ItemRow => ({
+  item_type: 'servico',
+  product: '',
+  service_description: '',
+  service: '',
+  quantity: 1,
+  unit_price: 0,
+  total: 0,
+})
 
 export default function QuoteForm() {
   const { id } = useParams()
@@ -48,6 +82,7 @@ export default function QuoteForm() {
 
   const [customers, setCustomers] = useState<Customer[]>([])
   const [products, setProducts] = useState<Product[]>([])
+  const [services, setServices] = useState<Service[]>([])
   const [allowedFamilies, setAllowedFamilies] = useState<string[]>([])
   const [selectedCustomer, setSelectedCustomer] = useState(searchParams.get('customerId') || '')
   const [items, setItems] = useState<ItemRow[]>([])
@@ -81,10 +116,11 @@ export default function QuoteForm() {
     setLoading(true)
     setLoadError(null)
     try {
-      const [allCusts, pList, appSettings] = await Promise.all([
+      const [allCusts, pList, appSettings, svcList] = await Promise.all([
         getCustomers(),
         getProducts(),
         getSettings(),
+        getServices(),
       ])
       // Seleção de cliente deve listar APENAS contatos com customer_type = Cliente ou Ambos
       const cList = allCusts.filter((c) => {
@@ -93,6 +129,8 @@ export default function QuoteForm() {
       })
       setCustomers(cList)
       setProducts(pList)
+      // So servico ativo aparece para escolher
+      setServices(svcList.filter((s) => s.active !== false))
       if (appSettings?.allowed_families) {
         setAllowedFamilies(appSettings.allowed_families)
       }
@@ -107,14 +145,17 @@ export default function QuoteForm() {
         setItems(
           qItems.map((qi) => ({
             id: qi.id,
-            product: qi.product,
+            item_type: qi.item_type === 'servico' ? 'servico' : 'produto',
+            product: qi.product || '',
+            service_description: qi.service_description || '',
+            service: qi.service || '',
             quantity: qi.quantity,
             unit_price: qi.unit_price,
             total: qi.total,
           })),
         )
       } else {
-        setItems([{ product: '', quantity: 1, unit_price: 0, total: 0 }])
+        setItems([itemProduto()])
       }
     } catch (e: any) {
       console.error(e)
@@ -181,7 +222,40 @@ export default function QuoteForm() {
 
   const handleAddItem = () => {
     markDirty(true)
-    setItems((prev) => [...prev, { product: '', quantity: 1, unit_price: 0, total: 0 }])
+    setItems((prev) => [...prev, itemProduto()])
+  }
+
+  const handleAddService = () => {
+    markDirty(true)
+    setItems((prev) => [...prev, itemServico()])
+  }
+
+  // Ao escolher um servico ja cadastrado, preenche descricao e preco.
+  const handleServiceChange = (index: number, serviceId: string) => {
+    markDirty(true)
+    const svc = services.find((s) => s.id === serviceId)
+    setItems((prev) => {
+      const next = [...prev]
+      const price = svc && typeof svc.price === 'number' ? svc.price : 0
+      next[index] = {
+        ...next[index],
+        service: serviceId,
+        service_description: svc ? svc.name : next[index].service_description,
+        unit_price: price,
+        total: price * next[index].quantity,
+      }
+      return next
+    })
+  }
+
+  // Descricao livre: e o texto que vai sair no orcamento e no PDF.
+  const handleServiceDescriptionChange = (index: number, desc: string) => {
+    markDirty(true)
+    setItems((prev) => {
+      const next = [...prev]
+      next[index] = { ...next[index], service_description: desc }
+      return next
+    })
   }
 
   const handleRemoveItem = (index: number) => {
@@ -192,6 +266,11 @@ export default function QuoteForm() {
 
   const subtotal = items.reduce((sum, item) => sum + item.total, 0)
   const total = Math.max(0, subtotal - discount)
+
+  // Servico vale pela descricao; produto vale pela escolha no catalogo.
+  const isItemValido = (i: ItemRow) =>
+    i.quantity > 0 &&
+    (i.item_type === 'servico' ? i.service_description.trim().length > 0 : Boolean(i.product))
 
   const handleQuickCreateCustomer = async () => {
     if (!newCustName || !newCustPhone) return
@@ -226,7 +305,7 @@ export default function QuoteForm() {
   }
 
   const executeSave = async (andSendWhatsApp: boolean) => {
-    const validItems = items.filter((i) => i.product && i.quantity > 0)
+    const validItems = items.filter(isItemValido)
     setSaving(true)
     try {
       let savedQuote
@@ -317,9 +396,13 @@ export default function QuoteForm() {
       toast({ title: 'Selecione um cliente', variant: 'destructive' })
       return
     }
-    const validItems = items.filter((i) => i.product && i.quantity > 0)
+    const validItems = items.filter(isItemValido)
     if (validItems.length === 0) {
-      toast({ title: 'Adicione pelo menos um item válido', variant: 'destructive' })
+      toast({
+        title: 'Adicione pelo menos um item válido',
+        description: 'Produto precisa estar escolhido; serviço precisa ter a descrição.',
+        variant: 'destructive',
+      })
       return
     }
 
@@ -406,10 +489,21 @@ export default function QuoteForm() {
                 <div key={index} className="p-4 border rounded-xl bg-slate-50/50 space-y-3">
                   <div className="flex items-start gap-3">
                     <div
-                      className="hidden sm:block h-[132px] w-[132px] shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
+                      className={`hidden sm:flex h-[132px] w-[132px] shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-white ${
+                        item.item_type === 'servico'
+                          ? 'border-violet-200 bg-violet-50/40'
+                          : 'border-slate-200'
+                      }`}
                       title={selectedProd ? selectedProd.name : 'Sem produto selecionado'}
                     >
-                      {selectedProd && selectedProd.images && selectedProd.images.length > 0 ? (
+                      {item.item_type === 'servico' ? (
+                        <div className="flex flex-col items-center gap-1 text-violet-500">
+                          <Wrench className="h-8 w-8" />
+                          <span className="text-[10px] font-semibold uppercase tracking-wide">
+                            Serviço
+                          </span>
+                        </div>
+                      ) : selectedProd && selectedProd.images && selectedProd.images.length > 0 ? (
                         <img
                           src={`${pb.baseUrl}/api/files/products/${selectedProd.id}/${selectedProd.images[0]}?thumb=400x400`}
                           alt={selectedProd.name}
@@ -425,17 +519,49 @@ export default function QuoteForm() {
                     <div className="relative flex-1 min-w-0">
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
                         <div className="md:col-span-5 space-y-1">
-                          <Label className="text-xs font-semibold">Produto</Label>
-                          <ProductSearchCombobox
-                            products={products}
-                            value={item.product}
-                            onChange={(val) => handleProductChange(index, val)}
-                            placeholder="Buscar por nome, descrição ou código/SKU..."
-                            mode="venda"
-                            allowedFamilies={allowedFamilies}
-                            className="static"
-                            wide
-                          />
+                          {item.item_type === 'servico' ? (
+                            <>
+                              <Label className="text-xs font-semibold text-violet-700">
+                                Serviço — digite à vontade
+                              </Label>
+                              <Input
+                                value={item.service_description}
+                                onChange={(e) =>
+                                  handleServiceDescriptionChange(index, e.target.value)
+                                }
+                                placeholder="Ex: Troca das 2 buchas da bandeja dianteira"
+                                className="bg-white border-violet-200 focus-visible:ring-violet-400"
+                              />
+                              <select
+                                value={item.service}
+                                onChange={(e) => handleServiceChange(index, e.target.value)}
+                                className="w-full h-8 text-[11px] rounded border border-slate-200 bg-white px-1 text-slate-600"
+                                title="Puxar um serviço do cadastro preenche a descrição e o preço"
+                              >
+                                <option value="">— puxar do cadastro (opcional) —</option>
+                                {services.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.name}
+                                    {s.price ? ` — ${formatCurrency(s.price)}` : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </>
+                          ) : (
+                            <>
+                              <Label className="text-xs font-semibold">Produto</Label>
+                              <ProductSearchCombobox
+                                products={products}
+                                value={item.product}
+                                onChange={(val) => handleProductChange(index, val)}
+                                placeholder="Buscar por nome, descrição ou código/SKU..."
+                                mode="venda"
+                                allowedFamilies={allowedFamilies}
+                                className="static"
+                                wide
+                              />
+                            </>
+                          )}
                         </div>
 
                         <div className="md:col-span-2 space-y-1">
@@ -506,7 +632,7 @@ export default function QuoteForm() {
                       </div>
                     </div>
                   </div>{' '}
-                  {selectedProd && (
+                  {item.item_type === 'produto' && selectedProd && (
                     <div className="flex items-center justify-between text-xs text-slate-500 pt-1 border-t border-slate-100">
                       <span className="flex items-center gap-1.5">
                         Estoque disponível:{' '}
@@ -553,14 +679,24 @@ export default function QuoteForm() {
             })}
           </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleAddItem}
-            className="w-full border-dashed"
-          >
-            <Plus className="mr-1.5 h-4 w-4" /> Adicionar Outro Item
-          </Button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleAddItem}
+              className="w-full border-dashed"
+            >
+              <Plus className="mr-1.5 h-4 w-4" /> Adicionar Produto
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleAddService}
+              className="w-full border-dashed border-violet-300 text-violet-700 hover:bg-violet-50 hover:text-violet-800"
+            >
+              <Wrench className="mr-1.5 h-4 w-4" /> Adicionar Serviço
+            </Button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t pt-4">

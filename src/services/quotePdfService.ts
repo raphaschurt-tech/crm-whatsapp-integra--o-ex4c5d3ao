@@ -401,8 +401,12 @@ export function generateQuotePdfBytes(
     s += '0.5 w\n'
     s += `${marginX} ${currentY} m ${marginX + contentWidth} ${currentY} l S\n`
 
+    // Servico sai com a descricao livre; produto com o nome do catalogo.
+    const isServico = item.item_type === 'servico'
     const prodName = cleanPdfText(
-      item.expand?.product?.name || item.product || `Item ${index + 1}`,
+      isServico
+        ? item.service_description || item.expand?.service?.name || `Serviço ${index + 1}`
+        : item.expand?.product?.name || item.product || `Item ${index + 1}`,
     ).slice(0, 48)
     const qty = String(item.quantity || 1)
     const unitPrice = formatPdfCurrency(item.unit_price || 0)

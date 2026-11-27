@@ -1,6 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { withRetry } from '@/lib/retry'
-import { Quote, QuoteItem } from '@/types/crm'
+import { Quote, QuoteItem, Service } from '@/types/crm'
 
 export const getQuotes = async (): Promise<Quote[]> => {
   try {
@@ -26,8 +26,25 @@ export const getQuote = (id: string) =>
 export const getQuoteItems = (quoteId: string) =>
   pb.collection<QuoteItem>('quote_items').getFullList({
     filter: `quote = "${quoteId}"`,
-    expand: 'product',
+    expand: 'product,service',
   })
+
+// Cadastro de mao de obra (colecao services), para o orcamento oferecer
+// os servicos que ja existem ao digitar.
+export const getServices = async (): Promise<Service[]> => {
+  try {
+    return await withRetry(
+      () =>
+        pb.collection<Service>('services').getFullList({
+          sort: 'service_group,name',
+        }),
+      { retries: 2, delayMs: 600 },
+    )
+  } catch (error) {
+    console.warn('Erro ao carregar serviços:', error)
+    return []
+  }
+}
 
 /**
  * Verifica se já existe um orçamento recente (últimos X minutos) para o mesmo cliente com o mesmo valor total
@@ -143,9 +160,54 @@ export const generateQuoteNumber = async (): Promise<string> => {
   return `ORC-${year}-${seq.toString().padStart(4, '0')}`
 }
 
+/**
+ * Monta o corpo de um item de orcamento.
+ * Produto usa a relation `product`; servico usa a descricao livre.
+ * O campo do outro tipo NAO e enviado, para nao gravar um relation vazio
+ * que o PocketBase recusaria.
+ */
+const buildItemPayload = (
+  item: {
+    item_type?: 'produto' | 'servico'
+    product?: string
+    service?: string
+    service_description?: string
+    quantity: number
+    unit_price: number
+    total: number
+  },
+  quoteId: string,
+) => {
+  const tipo = item.item_type === 'servico' ? 'servico' : 'produto'
+  const base: Record<string, unknown> = {
+    quote: quoteId,
+    item_type: tipo,
+    quantity: item.quantity,
+    unit_price: item.unit_price,
+    total: item.total,
+  }
+
+  if (tipo === 'servico') {
+    base.service_description = item.service_description || ''
+    base.service = item.service || ''
+  } else {
+    base.product = item.product || ''
+  }
+
+  return base
+}
+
 export const createQuoteWithItems = async (
   quoteData: Partial<Quote>,
-  items: Array<{ product: string; quantity: number; unit_price: number; total: number }>,
+  items: Array<{
+    item_type?: 'produto' | 'servico'
+    product?: string
+    service?: string
+    service_description?: string
+    quantity: number
+    unit_price: number
+    total: number
+  }>,
 ) => {
   if (!quoteData.number) {
     quoteData.number = await generateQuoteNumber()
@@ -157,13 +219,7 @@ export const createQuoteWithItems = async (
   const newQuote = await pb.collection<Quote>('quotes').create(quoteData)
 
   for (const item of items) {
-    await pb.collection<QuoteItem>('quote_items').create({
-      quote: newQuote.id,
-      product: item.product,
-      quantity: item.quantity,
-      unit_price: item.unit_price,
-      total: item.total,
-    })
+    await pb.collection<QuoteItem>('quote_items').create(buildItemPayload(item, newQuote.id))
   }
 
   return newQuote
@@ -174,7 +230,10 @@ export const updateQuoteWithItems = async (
   quoteData: Partial<Quote>,
   items: Array<{
     id?: string
-    product: string
+    item_type?: 'produto' | 'servico'
+    product?: string
+    service?: string
+    service_description?: string
     quantity: number
     unit_price: number
     total: number
@@ -195,20 +254,9 @@ export const updateQuoteWithItems = async (
 
   for (const item of items) {
     if (item.id) {
-      await pb.collection<QuoteItem>('quote_items').update(item.id, {
-        product: item.product,
-        quantity: item.quantity,
-        unit_price: item.unit_price,
-        total: item.total,
-      })
+      await pb.collection<QuoteItem>('quote_items').update(item.id, buildItemPayload(item, quoteId))
     } else {
-      await pb.collection<QuoteItem>('quote_items').create({
-        quote: quoteId,
-        product: item.product,
-        quantity: item.quantity,
-        unit_price: item.unit_price,
-        total: item.total,
-      })
+      await pb.collection<QuoteItem>('quote_items').create(buildItemPayload(item, quoteId))
     }
   }
 

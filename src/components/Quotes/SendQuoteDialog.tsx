@@ -62,7 +62,11 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
 
   // Montar mensagem prévia (sem link de pagamento, conforme solicitação do cliente)
   const itemsListForMsg = items.map((it) => ({
-    name: it.expand?.product?.name || it.product || 'Item',
+    // Servico vai com a descricao que ele digitou; produto com o nome do catalogo.
+    name:
+      it.item_type === 'servico'
+        ? it.service_description || it.expand?.service?.name || 'Serviço'
+        : it.expand?.product?.name || it.product || 'Item',
     quantity: it.quantity,
     unitPrice: it.unit_price,
     total: it.total,
