@@ -736,8 +736,11 @@ async function runDfeCycle(trigger = 'cron') {
       `[DFE-RATE-LIMIT] Janela de backoff cStat 656 ainda ativa (${minutesRemaining} min restantes). Pulando ciclo ${trigger} para evitar consumo indevido na SEFAZ pós-crash/restart.`,
     )
     try {
+      // Tambem aqui: nao reportar como sucesso. O ciclo foi PULADO por backoff;
+      // o CRM precisa saber que nada foi capturado para nao mostrar "saudavel".
       await crm.updatePointer({
-        success: true,
+        success: false,
+        error: `Ciclo ${trigger} pulado: janela de backoff da SEFAZ ainda ativa (${minutesRemaining} min restantes).`,
         cstat_last: '656',
         worker_status: 'backoff_656',
         worker_mode: currentModeInfo.mode,
@@ -870,8 +873,15 @@ async function runDfeCycle(trigger = 'cron') {
         if (typeof persistBackoff === 'function') {
           persistBackoff(__dirname, backoffUntil, `cstat_${cStat || '656'}`)
         }
+        // IMPORTANTE: um cStat 656 NAO e sucesso. Antes daqui ia "success: true",
+        // e o CRM marcava last_success_at como se tivesse capturado — escondendo
+        // que o ciclo nao trouxe nenhum documento. Agora vai como erro explicito,
+        // com a mensagem, para a tela e o alerta mostrarem a verdade.
         await crm.updatePointer({
-          success: true,
+          success: false,
+          error:
+            `SEFAZ bloqueou o consumo (cStat ${cStat || '656'} - ${xMotivo || 'Consumo Indevido'}). ` +
+            `Nenhum documento capturado neste ciclo. Nova tentativa em 60 min.`,
           cstat_last: cStat || '656',
           worker_status: 'backoff_656',
           worker_mode: dfeAdapter.getMode().mode,
