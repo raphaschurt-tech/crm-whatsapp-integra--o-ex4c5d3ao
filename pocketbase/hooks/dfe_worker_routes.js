@@ -323,7 +323,14 @@ routerAdd('POST', '/backend/v1/dfe/pointer', (e) => {
       pointerRec.set('last_error', String(body.last_error))
     }
 
-    if (body.success) {
+    // GUARD: sucesso com cStat 656/496 NAO e sucesso — e bloqueio da SEFAZ.
+    // Sem isso, um worker de versao antiga (que ainda manda success:true no 656)
+    // fazia o CRM mostrar "saudavel" e esconder que nada foi capturado.
+    const cstatNow = String(body.cstat_last || pointerRec.getString('cstat_last') || '')
+    const bloqueioSefaz = cstatNow === '656' || cstatNow === '496'
+    const sucessoReal = Boolean(body.success) && !bloqueioSefaz
+
+    if (sucessoReal) {
       pointerRec.set('last_success_at', bIso)
       if (body.consecutive_failures === undefined) {
         pointerRec.set('consecutive_failures', 0)
