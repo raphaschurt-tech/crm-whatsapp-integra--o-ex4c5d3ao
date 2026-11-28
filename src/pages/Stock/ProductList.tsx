@@ -287,7 +287,7 @@ export default function ProductList() {
         <div className="relative w-full lg:w-80">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <Input
-            placeholder="Buscar por nome, SKU ou descrição..."
+            placeholder="Buscar por nome, SKU, marca ou código..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9 pr-8"
