@@ -83,7 +83,7 @@ export default function QuoteForm() {
   const [customers, setCustomers] = useState<Customer[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [services, setServices] = useState<Service[]>([])
-  const [allowedFamilies, setAllowedFamilies] = useState<string[]>([])
+
   const [selectedCustomer, setSelectedCustomer] = useState(searchParams.get('customerId') || '')
   const [items, setItems] = useState<ItemRow[]>([])
   const [discount, setDiscount] = useState<number>(0)
@@ -131,9 +131,12 @@ export default function QuoteForm() {
       setProducts(pList)
       // So servico ativo aparece para escolher
       setServices(svcList.filter((s) => s.active !== false))
-      if (appSettings?.allowed_families) {
-        setAllowedFamilies(appSettings.allowed_families)
-      }
+      // A busca de produto do orçamento NÃO usa a lista branca de famílias (settings.allowed_families):
+      // ela é uma trava da IA de atendimento, para não oferecer insumo ao cliente.
+      // Aqui quem escolhe é o Raphael, e a lista branca escondia item de venda real —
+      // inclusive produto sem família cadastrada (ex.: BUCHA OPALA 2032/2034) e família
+      // adicionada depois da lista (SSANGYONG, LAND ROVER...). Regra: mesma busca da tela de Produtos.
+      void appSettings
 
       if (id) {
         const q = await getQuote(id)
@@ -554,9 +557,8 @@ export default function QuoteForm() {
                                 products={products}
                                 value={item.product}
                                 onChange={(val) => handleProductChange(index, val)}
-                                placeholder="Buscar por nome, descrição ou código/SKU..."
+                                placeholder="Buscar por nome, SKU, marca ou código..."
                                 mode="venda"
-                                allowedFamilies={allowedFamilies}
                                 className="static"
                                 wide
                               />
