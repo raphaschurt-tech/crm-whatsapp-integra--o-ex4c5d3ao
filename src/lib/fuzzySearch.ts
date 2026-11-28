@@ -94,8 +94,18 @@ export function matchesSearchTokens(
 
 /**
  * Helper de matching de produtos para combobox e listagens.
- * Campos pesquisados: nome, sku, descrição, fornecedor, marca, código de barras,
- * código reduzido, localizações físicas (1, 2, 3) e família SOU.IS.
+ * Campos pesquisados: nome, sku, marca, código de barras, código reduzido
+ * e localizações físicas (1, 2, 3).
+ *
+ * NÃO pesquisa `sou_family`: a família do SOU.IS é uma categoria larga (ex.: "BUCHA DA BANDEJA"
+ * tem 1.011 itens, entre eles amortecedor, batente e braço). Buscá-la fazia aparecer produto
+ * que não tem a palavra digitada no nome. Ela continua valendo como FILTRO de família.
+ *
+ * NÃO pesquisa `description` nem `supplier`: são iguais em todo o catálogo
+ * ("Produto SOU.IS sincronizado..." / "SOU.IS") e casariam com qualquer busca.
+ *
+ * `fields` precisa ficar idêntico a PRODUCT_SEARCH_FIELDS em services/products.ts,
+ * senão a lista mostra menos do que o servidor devolve.
  */
 export function matchProductSearch(
   product: {
@@ -115,17 +125,14 @@ export function matchProductSearch(
 ): boolean {
   return matchesSearchTokens(
     [
-      product.name,
       product.sku,
-      product.description,
-      product.supplier,
-      product.brand,
-      product.barcode,
+      product.name,
       product.reduced_code,
+      product.barcode,
       product.location_1,
       product.location_2,
       product.location_3,
-      product.sou_family,
+      product.brand,
     ],
     rawQuery,
   )

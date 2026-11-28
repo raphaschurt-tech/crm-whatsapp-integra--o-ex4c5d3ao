@@ -15,8 +15,25 @@ describe('buildRawProductFilter', () => {
   it('generates multi-field OR clauses for a single token', () => {
     const filter = buildRawProductFilter('bandeja', '')
     expect(filter).toBe(
-      "(sku ~ 'bandeja' || name ~ 'bandeja' || reduced_code ~ 'bandeja' || barcode ~ 'bandeja' || location_1 ~ 'bandeja' || location_2 ~ 'bandeja' || location_3 ~ 'bandeja' || sou_family ~ 'bandeja')",
+      "(sku ~ 'bandeja' || name ~ 'bandeja' || reduced_code ~ 'bandeja' || barcode ~ 'bandeja' || location_1 ~ 'bandeja' || location_2 ~ 'bandeja' || location_3 ~ 'bandeja' || brand ~ 'bandeja')",
     )
+  })
+
+  it('não busca em sou_family: categoria larga não pode trazer produto sem a palavra no nome', () => {
+    // "BUCHA DA BANDEJA" tem 1.011 itens (amortecedor, batente, braço...).
+    // Se a busca entrasse na família, "bucha bandeja" devolveria AMORTECEDOR e BATENTE.
+    const filter = buildRawProductFilter('bucha bandeja', '')
+    expect(filter).not.toContain('sou_family ~')
+    // A família continua existindo como filtro próprio
+    expect(buildRawProductFilter('bucha', 'BUCHA DA BANDEJA')).toContain(
+      "sou_family = 'BUCHA DA BANDEJA'",
+    )
+  })
+
+  it('não busca em description nem supplier (iguais em 100% do catálogo)', () => {
+    const filter = buildRawProductFilter('bucha', '')
+    expect(filter).not.toContain('description ~')
+    expect(filter).not.toContain('supplier ~')
   })
 
   it('generates AND of OR clauses for multiple tokens in any order (ex: bucha band 206)', () => {
@@ -25,9 +42,16 @@ describe('buildRawProductFilter', () => {
     expect(filter).toContain("name ~ 'bucha'")
     expect(filter).toContain("name ~ 'band'")
     expect(filter).toContain("sku ~ '206'")
-    expect(filter).toContain("sou_family ~ 'bucha'")
+    expect(filter).toContain("brand ~ 'bucha'")
     expect(filter).toContain("location_1 ~ '206'")
     expect(filter).toContain(') && (')
+  })
+
+  it('a ORDEM das palavras não altera o filtro gerado', () => {
+    expect(buildRawProductFilter('bucha band', '')).toBe(buildRawProductFilter('band bucha', ''))
+    expect(buildRawProductFilter('bucha band fox', '')).toBe(
+      buildRawProductFilter('fox bucha band', ''),
+    )
   })
 
   it('filters stopwords unless query is only stopwords', () => {

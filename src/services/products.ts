@@ -78,20 +78,42 @@ export interface SearchRawProductsResult {
 }
 
 /**
+ * Campos onde o termo digitado é procurado.
+ *
+ * IMPORTANTE: `sou_family` NÃO entra aqui. A família é uma categoria larga do SOU.IS
+ * ("BUCHA DA BANDEJA" tem 1.011 itens, incluindo amortecedor, batente, braço...), então
+ * buscá-la por termo trazia produto que não tem a palavra no nome — ex.: buscar
+ * "bucha bandeja" devolvia AMORTECEDOR 7869 e BATENTE 8221 antes das buchas.
+ * A família continua existindo como FILTRO próprio (parâmetro `family`).
+ *
+ * `description` e `supplier` também ficam de fora: são iguais em 100% do catálogo
+ * ("Produto SOU.IS sincronizado..." / "SOU.IS"), então qualquer palavra deles casaria com tudo.
+ */
+export const PRODUCT_SEARCH_FIELDS = [
+  'sku',
+  'name',
+  'reduced_code',
+  'barcode',
+  'location_1',
+  'location_2',
+  'location_3',
+  'brand',
+] as const
+
+/**
  * Monta o filtro do PocketBase para a busca de produtos crua sob demanda.
  *
  * Requisitos:
  * 1. Tokeniza o termo com extractSearchTokens (ignora stopwords a menos que só haja stopwords).
  * 2. Normaliza cada token com normalizeSearchText e sanitiza aspas/contrabarras.
- * 3. Para cada token, gera uma cláusula OR sobre: sku, name, reduced_code, barcode,
- *    location_1, location_2, location_3, sou_family.
+ * 3. Para cada token, gera uma cláusula OR sobre os campos de PRODUCT_SEARCH_FIELDS.
  * 4. Une as cláusulas dos tokens com AND (todas as palavras devem bater em qualquer campo, em qualquer ordem).
  * 5. Combina com o filtro de família (se selecionada).
  */
 export function buildRawProductFilter(term: string = '', family: string = ''): string {
   const filterClauses: string[] = []
 
-  const cleanFamily = family.trim().replace(/['"\\]/g, '')
+  const cleanFamily = family.trim().replace(/['"\\\\]/g, '')
   if (cleanFamily && cleanFamily !== 'all') {
     filterClauses.push(`sou_family = '${cleanFamily}'`)
   }
@@ -103,13 +125,13 @@ export function buildRawProductFilter(term: string = '', family: string = ''): s
     const tokenClauses = rawTokens
       .map((t) => {
         // Normaliza (sem acento, minúsculo) e remove caracteres perigosos para o filtro do PocketBase
-        const clean = normalizeSearchText(t).replace(/['"\\]/g, '')
+        const clean = normalizeSearchText(t).replace(/['"\\\\]/g, '')
         if (!clean) return null
 
-        return `(sku ~ '${clean}' || name ~ '${clean}' || reduced_code ~ '${clean}' || barcode ~ '${clean}' || location_1 ~ '${clean}' || location_2 ~ '${clean}' || location_3 ~ '${clean}' || sou_family ~ '${clean}')`
+        const fieldClauses = PRODUCT_SEARCH_FIELDS.map((f) => `${f} ~ '${clean}'`)
+        return `(${fieldClauses.join(' || ')})`
       })
       .filter((clause): clause is string => Boolean(clause))
-
     if (tokenClauses.length > 0) {
       // Exige que todos os tokens sejam satisfeitos (AND entre tokens)
       filterClauses.push(tokenClauses.join(' && '))

@@ -78,9 +78,34 @@ describe('fuzzySearch library', () => {
       expect(matchProductSearch(product, 'bucha 1 d 7')).toBe(true)
     })
 
-    it('finds product by family', () => {
+    it('finds product by the words written in its name (family alone cannot match)', () => {
       expect(matchProductSearch(product, 'bucha da bandeja')).toBe(true)
       expect(matchProductSearch(product, 'bandeja 1986')).toBe(true)
+    })
+
+    it('sou_family não participa da busca por termo', () => {
+      // Produto real do catálogo: nome não tem "bucha", mas a família é BUCHA DA BANDEJA.
+      // Antes, buscar "bucha bandeja" trazia este amortecedor antes das buchas.
+      const amortecedor = {
+        name: 'AMORTECEDOR A/C/D 10/20 TRASEIRO',
+        sku: '7869',
+        reduced_code: '15218',
+        brand: 'RPA',
+        sou_family: 'BUCHA DA BANDEJA',
+      }
+      expect(matchProductSearch(amortecedor, 'bucha')).toBe(false)
+      expect(matchProductSearch(amortecedor, 'bucha bandeja')).toBe(false)
+      expect(matchProductSearch(amortecedor, 'amortecedor')).toBe(true)
+      expect(matchProductSearch(amortecedor, '7869')).toBe(true)
+    })
+
+    it('a ORDEM das palavras não altera o resultado', () => {
+      expect(matchProductSearch(product, 'bucha bandeja')).toBe(
+        matchProductSearch(product, 'bandeja bucha'),
+      )
+      expect(matchProductSearch(product, 'bucha 206 dpa')).toBe(
+        matchProductSearch(product, 'dpa 206 bucha'),
+      )
     })
 
     it('finds product by brand or reduced code', () => {
