@@ -40,6 +40,7 @@ export default function ProductForm() {
   const [brand, setBrand] = useState('')
   const [barcode, setBarcode] = useState('')
   const [reducedCode, setReducedCode] = useState('')
+  const [originalCode, setOriginalCode] = useState('')
   const [location1, setLocation1] = useState('')
   const [location2, setLocation2] = useState('')
   const [location3, setLocation3] = useState('')
@@ -87,6 +88,7 @@ export default function ProductForm() {
           setBrand(p.brand || '')
           setBarcode(p.barcode || '')
           setReducedCode(p.reduced_code || '')
+          setOriginalCode((p as any).original_code || '')
           setLocation1(p.location_1 || '')
           setLocation2(p.location_2 || '')
           setLocation3(p.location_3 || '')
@@ -230,6 +232,7 @@ export default function ProductForm() {
         brand,
         barcode,
         reduced_code: reducedCode,
+        original_code: originalCode,
         location_1: location1,
         location_2: location2,
         location_3: location3,
@@ -557,6 +560,18 @@ export default function ProductForm() {
                   markDirty(true)
                 }}
                 placeholder="Ex: 7893732134999"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Código Original (OEM)</Label>
+              <Input
+                value={originalCode}
+                onChange={(e) => {
+                  setOriginalCode(e.target.value)
+                  markDirty(true)
+                }}
+                placeholder="Ex: 6Q0407182A"
               />
             </div>
           </div>
