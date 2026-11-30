@@ -1963,7 +1963,13 @@ export default function WhatsAppAtendimento() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => navigate('/orcamentos/novo')}
+            onClick={() => {
+              // O formulário de orçamento já sabe ler ?customerId= — antes este
+              // botão abria vazio e ele tinha que procurar o cliente de novo.
+              // Agora vai com o cliente da conversa que está aberta.
+              const cid = activeCustomer?.customerId
+              navigate(cid ? `/orcamentos/novo?customerId=${cid}` : '/orcamentos/novo')
+            }}
             className="text-slate-700"
           >
             <FileText className="h-4 w-4 mr-1.5 text-emerald-600" />

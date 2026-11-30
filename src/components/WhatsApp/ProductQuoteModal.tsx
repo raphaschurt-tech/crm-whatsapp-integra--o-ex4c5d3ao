@@ -20,7 +20,7 @@ import { Product, Customer } from '@/types/crm'
 import { matchProductSearch } from '@/lib/fuzzySearch'
 import { getProducts } from '@/services/products'
 import { createQuoteWithItems, sendWhatsAppMessage, sendQuoteEmail } from '@/services/quotes'
-import { updateCustomer } from '@/services/customers'
+import { updateCustomer, createCustomer } from '@/services/customers'
 import { createPurchaseFromQuoteItems } from '@/services/purchaseRequestsService'
 import { ShoppingBag } from 'lucide-react'
 import { lookupStock } from '@/services/stock'
@@ -268,14 +268,9 @@ export function ProductQuoteModal({
       return
     }
 
-    if (!customer.id) {
-      toast({
-        title: 'Cliente necessário',
-        description: 'Vincule o cliente antes de criar compra.',
-        variant: 'destructive',
-      })
-      return
-    }
+    // O card de compra também passa a funcionar para contato ainda não cadastrado
+    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
+=======
 
     setCreatingPurchase(true)
     try {
@@ -293,7 +288,7 @@ export function ProductQuoteModal({
 
       const res = await createPurchaseFromQuoteItems({
         quoteId: savedQuote.id,
-        customerId: customer.id,
+        customerId: resolvedCustomerId,
         items: itemsPayload,
         notes: `Itens sem estoque cotados para ${customer.name}`,
       })
@@ -321,11 +316,71 @@ export function ProductQuoteModal({
     }
   }
 
+  // Garante que o contato do WhatsApp tenha cadastro para vincular o orçamento.
+  //
+  // Pedido do Raphael (30/11): "liberar eu fazer o envio do orçamento sem
+  // precisar salvar o cliente". Antes, quando o contato não estava no CRM, este
+  // modal lançava "Cadastre o cliente primeiro" e ele perdia o orçamento montado.
+  //
+  // O cadastro aqui é MÍNIMO e reversível: nome (ou o telefone, quando não tem
+  // nome), telefone e origem. Nada de CPF/CNPJ/endereço — isso só no
+  // fechamento, como ele mesmo pediu. Se já existir cliente com esse telefone,
+  // reaproveita em vez de criar outro.
+  const [
+    resolvedCustomerId,
+    setResolvedCustomerId,
+  ] = useState<string>(customer.id || '')
+
+  useEffect(() => {
+    if (isOpen) setResolvedCustomerId(customer.id || '')
+  }, [isOpen, customer.id])
+
+  const ensureCustomer = async (): Promise<string> => {
+    if (resolvedCustomerId) return resolvedCustomerId
+    if (customer.id) {
+      setResolvedCustomerId(customer.id)
+      return customer.id
+    }
+
+    const digits = String(customer.phone || '').replace(/\D/g, '')
+    if (!digits) {
+      throw new Error('Este contato não tem telefone — não é possível enviar o orçamento.')
+    }
+
+    // Reaproveita se o telefone já existe na base
+    try {
+      const { findCustomerByPhone } = await import('@/services/customers')
+      const existente = await findCustomerByPhone(customer.phone)
+      if (existente?.id) {
+        setResolvedCustomerId(existente.id)
+        return existente.id
+      }
+    } catch (buscaErr) {
+      console.warn('Busca por telefone falhou ao garantir cliente:', buscaErr)
+    }
+
+    const nome = String(customer.name || '').trim()
+    const semNome = !nome || /^\d+$/.test(nome.replace(/\D/g, '')) || /n[uú]mero n[aã]o salvo/i.test(nome)
+
+    const criado = await createCustomer({
+      name: semNome ? customer.phone : nome,
+      phone: customer.phone,
+      contact_name: semNome ? '' : nome,
+      customer_type: 'Cliente',
+      pipeline_status: 'orcamento_enviado',
+    } as any)
+
+    setResolvedCustomerId(criado.id)
+    toast({
+      title: 'Contato vinculado',
+      description: `Orçamento será enviado para ${semNome ? customer.phone : nome}. A documentação fica para o fechamento.`,
+    })
+    return criado.id
+  }
+
   // 1. Salvar ou Criar Orçamento no PocketBase
   const persistQuoteRecord = async (status: 'enviado' | 'rascunho') => {
-    if (!customer.id) {
-      throw new Error('Cliente não identificado no banco de dados. Cadastre o cliente primeiro.')
-    }
+    const clienteId = await ensureCustomer()
     if (selectedItems.length === 0) {
       throw new Error('Selecione pelo menos um produto do estoque.')
     }
@@ -339,7 +394,7 @@ export function ProductQuoteModal({
 
     const quoteRec = await createQuoteWithItems(
       {
-        customer: customer.id,
+        customer: clienteId,
         subtotal,
         discount: discount || 0,
         total,
@@ -352,7 +407,7 @@ export function ProductQuoteModal({
     // Se o orçamento foi gravado com status "enviado", atualizar pipeline_status do cliente para "orcamento_enviado"
     if (status === 'enviado') {
       try {
-        await updateCustomer(customer.id, {
+        await updateCustomer(clienteId, {
           pipeline_status: 'orcamento_enviado',
         })
       } catch (pipeErr) {

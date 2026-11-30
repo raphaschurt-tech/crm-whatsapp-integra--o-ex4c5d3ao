@@ -318,7 +318,7 @@ export default function QuoteForm() {
         savedQuote = await updateQuoteWithItems(
           id,
           {
-            customer: selectedCustomer,
+            customer: clienteId,
             subtotal,
             discount,
             total,
@@ -330,7 +330,7 @@ export default function QuoteForm() {
       } else {
         savedQuote = await createQuoteWithItems(
           {
-            customer: selectedCustomer,
+            customer: clienteId,
             subtotal,
             discount,
             total,
@@ -342,9 +342,9 @@ export default function QuoteForm() {
       }
 
       // Se o orçamento foi salvo com status 'enviado', garantir que o lead vá para a coluna 'orcamento_enviado' no Pipeline
-      if (statusToSet === 'enviado' && selectedCustomer) {
+      if (statusToSet === 'enviado' && clienteId) {
         try {
-          await updateCustomer(selectedCustomer, {
+          await updateCustomer(clienteId, {
             pipeline_status: 'orcamento_enviado',
           })
         } catch (pipeErr) {
@@ -359,7 +359,7 @@ export default function QuoteForm() {
       markDirty(false)
 
       if (andSendWhatsApp) {
-        const cust = customers.find((c) => c.id === selectedCustomer)
+        const cust = customers.find((c) => c.id === clienteId)
         const simulatedItems: QuoteItem[] = validItems.map((it, idx) => {
           const prodObj = products.find((p) => p.id === it.product)
           return {
@@ -395,9 +395,54 @@ export default function QuoteForm() {
   const handleSave = async (andSendWhatsApp = false) => {
     if (saving || sendDialogQuote) return
 
-    if (!selectedCustomer) {
-      toast({ title: 'Selecione um cliente', variant: 'destructive' })
-      return
+    // Pedido dele (30/11): poder tirar orçamento sem parar para cadastrar.
+    // Quando o orçamento vem da conversa (?customerId=) mas o contato ainda não
+    // tem cadastro, o botão "Salvar" cai aqui. Antes isso só dizia
+    // "Selecione um cliente" e ele perdia o que montou.
+    // Se não houver nada escolhido, procura pelo telefone que ele digitou.
+    let clienteId = selectedCustomer
+    if (!clienteId) {
+      const tel = (newCustPhone || '').trim()
+      if (tel) {
+        const achado = customers.find((c) => {
+          const d = (c.phone || '').replace(/\\D/g, '')
+          return d && d === tel.replace(/\\D/g, '')
+        })
+        if (achado) {
+          clienteId = achado.id
+          setSelectedCustomer(achado.id)
+        } else {
+          try {
+            const nomeFinal = (newCustName || '').trim() || tel
+            const criado = await createCustomer({
+              name: nomeFinal,
+              phone: tel,
+              customer_type: 'Cliente',
+            } as any)
+            setCustomers((prev) => [...prev, criado])
+            setSelectedCustomer(criado.id)
+            clienteId = criado.id
+            toast({
+              title: 'Contato cadastrado',
+              description: 'Cadastro mínimo criado. A documentação fica para o fechamento.',
+            })
+          } catch (e: any) {
+            toast({
+              title: 'Não foi possível cadastrar o contato',
+              description: e?.message || 'Confira o telefone.',
+              variant: 'destructive',
+            })
+            return
+          }
+        }
+      } else {
+        toast({
+          title: 'Selecione um cliente',
+          description: 'Escolha o cliente na lista ou digite o telefone para cadastrar na hora.',
+          variant: 'destructive',
+        })
+        return
+      }
     }
     const validItems = items.filter(isItemValido)
     if (validItems.length === 0) {
@@ -413,7 +458,7 @@ export default function QuoteForm() {
     setSaving(true)
     try {
       const duplicate = await findRecentDuplicateQuote(
-        selectedCustomer,
+        clienteId,
         total,
         isEditing ? id : undefined,
         2,
