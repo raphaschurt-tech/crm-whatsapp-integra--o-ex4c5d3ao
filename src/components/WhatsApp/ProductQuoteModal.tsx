@@ -89,6 +89,62 @@ export function ProductQuoteModal({
   const [copiedLink, setCopiedLink] = useState(false)
   const [creatingPurchase, setCreatingPurchase] = useState(false)
 
+  // Cliente vinculado ao orçamento. Começa com o que veio da conversa e, quando o
+  // contato ainda não tem cadastro, é criado na hora (cadastro mínimo).
+  const [resolvedCustomerId, setResolvedCustomerId] = useState<string>(customer.id || '')
+
+  useEffect(() => {
+    if (isOpen) setResolvedCustomerId(customer.id || '')
+  }, [isOpen, customer.id])
+
+  // Pedido do Raphael (30/11): "liberar eu fazer o envio do orçamento sem
+  // precisar salvar o cliente". Antes este modal lançava
+  // "Cadastre o cliente primeiro" e ele perdia o orçamento já montado.
+  // O cadastro aqui é MÍNIMO: nome (ou o telefone), telefone e origem.
+  // CPF/CNPJ/endereço ficam para o fechamento, como ele mesmo pediu.
+  const ensureCustomer = async (): Promise<string> => {
+    if (resolvedCustomerId) return resolvedCustomerId
+    if (customer.id) {
+      setResolvedCustomerId(customer.id)
+      return customer.id
+    }
+
+    const digits = String(customer.phone || '').replace(/\D/g, '')
+    if (!digits) {
+      throw new Error('Este contato não tem telefone — não é possível enviar o orçamento.')
+    }
+
+    try {
+      const { findCustomerByPhone } = await import('@/services/customers')
+      const existente = await findCustomerByPhone(customer.phone)
+      if (existente?.id) {
+        setResolvedCustomerId(existente.id)
+        return existente.id
+      }
+    } catch (buscaErr) {
+      console.warn('Busca por telefone falhou ao garantir cliente:', buscaErr)
+    }
+
+    const nome = String(customer.name || '').trim()
+    const semNome =
+      !nome || /^\d+$/.test(nome.replace(/\D/g, '')) || /n[uú]mero n[aã]o salvo/i.test(nome)
+
+    const criado = await createCustomer({
+      name: semNome ? customer.phone : nome,
+      phone: customer.phone,
+      contact_name: semNome ? '' : nome,
+      customer_type: 'Cliente',
+      pipeline_status: 'orcamento_enviado',
+    } as any)
+
+    setResolvedCustomerId(criado.id)
+    toast({
+      title: 'Contato vinculado',
+      description: `Orçamento para ${semNome ? customer.phone : nome}. A documentação fica para o fechamento.`,
+    })
+    return criado.id
+  }
+
   // Carregar produtos quando o modal abre
   useEffect(() => {
     if (isOpen) {
@@ -260,27 +316,6 @@ export function ProductQuoteModal({
     const missing = selectedItems.filter(
       (it) => it.product.stock_quantity <= 0 || it.product.stock_quantity < it.quantity,
     )
-
-    setCreatingPurchase(true)
-try {
-=======
-      return
-    }
-
-    // O card de compra também passa a funcionar para contato ainda não cadastrado
-    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
-    setCreatingPurchase(true)
-try {
-=======
-    // O card de compra também passa a funcionar para contato ainda não cadastrado
-    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
-
-    setCreatingPurchase(true)
-=======
-
-    setCreatingPurchase(true)
-try {
-=======
     if (missing.length === 0) {
       toast({
         title: 'Estoque disponível',
@@ -289,29 +324,8 @@ try {
       return
     }
 
-    // O card de compra também passa a funcionar para contato ainda não cadastrado
-    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
-    setCreatingPurchase(true)
-try {
-=======
-
-    setCreatingPurchase(true)
-    try {
-=======
-      return
-    }
-
-    // O card de compra também passa a funcionar para contato ainda não cadastrado
-    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
-    setCreatingPurchase(true)
-    try {
-=======
-    // O card de compra também passa a funcionar para contato ainda não cadastrado
-    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
-
-    setCreatingPurchase(true)
-=======
-
+    // Funciona também para contato ainda não cadastrado: ensureCustomer cria o
+    // mínimo na hora. Antes isso exigia customer.id e travava o fluxo.
     setCreatingPurchase(true)
     try {
       // 1. Salva o orçamento primeiro para vincular
@@ -354,68 +368,6 @@ try {
     } finally {
       setCreatingPurchase(false)
     }
-  }
-
-  // Garante que o contato do WhatsApp tenha cadastro para vincular o orçamento.
-  //
-  // Pedido do Raphael (30/11): "liberar eu fazer o envio do orçamento sem
-  // precisar salvar o cliente". Antes, quando o contato não estava no CRM, este
-  // modal lançava "Cadastre o cliente primeiro" e ele perdia o orçamento montado.
-  //
-  // O cadastro aqui é MÍNIMO e reversível: nome (ou o telefone, quando não tem
-  // nome), telefone e origem. Nada de CPF/CNPJ/endereço — isso só no
-  // fechamento, como ele mesmo pediu. Se já existir cliente com esse telefone,
-  // reaproveita em vez de criar outro.
-  const [
-    resolvedCustomerId,
-    setResolvedCustomerId,
-  ] = useState<string>(customer.id || '')
-
-  useEffect(() => {
-    if (isOpen) setResolvedCustomerId(customer.id || '')
-  }, [isOpen, customer.id])
-
-  const ensureCustomer = async (): Promise<string> => {
-    if (resolvedCustomerId) return resolvedCustomerId
-    if (customer.id) {
-      setResolvedCustomerId(customer.id)
-      return customer.id
-    }
-
-    const digits = String(customer.phone || '').replace(/\D/g, '')
-    if (!digits) {
-      throw new Error('Este contato não tem telefone — não é possível enviar o orçamento.')
-    }
-
-    // Reaproveita se o telefone já existe na base
-    try {
-      const { findCustomerByPhone } = await import('@/services/customers')
-      const existente = await findCustomerByPhone(customer.phone)
-      if (existente?.id) {
-        setResolvedCustomerId(existente.id)
-        return existente.id
-      }
-    } catch (buscaErr) {
-      console.warn('Busca por telefone falhou ao garantir cliente:', buscaErr)
-    }
-
-    const nome = String(customer.name || '').trim()
-    const semNome = !nome || /^\d+$/.test(nome.replace(/\D/g, '')) || /n[uú]mero n[aã]o salvo/i.test(nome)
-
-    const criado = await createCustomer({
-      name: semNome ? customer.phone : nome,
-      phone: customer.phone,
-      contact_name: semNome ? '' : nome,
-      customer_type: 'Cliente',
-      pipeline_status: 'orcamento_enviado',
-    } as any)
-
-    setResolvedCustomerId(criado.id)
-    toast({
-      title: 'Contato vinculado',
-      description: `Orçamento será enviado para ${semNome ? customer.phone : nome}. A documentação fica para o fechamento.`,
-    })
-    return criado.id
   }
 
   // 1. Salvar ou Criar Orçamento no PocketBase
