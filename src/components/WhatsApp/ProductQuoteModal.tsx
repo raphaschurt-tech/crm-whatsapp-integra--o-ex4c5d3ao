@@ -268,8 +268,13 @@ export function ProductQuoteModal({
       return
     }
 
+
+    setCreatingPurchase(true)
+=======
     // O card de compra também passa a funcionar para contato ainda não cadastrado
     // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
+
+    setCreatingPurchase(true)
 =======
 
     setCreatingPurchase(true)
