@@ -143,12 +143,13 @@ export default function RHValeTransportePage() {
     )
   }, [funcionarios, busca])
 
-  const totalMes = useMemo(() => {
-    // Prévia do mês SEGUINTE — que é o que a rotina do dia 31 vai pagar.
-    // Cuidado com uma pegadinha do JavaScript: em 30/11 o mês seguinte é 12,
-    // e `new Date(2026, 12, 0)` (o último dia de dezembro) funciona, mas o
-    // getMonth()+2 em dezembro daria 13 sem o ajuste abaixo. O ajuste tem de
-    // ser feito ANTES de somar, senão a prévia mostra o mês errado.
+  // Qual competência a rotina vai gerar na próxima vez.
+  //
+  // O problema que isso resolve: em 30/11 o "mês seguinte" é dezembro — mas
+  // dezembro JÁ foi gerado hoje. Mostrar dezembro de novo confunde e, pior,
+  // mostra um valor que não é o que vai sair. O certo é pular as competências
+  // que já têm lançamento e mostrar a próxima de verdade.
+  const [competenciaAlvo, setCompetenciaAlvo] = useState<{ ano: number; mes: number }>(() => {
     const hoje = new Date()
     let mes = hoje.getMonth() + 2
     let ano = hoje.getFullYear()
@@ -156,6 +157,52 @@ export default function RHValeTransportePage() {
       mes -= 12
       ano++
     }
+    return { ano, mes }
+  })
+
+  useEffect(() => {
+    // procura as competências de vale já lançadas e avança até a primeira livre
+    const calcular = async () => {
+      try {
+        const lancados = await pb.collection('accounts_payable').getFullList({
+          filter: 'origin = "recorrente" && description ~ "vale transporte"',
+          fields: 'recurring_competence',
+        })
+        const existentes = new Set<string>()
+        lancados.forEach((l: any) => {
+          const c = String(l.recurring_competence || '')
+          if (c) existentes.add(c)
+        })
+
+        const hoje = new Date()
+        let mes = hoje.getMonth() + 2
+        let ano = hoje.getFullYear()
+        if (mes > 12) {
+          mes -= 12
+          ano++
+        }
+        // no máximo 24 meses à frente, para não entrar em laço infinito
+        for (let i = 0; i < 24; i++) {
+          const chave = `${ano}-${String(mes).padStart(2, '0')}`
+          if (!existentes.has(chave)) {
+            setCompetenciaAlvo({ ano, mes })
+            return
+          }
+          mes++
+          if (mes > 12) {
+            mes = 1
+            ano++
+          }
+        }
+      } catch (err) {
+        console.warn('Não foi possível descobrir a próxima competência:', err)
+      }
+    }
+    calcular()
+  }, [])
+
+  const totalMes = useMemo(() => {
+    const { ano, mes } = competenciaAlvo
     let total = 0
     let pessoas = 0
     funcionarios.forEach((f) => {
@@ -180,7 +227,7 @@ export default function RHValeTransportePage() {
       total += dias * (f.vale_daily_rate || 0)
     })
     return { total, pessoas, mes, ano }
-  }, [funcionarios])
+  }, [funcionarios, competenciaAlvo])
 
   const abrirEdicao = (f: Funcionario) => {
     setEditando(f)
@@ -300,13 +347,8 @@ export default function RHValeTransportePage() {
               .split(';')
               .map((s) => s.trim())
               .filter(Boolean)
-            const hoje = new Date()
-            let m = hoje.getMonth() + 2
-            let a = hoje.getFullYear()
-            if (m > 12) {
-              m -= 12
-              a++
-            }
+            const m = competenciaAlvo.mes
+            const a = competenciaAlvo.ano
             const dias = porDia
               ? contarDiasUteis(a, m, f.vale_start_day || 1, f.vale_end_day || 0, feriadosDoModelo)
               : 0
