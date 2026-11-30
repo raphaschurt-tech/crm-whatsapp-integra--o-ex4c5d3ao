@@ -281,12 +281,13 @@ export default function RHFuncionariosPage() {
                       {porDia && (
                         <>
                           R$ {(f.vale_daily_rate || 0).toFixed(2).replace('.', ',')} por dia útil
-                          {f.vale_start_day && f.vale_start_day > 1 && (
+                          {/* Cuidado: `x && <jsx>` devolve 0 quando x é 0, e o React
+                              imprime "0" na tela — era isso que escrevia "dia 40".
+                              Boolean() explícito resolve. */}
+                          {Boolean((f.vale_start_day || 0) > 1) && (
                             <> · começa no dia {f.vale_start_day}</>
                           )}
-                          {f.vale_end_day && f.vale_end_day > 0 && (
-                            <> · até o dia {f.vale_end_day}</>
-                          )}
+                          {Boolean((f.vale_end_day || 0) > 0) && <> · até o dia {f.vale_end_day}</>}
                         </>
                       )}
                       {fixo && (
