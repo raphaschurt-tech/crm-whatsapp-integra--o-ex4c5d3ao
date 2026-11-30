@@ -260,15 +260,39 @@ export function ProductQuoteModal({
     const missing = selectedItems.filter(
       (it) => it.product.stock_quantity <= 0 || it.product.stock_quantity < it.quantity,
     )
+
+    setCreatingPurchase(true)
+try {
+=======
+      return
+    }
+
+    // O card de compra também passa a funcionar para contato ainda não cadastrado
+    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
+    setCreatingPurchase(true)
+try {
+=======
+    // O card de compra também passa a funcionar para contato ainda não cadastrado
+    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
+
+    setCreatingPurchase(true)
+=======
+
+    setCreatingPurchase(true)
+try {
+=======
     if (missing.length === 0) {
       toast({
         title: 'Estoque disponível',
         description: 'Todos os itens selecionados possuem estoque suficiente.',
       })
+      return
+    }
+
     // O card de compra também passa a funcionar para contato ainda não cadastrado
     // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
-
     setCreatingPurchase(true)
+try {
 =======
 
     setCreatingPurchase(true)
