@@ -168,7 +168,7 @@ export default function Layout() {
                 {
                   id: 'rh-vale-transporte',
                   label: 'Vale Transporte',
-                  path: '/rh?vale=1',
+                  path: '/rh/vale-transporte',
                   icon: Bus,
                 },
               ],
