@@ -144,12 +144,16 @@ export default function RHValeTransportePage() {
   }, [funcionarios, busca])
 
   const totalMes = useMemo(() => {
-    // prévia do mês seguinte, somando quem tem vale
+    // Prévia do mês SEGUINTE — que é o que a rotina do dia 31 vai pagar.
+    // Cuidado com uma pegadinha do JavaScript: em 30/11 o mês seguinte é 12,
+    // e `new Date(2026, 12, 0)` (o último dia de dezembro) funciona, mas o
+    // getMonth()+2 em dezembro daria 13 sem o ajuste abaixo. O ajuste tem de
+    // ser feito ANTES de somar, senão a prévia mostra o mês errado.
     const hoje = new Date()
-    let ano = hoje.getFullYear()
     let mes = hoje.getMonth() + 2
+    let ano = hoje.getFullYear()
     if (mes > 12) {
-      mes = 1
+      mes -= 12
       ano++
     }
     let total = 0
@@ -221,10 +225,10 @@ export default function RHValeTransportePage() {
     if (fixo > 0) return { tipo: 'fixo' as const, valor: fixo, dias: 0 }
 
     const hoje = new Date()
-    let ano = hoje.getFullYear()
     let mes = hoje.getMonth() + 2
+    let ano = hoje.getFullYear()
     if (mes > 12) {
-      mes = 1
+      mes -= 12
       ano++
     }
     const lista = feriadosTexto
@@ -297,10 +301,10 @@ export default function RHValeTransportePage() {
               .map((s) => s.trim())
               .filter(Boolean)
             const hoje = new Date()
-            let a = hoje.getFullYear()
             let m = hoje.getMonth() + 2
+            let a = hoje.getFullYear()
             if (m > 12) {
-              m = 1
+              m -= 12
               a++
             }
             const dias = porDia
