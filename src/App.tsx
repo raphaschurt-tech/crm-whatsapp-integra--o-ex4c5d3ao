@@ -21,6 +21,7 @@ import PipelineCompras from './pages/PipelineCompras/PipelineCompras'
 import Atendimento from './pages/WhatsApp/Atendimento'
 import AtendimentoMetricasPage from './pages/WhatsApp/AtendimentoMetricasPage'
 import MensagensProgramadasPage from './pages/WhatsApp/MensagensProgramadasPage'
+import RHFuncionariosPage from './pages/RH/RHFuncionariosPage'
 import UserList from './pages/Users/UserList'
 import SettingsPage from './pages/Settings/SettingsPage'
 import PaymentPage from './pages/Payment/PaymentPage'
@@ -142,6 +143,14 @@ export function App() {
                   element={
                     <ProtectedRoute adminOnly>
                       <AtendimentoMetricasPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="rh"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <RHFuncionariosPage />
                     </ProtectedRoute>
                   }
                 />

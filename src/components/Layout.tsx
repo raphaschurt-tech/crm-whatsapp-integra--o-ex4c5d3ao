@@ -27,6 +27,7 @@ import {
   ArrowUpCircle,
   Landmark,
   Clock,
+  Bus,
 } from 'lucide-react'
 import logoImg from '@/assets/logo-rpa-auto-parts-01-definitivo-correto-1d75c.png'
 import { useAuth } from '@/hooks/use-auth'
@@ -150,6 +151,30 @@ export default function Layout() {
           },
         ],
       },
+      ...(isAdmin
+        ? [
+            {
+              id: 'rh',
+              label: 'RH',
+              icon: Users,
+              adminOnly: true,
+              children: [
+                {
+                  id: 'rh-funcionarios',
+                  label: 'Funcionários',
+                  path: '/rh',
+                  icon: Users,
+                },
+                {
+                  id: 'rh-vale-transporte',
+                  label: 'Vale Transporte',
+                  path: '/rh?vale=1',
+                  icon: Bus,
+                },
+              ],
+            },
+          ]
+        : []),
       {
         id: 'compras',
         label: 'Compras',

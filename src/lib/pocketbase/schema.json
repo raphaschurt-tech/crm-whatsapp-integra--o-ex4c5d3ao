@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T20:29:43.539Z",
+  "generatedAt": "2026-11-30T20:47:09.801Z",
   "collections": [
     {
       "name": "users",
@@ -366,6 +366,48 @@
         {
           "name": "internal_role",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vale_daily_rate",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vale_fixed_amount",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vale_start_day",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vale_end_day",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vale_holidays",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "vale_active",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "hire_date",
+          "type": "date",
           "required": false,
           "system": false
         }
