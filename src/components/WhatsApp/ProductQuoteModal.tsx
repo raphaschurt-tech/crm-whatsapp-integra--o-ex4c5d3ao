@@ -265,11 +265,22 @@ export function ProductQuoteModal({
         title: 'Estoque disponível',
         description: 'Todos os itens selecionados possuem estoque suficiente.',
       })
+    // O card de compra também passa a funcionar para contato ainda não cadastrado
+    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
+
+    setCreatingPurchase(true)
+=======
+
+    setCreatingPurchase(true)
+    try {
+=======
       return
     }
 
-
+    // O card de compra também passa a funcionar para contato ainda não cadastrado
+    // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
     setCreatingPurchase(true)
+    try {
 =======
     // O card de compra também passa a funcionar para contato ainda não cadastrado
     // (ensureCustomer cria o mínimo). Antes isso exigia customer.id e travava.
