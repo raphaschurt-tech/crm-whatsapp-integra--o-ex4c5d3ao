@@ -149,16 +149,27 @@ export default function RHValeTransportePage() {
   // dezembro JÁ foi gerado hoje. Mostrar dezembro de novo confunde e, pior,
   // mostra um valor que não é o que vai sair. O certo é pular as competências
   // que já têm lançamento e mostrar a próxima de verdade.
-  const [competenciaAlvo, setCompetenciaAlvo] = useState<{ ano: number; mes: number }>(() => {
+  // Competência que a rotina vai gerar na próxima vez.
+  //
+  // A rotina roda no ÚLTIMO dia do mês e gera o mês seguinte. Então depois do
+  // dia 25 o mês seguinte já foi (ou está sendo) gerado — a próxima competência
+  // livre é a de depois. Isso resolve sem depender de nenhuma consulta: em
+  // 30/11, o certo é mostrar janeiro/2027, não dezembro (que já saiu hoje).
+  const competenciaInicial = () => {
     const hoje = new Date()
-    let mes = hoje.getMonth() + 2
+    const dia = hoje.getDate()
+    let mes = hoje.getMonth() + 1 + (dia >= 25 ? 2 : 1)
     let ano = hoje.getFullYear()
-    if (mes > 12) {
+    while (mes > 12) {
       mes -= 12
       ano++
     }
     return { ano, mes }
-  })
+  }
+
+  const [competenciaAlvo, setCompetenciaAlvo] = useState<{ ano: number; mes: number }>(
+    competenciaInicial,
+  )
 
   useEffect(() => {
     // procura as competências de vale já lançadas e avança até a primeira livre
@@ -181,13 +192,8 @@ export default function RHValeTransportePage() {
           if (c) existentes.add(c)
         })
 
-        const hoje = new Date()
-        let mes = hoje.getMonth() + 2
-        let ano = hoje.getFullYear()
-        if (mes > 12) {
-          mes -= 12
-          ano++
-        }
+        // parte da competência inicial e avança até achar uma que ainda não saiu
+        let { ano, mes } = competenciaInicial()
         // no máximo 24 meses à frente, para não entrar em laço infinito
         for (let i = 0; i < 24; i++) {
           const chave = `${ano}-${String(mes).padStart(2, '0')}`
