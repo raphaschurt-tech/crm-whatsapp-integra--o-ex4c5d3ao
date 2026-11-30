@@ -405,8 +405,8 @@ export default function QuoteForm() {
       const tel = (newCustPhone || '').trim()
       if (tel) {
         const achado = customers.find((c) => {
-          const d = (c.phone || '').replace(/\\D/g, '')
-          return d && d === tel.replace(/\\D/g, '')
+          const d = (c.phone || '').replace(/\D/g, '')
+          return d && d === tel.replace(/\D/g, '')
         })
         if (achado) {
           clienteId = achado.id

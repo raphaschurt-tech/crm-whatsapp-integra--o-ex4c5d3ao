@@ -1830,6 +1830,52 @@ export default function WhatsAppAtendimento() {
     setIsProductModalOpen(true)
   }
 
+  // Abrir a tela de orçamento JÁ com o cliente da conversa preenchido.
+  // Pedido dele (30/11): "se eu já estou dentro do cliente, já vem preenchido".
+  // Se o contato ainda não tem cadastro, cria o mínimo (nome ou telefone) para
+  // o orçamento não abrir vazio — a documentação fica para o fechamento.
+  const handleOpenNewQuote = async () => {
+    if (!activeCustomer) {
+      navigate('/orcamentos/novo')
+      return
+    }
+
+    let cid = activeCustomer.customerId
+
+    if (!cid) {
+      const telefone = activeCustomer.rawPhone || activeCustomer.phone
+      try {
+        const existente = await findCustomerByPhone(telefone)
+        if (existente?.id) cid = existente.id
+      } catch (buscaErr) {
+        console.warn('Busca por telefone ao abrir orçamento:', buscaErr)
+      }
+
+      if (!cid) {
+        try {
+          const nome = (activeCustomer.name || '').trim()
+          const semNome =
+            !nome || /^\d+$/.test(nome.replace(/\D/g, '')) || /n[uú]mero n[aã]o salvo/i.test(nome)
+          const criado = await createCustomer({
+            name: semNome ? telefone : nome,
+            phone: telefone,
+            contact_name: semNome ? '' : nome,
+            customer_type: 'Cliente',
+          } as any)
+          cid = criado.id
+          activeCustomer.customerId = criado.id
+          setCustomers((prev) =>
+            prev.map((c) => (c.id === activeCustomer.id ? { ...c, customerId: criado.id } : c)),
+          )
+        } catch (criaErr) {
+          console.warn('Não foi possível vincular o contato ao orçamento:', criaErr)
+        }
+      }
+    }
+
+    navigate(cid ? `/orcamentos/novo?customerId=${cid}` : '/orcamentos/novo')
+  }
+
   const handleUpdateStatus = async (newStatus: WhatsAppStatus) => {
     if (!activeCustomer) return
     // Atualização otimista na lista local
@@ -1963,13 +2009,7 @@ export default function WhatsAppAtendimento() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              // O formulário de orçamento já sabe ler ?customerId= — antes este
-              // botão abria vazio e ele tinha que procurar o cliente de novo.
-              // Agora vai com o cliente da conversa que está aberta.
-              const cid = activeCustomer?.customerId
-              navigate(cid ? `/orcamentos/novo?customerId=${cid}` : '/orcamentos/novo')
-            }}
+            onClick={handleOpenNewQuote}
             className="text-slate-700"
           >
             <FileText className="h-4 w-4 mr-1.5 text-emerald-600" />
