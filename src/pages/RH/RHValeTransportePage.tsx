@@ -164,12 +164,19 @@ export default function RHValeTransportePage() {
     // procura as competências de vale já lançadas e avança até a primeira livre
     const calcular = async () => {
       try {
+        // Filtrar só pelo que é seguro no servidor: a comparação `~` em texto
+        // com acento não é confiável (foi o que fez a prévia continuar em
+        // dezembro). O "vale transporte" é conferido aqui no navegador.
         const lancados = await pb.collection('accounts_payable').getFullList({
-          filter: 'origin = "recorrente" && description ~ "vale transporte"',
-          fields: 'recurring_competence',
+          filter: 'origin = "recorrente"',
+          fields: 'recurring_competence,description',
         })
         const existentes = new Set<string>()
         lancados.forEach((l: any) => {
+          const desc = String(l.description || '').toLowerCase()
+          const ehVale =
+            desc.indexOf('vale transporte') !== -1 || desc.indexOf('vale_transporte') !== -1
+          if (!ehVale) return
           const c = String(l.recurring_competence || '')
           if (c) existentes.add(c)
         })
