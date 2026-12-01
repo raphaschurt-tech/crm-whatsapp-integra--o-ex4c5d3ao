@@ -58,10 +58,38 @@ routerAdd('GET', '/backend/v1/zz_att_diag', (e) => {
       r1 = { erroChamada: String(e1).slice(0, 200) }
     }
 
+    // URL completo e teste real do download por ela
+    const urlCompleto = (r1 && r1.data && r1.data.file && r1.data.file.s3url) || ''
+    let teste = null
+    if (urlCompleto) {
+      try {
+        const dl = $http.send({ url: urlCompleto, method: 'GET', timeout: 60 })
+        let primeiros = ''
+        let tam = 0
+        if (dl && dl.body) {
+          tam = dl.body.length || 0
+          primeiros = String(dl.body.slice ? dl.body.slice(0, 8) : '')
+        } else if (dl && dl.raw) {
+          tam = String(dl.raw).length
+          primeiros = String(dl.raw).slice(0, 8)
+        }
+        teste = {
+          status: dl ? dl.statusCode : 0,
+          tamanho: tam,
+          primeirosBytes: primeiros,
+          ehPdf: primeiros.indexOf('%PDF') === 0,
+        }
+      } catch (eDl) {
+        teste = { erro: String(eDl).slice(0, 200) }
+      }
+    }
+
     return e.json(200, {
       arquivo: alvo.att.filename,
       msgId: String(msgId).slice(0, 30),
       attId: String(attId).slice(0, 30),
+      s3urlCompleto: urlCompleto,
+      testeDownload: teste,
       respostaCompleta: resumo(r1, 0),
     })
   } catch (err) {
