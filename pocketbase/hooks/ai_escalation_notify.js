@@ -39,6 +39,21 @@ onRecordAfterCreateSuccess((e) => {
     const pausedBy = String(rec.get('paused_by') || '').trim()
     const pausedReason = String(rec.get('paused_reason') || '').trim()
 
+    // ---------- ELE MESMO ESCREVEU PRIMEIRO: NÃO AVISAR ----------
+    // PEDIDO (01/12, por voz): "quando eu entro em contato, não precisa me
+    // mandar nada, senão fica enchendo muito minha caixa". Quando o PRIMEIRO
+    // contato é dele, o registro de chat_control NASCE já em modo humano com
+    // paused_by='atendente' — e o aviso saía por este gatilho de criação
+    // (casos McLan 14:48 e 14:40, ambos com o registro criado em 17:40Z).
+    // A trava existia só no gatilho de update; por isso não segurou.
+    if (pausedBy === 'atendente' || pausedReason === 'atendente_respondeu') {
+      console.log(
+        '[ESCALATION-NOTIFY-SKIP]',
+        JSON.stringify({ reason: 'dono_escreveu_primeiro', phone: phone, transition: 'create' }),
+      )
+      return
+    }
+
     console.log(
       '[ESCALATION-NOTIFY-START]',
       JSON.stringify({ chatControlId: chatControlId, phone: phone, transition: 'create' }),
