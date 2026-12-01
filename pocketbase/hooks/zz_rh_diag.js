@@ -43,7 +43,26 @@ routerAdd('GET', '/backend/v1/zz_rh_diag', (e) => {
       if (m.payload) varrer(m.payload.parts, 0)
 
       inspecao.push({
-        id: m.id || m.message_id || '',
+        id: m.id || m.message_id || m.messageId || '',
+        attachmentList: (function () {
+          try {
+            const al = m.attachmentList || m.attachments || []
+            const saida = []
+            for (let x = 0; x < al.length; x++) {
+              const a = al[x] || {}
+              saida.push({
+                chaves: Object.keys(a),
+                fileName: a.fileName || a.file_name || a.filename || '',
+                mimeType: a.mimeType || a.mime_type || '',
+                attachmentId: String(a.attachmentId || a.attachment_id || a.id || '').slice(0, 40),
+                size: a.size || a.fileSize || 0,
+              })
+            }
+            return saida
+          } catch (_) {
+            return 'erro'
+          }
+        })(),
         assunto:
           m.subject ||
           (m.payload && m.payload.headers
