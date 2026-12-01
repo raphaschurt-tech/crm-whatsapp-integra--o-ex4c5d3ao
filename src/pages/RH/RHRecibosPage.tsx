@@ -133,7 +133,10 @@ function listaNomes(json?: string): string[] {
 // nome que o WHATSAPP vai mostrar: o original, com a competência na frente
 // quando fizer sentido. Tem de terminar em .pdf senão a Z-API recusa o doc.
 function nomeParaEnvio(arquivo: string, ordem: number, nomesOriginais?: string): string {
-  const base = nomeLegivel(arquivo, ordem, nomesOriginais)
+  // "/" no nome ("Setembro/2026") vira "-": barra é separador de caminho e a
+  // Z-API recusa o documento com nome inválido. Sem isso, justamente os nomes
+  // consertados travariam o envio.
+  const base = nomeLegivel(arquivo, ordem, nomesOriginais).replace(/[/\\:*?"<>|]/g, '-')
   return /\.pdf$/i.test(base) ? base : `${base}.pdf`
 }
 
@@ -484,6 +487,14 @@ export default function RHRecibosPage() {
   // com o token da sessão dele. Assim o link não depende de o arquivo ser
   // público.
   const apiBase = (import.meta.env.VITE_POCKETBASE_URL || '').replace(/\/$/, '')
+
+  // ENDEREÇO do arquivo. Faltava esta função: os dois botões de WhatsApp a
+  // chamavam e ela nunca foi definida, então o clique estourava
+  // "urlArquivo is not defined" no console e NÃO fazia requisição nenhuma —
+  // o servidor não registrava nem a tentativa (provado 01/12: clique sem
+  // nenhuma linha de log). O build passava porque o Vite não confere tipos.
+  const urlArquivo = (d: DocContab, a: string) =>
+    `${apiBase}/api/files/rh_documentos/${d.id}/${encodeURIComponent(a)}`
 
   const abrirArquivo = async (d: DocContab, a: string) => {
     try {
