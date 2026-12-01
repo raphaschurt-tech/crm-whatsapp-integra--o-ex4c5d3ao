@@ -84,7 +84,12 @@ onRecordAfterCreateSuccess((e) => {
     }
 
     // ---------- Rótulo do motivo ----------
+    // O motivo tem de ser o da IA (preco, aplicacao, servico...), nunca o rótulo
+    // interno do sistema: "atendente_respondeu" saiu impresso como "o atendente
+    // assumiu a conversa" em conversa que o dono jamais assumiu (01/12).
     let reasonKey = pausedReason || pausedBy || 'atendimento_humano'
+    if (reasonKey === 'atendente_respondeu' || reasonKey === 'sistema')
+      reasonKey = 'atendimento_humano'
     let reasonLabel = reasonKey
     if (reasonKey === 'reclamacao') reasonLabel = 'Reclamação'
     else if (reasonKey === 'nota') reasonLabel = 'Nota Fiscal'
@@ -93,9 +98,11 @@ onRecordAfterCreateSuccess((e) => {
     else if (reasonKey === 'aplicacao') reasonLabel = 'Aplicação de Peça'
     else if (reasonKey === 'servico') reasonLabel = 'Serviço / mão de obra'
     else if (reasonKey === 'prazo') reasonLabel = 'Prazo'
+    else if (reasonKey === 'preco') reasonLabel = 'Pedido de preço'
+    else if (reasonKey === 'estoque') reasonLabel = 'Consulta de estoque'
     else if (reasonKey === 'comando_atendente') reasonLabel = 'Solicitado pelo Cliente'
     else if (reasonKey === 'ia_transfer') reasonLabel = 'Transferência da IA'
-    else if (reasonKey === 'atendente_respondeu') reasonLabel = 'O atendente assumiu a conversa'
+    else if (reasonKey === 'atendimento_humano') reasonLabel = 'Atendimento humano'
 
     // ---------- Assunto de reserva (quando não há conversa lida) ----------
     let subject = ''
@@ -185,6 +192,24 @@ onRecordAfterCreateSuccess((e) => {
         if (pdig.indexOf(digitosCliente) !== -1) hist.push(recentes[ri])
         if (hist.length >= 8) break
       }
+      console.log(
+        '[ESCALATION-CONVERSA-DEBUG]',
+        JSON.stringify({
+          precisa: digitosCliente,
+          lidos: recentes.length,
+          achados: hist.length,
+          amostra: recentes.slice(0, 3).map((r) => {
+            try {
+              const rp = r.get('phone')
+              return typeof rp === 'object'
+                ? JSON.stringify(rp).slice(0, 40)
+                : String(rp).slice(0, 40)
+            } catch (e) {
+              return 'ERR:' + String(e).slice(0, 30)
+            }
+          }),
+        }),
+      )
       const linhasConversa = []
       for (let hi = hist.length - 1; hi >= 0; hi--) {
         const h = hist[hi]
@@ -512,6 +537,20 @@ onRecordAfterUpdateSuccess((e) => {
 
     const pausedBy = String(rec.get('paused_by') || '').trim()
     const pausedReason = String(rec.get('paused_reason') || '').trim()
+
+    // ---------- ELE MESMO ASSUMIU: NÃO AVISAR ----------
+    // PEDIDO (01/12, por voz): "quando eu assumi a conversa e enviar pro meu
+    // WhatsApp, senão fica enchendo muito meu WhatsApp". Quando QUEM respondeu
+    // foi ele (paused_by = atendente), o aviso é ruído: ele já está na conversa.
+    // Além disso o motivo saía errado ("o atendente assumiu a conversa") para
+    // conversas que ele nunca assumiu — a etiqueta vem do próprio sistema.
+    if (pausedBy === 'atendente' || pausedReason === 'atendente_respondeu') {
+      console.log(
+        '[ESCALATION-NOTIFY-SKIP]',
+        JSON.stringify({ reason: 'dono_ja_respondeu', phone: phone }),
+      )
+      return
+    }
 
     console.log(
       '[ESCALATION-NOTIFY-START]',
