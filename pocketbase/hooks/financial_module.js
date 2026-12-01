@@ -184,8 +184,41 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
 
         // limites opcionais: quando o mês não é trabalhado do dia 1 ao último.
         // Ex.: janeiro começa no dia 4 (volta das férias).
-        const inicioDia = effStartDay
-        const fimDiaDoModelo = effEndDay
+        // EXCEÇÃO POR MÊS (adicionado 30/11): dezembro/2026 a RPA trabalha só
+        // até o dia 18 (férias) e janeiro/2027 só começa no dia 4. Isso é
+        // exceção de UM mês, não regra do ano inteiro — e antes o único jeito de
+        // dizer isso era `start_day`, que valia para todos os meses e cortava
+        // os dias 1, 2 e 3 de fevereiro, março, abril...
+        // Formato do campo: "2027-01:4,4;2026-12:1,18"  (AAAA-MM:inicio,fim)
+        let inicioDia = effStartDay
+        let fimDiaDoModelo = effEndDay
+        try {
+          const excBruto = String(
+            (valePessoa ? valePessoa.getString('vale_exception_months') : '') || '',
+          )
+          if (excBruto) {
+            const chave = alvoAno + '-' + String(alvoMes).padStart(2, '0')
+            const blocos = excBruto.split(';')
+            for (let b = 0; b < blocos.length; b++) {
+              const pedaco = blocos[b].trim()
+              if (!pedaco) continue
+              const par = pedaco.split(':')
+              if (par.length !== 2) continue
+              if (par[0].trim() !== chave) continue
+              const limites = par[1].split(',')
+              const ini = parseInt(limites[0], 10)
+              const fmm = parseInt(limites[1], 10)
+              if (!isNaN(ini) && ini > 0) inicioDia = ini
+              if (!isNaN(fmm) && fmm > 0) fimDiaDoModelo = fmm
+            }
+            console.log(
+              '[FIN-VALE-EXCECAO]',
+              JSON.stringify({ competencia: chave, inicio: inicioDia, fim: fimDiaDoModelo }),
+            )
+          }
+        } catch (eExc) {
+          console.log('[FIN-VALE-EXCECAO-ERR]', String(eExc).slice(0, 120))
+        }
 
         // dias no mês alvo
         const diasNoMes = new Date(Date.UTC(alvoAno, alvoMes, 0)).getUTCDate()
