@@ -152,9 +152,17 @@ onRecordAfterCreateSuccess((e) => {
     // conversa (quem falou, o que falou e a hora) e destaca o que responder.
     let conversa = ''
     try {
-      const hist = $app.findRecordsByFilter('webhook_received', 'phone ~ {:p}', '-created', 8, 0, {
-        p: phone.replace(/\D/g, ''),
-      })
+      // Busca AMPLA de proposito (01/12): filtrar o campo JSON `phone` com
+      // placeholder NAO casava e o aviso saia sempre "(sem mensagens
+      // registradas)". Pegamos as ultimas e comparamos o final do numero aqui.
+      const digitosCliente = phone.replace(/\D/g, '').slice(-8)
+      const recentes = $app.findRecordsByFilter('webhook_received', 'id != ""', '-created', 60, 0)
+      const hist = []
+      for (let ri = 0; ri < recentes.length; ri++) {
+        const pdig = String(recentes[ri].get('phone') || '').replace(/\D/g, '')
+        if (pdig.indexOf(digitosCliente) !== -1) hist.push(recentes[ri])
+        if (hist.length >= 8) break
+      }
       const linhasConversa = []
       for (let hi = hist.length - 1; hi >= 0; hi--) {
         const h = hist[hi]
@@ -203,14 +211,22 @@ onRecordAfterCreateSuccess((e) => {
     // Última fala do CLIENTE: é o que ele precisa responder
     let perguntaCliente = ''
     try {
-      const ult = $app.findRecordsByFilter(
+      const digitosUlt = phone.replace(/\D/g, '').slice(-8)
+      const recentesUlt = $app.findRecordsByFilter(
         'webhook_received',
-        'phone ~ {:p} && fromMe = false',
+        'fromMe = false',
         '-created',
-        1,
+        60,
         0,
-        { p: phone.replace(/\D/g, '') },
       )
+      const ult = []
+      for (let ui = 0; ui < recentesUlt.length; ui++) {
+        const pdigU = String(recentesUlt[ui].get('phone') || '').replace(/\D/g, '')
+        if (pdigU.indexOf(digitosUlt) !== -1) {
+          ult.push(recentesUlt[ui])
+          break
+        }
+      }
       if (ult && ult.length > 0) {
         const raw = ult[0].get('text')
         let bruto = ''
@@ -595,9 +611,14 @@ onRecordAfterUpdateSuccess((e) => {
     // ---------- A CONVERSA ----------
     let conversa = ''
     try {
-      const hist = $app.findRecordsByFilter('webhook_received', 'phone ~ {:p}', '-created', 8, 0, {
-        p: phone.replace(/\D/g, ''),
-      })
+      const digitosCliente = phone.replace(/\D/g, '').slice(-8)
+      const recentes = $app.findRecordsByFilter('webhook_received', 'id != ""', '-created', 60, 0)
+      const hist = []
+      for (let ri = 0; ri < recentes.length; ri++) {
+        const pdig = String(recentes[ri].get('phone') || '').replace(/\D/g, '')
+        if (pdig.indexOf(digitosCliente) !== -1) hist.push(recentes[ri])
+        if (hist.length >= 8) break
+      }
       const linhasConversa = []
       for (let hi = hist.length - 1; hi >= 0; hi--) {
         const h = hist[hi]
@@ -645,14 +666,22 @@ onRecordAfterUpdateSuccess((e) => {
 
     let perguntaCliente = ''
     try {
-      const ult = $app.findRecordsByFilter(
+      const digitosUlt = phone.replace(/\D/g, '').slice(-8)
+      const recentesUlt = $app.findRecordsByFilter(
         'webhook_received',
-        'phone ~ {:p} && fromMe = false',
+        'fromMe = false',
         '-created',
-        1,
+        60,
         0,
-        { p: phone.replace(/\D/g, '') },
       )
+      const ult = []
+      for (let ui = 0; ui < recentesUlt.length; ui++) {
+        const pdigU = String(recentesUlt[ui].get('phone') || '').replace(/\D/g, '')
+        if (pdigU.indexOf(digitosUlt) !== -1) {
+          ult.push(recentesUlt[ui])
+          break
+        }
+      }
       if (ult && ult.length > 0) {
         const raw = ult[0].get('text')
         let bruto = ''
