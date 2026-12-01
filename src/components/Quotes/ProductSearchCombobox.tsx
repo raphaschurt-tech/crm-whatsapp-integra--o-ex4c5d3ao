@@ -1,13 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
-import {
-  Search,
-  X,
-  ChevronsUpDown,
-  Check,
-  Package,
-  AlertCircle,
-  GripHorizontal,
-} from 'lucide-react'
+import { Search, X, ChevronsUpDown, Check, Package, AlertCircle, GripVertical } from 'lucide-react'
 import { Product } from '@/types/crm'
 import { formatCurrency } from '@/lib/whatsapp'
 import { matchProductSearch } from '@/lib/fuzzySearch'
@@ -34,18 +26,16 @@ interface ProductSearchComboboxProps {
   displayValue?: string
   /** Abre o painel de resultados bem mais largo que o campo (usado no orçamento) */
   wide?: boolean
-  /** Chave para guardar a altura escolhida pelo usuário (cada lista lembra a sua) */
-  heightStorageKey?: string
+  /** Chave para guardar a largura escolhida pelo usuário (cada painel lembra a sua) */
+  widthStorageKey?: string
 }
 
-// PEDIDO (01/12): "nas linhas azuis fica uma barra onde consigo mover para
-// aumentar ou diminuir conforme quiser". A caixa de resultados de produto tinha
-// altura fixa (560px) e não dava para ver mais itens de uma vez. Agora há uma
-// ALÇA entre a busca e a lista: arrastar para cima diminui, para baixo aumenta.
-// A altura escolhida fica salva no navegador (localStorage) e volta na próxima.
-const ALTURA_PADRAO = 560
-const ALTURA_MIN = 220
-const ALTURA_MAX = 1200
+// PEDIDO (01/12): a tela de escolher produto deve abrir GRANDE, no layout de
+// catálogo (foto grande + blocos curtos), com uma alça VERTICAL que muda a
+// LARGURA — e não a altura. A largura escolhida fica salva no navegador.
+const LARGURA_PADRAO = 1180
+const LARGURA_MIN = 720
+const LARGURA_MAX = 1800
 
 export function ProductSearchCombobox({
   products,
@@ -60,72 +50,76 @@ export function ProductSearchCombobox({
   allowedFamilies = [],
   displayValue,
   wide = false,
-  heightStorageKey = 'crm_produto_lista_altura',
+  widthStorageKey = 'crm_produto_painel_largura',
 }: ProductSearchComboboxProps) {
   const [isOpen, setIsOpen] = useState(false)
 
-  // ---------- Altura ajustável da lista (alça de arrastar) ----------
-  const [alturaLista, setAlturaLista] = useState<number>(() => {
+  // ---------- LARGURA ajustável do painel (alça vertical) ----------
+  // PEDIDO (01/12, por voz): "eu coloquei a linha em vertical, se aumentou na
+  // horizontal, né? Não foi o que eu pedi". A alça fica na BORDA ESQUERDA e
+  // arrastar para o lado alarga/estreita a tela. A escolha fica salva.
+  const [larguraPainel, setLarguraPainel] = useState<number>(() => {
     try {
-      const salvo = Number(window.localStorage.getItem(heightStorageKey) || 0)
-      if (salvo >= ALTURA_MIN && salvo <= ALTURA_MAX) return salvo
+      const salvo = Number(window.localStorage.getItem(widthStorageKey) || 0)
+      if (salvo >= LARGURA_MIN && salvo <= LARGURA_MAX) return salvo
     } catch (_e) {
       // localStorage indisponível: usa o padrão
     }
-    return ALTURA_PADRAO
+    return LARGURA_PADRAO
   })
-  const arrastandoRef = useRef<{ y: number; altura: number } | null>(null)
+  const arrastandoRef = useRef<{ x: number; largura: number } | null>(null)
 
-  const aoMoverAlca = useCallback((ev: MouseEvent | TouchEvent) => {
+  const aoMoverLargura = useCallback((ev: MouseEvent | TouchEvent) => {
     const inicio = arrastandoRef.current
     if (!inicio) return
     const cliente = 'touches' in ev ? ev.touches[0] : (ev as MouseEvent)
     if (!cliente) return
-    const delta = cliente.clientY - inicio.y
-    const nova = Math.min(ALTURA_MAX, Math.max(ALTURA_MIN, inicio.altura + delta))
-    setAlturaLista(nova)
+    // Arrastar para a ESQUERDA aumenta (a borda esquerda anda para a esquerda).
+    const delta = inicio.x - cliente.clientX
+    const nova = Math.min(LARGURA_MAX, Math.max(LARGURA_MIN, inicio.largura + delta * 2))
+    setLarguraPainel(nova)
     ev.preventDefault()
   }, [])
 
-  const aoSoltarAlca = useCallback(() => {
+  const aoSoltarLargura = useCallback(() => {
     if (!arrastandoRef.current) return
     arrastandoRef.current = null
-    window.removeEventListener('mousemove', aoMoverAlca)
-    window.removeEventListener('mouseup', aoSoltarAlca)
-    window.removeEventListener('touchmove', aoMoverAlca)
-    window.removeEventListener('touchend', aoSoltarAlca)
-    setAlturaLista((atual) => {
+    window.removeEventListener('mousemove', aoMoverLargura)
+    window.removeEventListener('mouseup', aoSoltarLargura)
+    window.removeEventListener('touchmove', aoMoverLargura)
+    window.removeEventListener('touchend', aoSoltarLargura)
+    setLarguraPainel((atual) => {
       try {
-        window.localStorage.setItem(heightStorageKey, String(Math.round(atual)))
+        window.localStorage.setItem(widthStorageKey, String(Math.round(atual)))
       } catch (_e) {
-        // sem localStorage: a altura vale só nesta sessão
+        // sem localStorage: vale só nesta sessão
       }
       return atual
     })
-  }, [aoMoverAlca, heightStorageKey])
+  }, [aoMoverLargura, widthStorageKey])
 
-  const aoPegarAlca = useCallback(
+  const aoPegarLargura = useCallback(
     (ev: React.MouseEvent | React.TouchEvent) => {
       const cliente = 'touches' in ev ? ev.touches[0] : (ev as React.MouseEvent)
       if (!cliente) return
       ev.preventDefault()
-      arrastandoRef.current = { y: cliente.clientY, altura: alturaLista }
-      window.addEventListener('mousemove', aoMoverAlca)
-      window.addEventListener('mouseup', aoSoltarAlca)
-      window.addEventListener('touchmove', aoMoverAlca, { passive: false })
-      window.addEventListener('touchend', aoSoltarAlca)
+      arrastandoRef.current = { x: cliente.clientX, largura: larguraPainel }
+      window.addEventListener('mousemove', aoMoverLargura)
+      window.addEventListener('mouseup', aoSoltarLargura)
+      window.addEventListener('touchmove', aoMoverLargura, { passive: false })
+      window.addEventListener('touchend', aoSoltarLargura)
     },
-    [alturaLista, aoMoverAlca, aoSoltarAlca],
+    [larguraPainel, aoMoverLargura, aoSoltarLargura],
   )
 
   useEffect(() => {
     return () => {
-      window.removeEventListener('mousemove', aoMoverAlca)
-      window.removeEventListener('mouseup', aoSoltarAlca)
-      window.removeEventListener('touchmove', aoMoverAlca)
-      window.removeEventListener('touchend', aoSoltarAlca)
+      window.removeEventListener('mousemove', aoMoverLargura)
+      window.removeEventListener('mouseup', aoSoltarLargura)
+      window.removeEventListener('touchmove', aoMoverLargura)
+      window.removeEventListener('touchend', aoSoltarLargura)
     }
-  }, [aoMoverAlca, aoSoltarAlca])
+  }, [aoMoverLargura, aoSoltarLargura])
   // -----------------------------------------------------------------
   const [searchTerm, setSearchTerm] = useState('')
   const [visibleCount, setVisibleCount] = useState(60)
@@ -216,9 +210,10 @@ export function ProductSearchCombobox({
       const campo = containerRef.current
       if (!campo) return
       const r = campo.getBoundingClientRect()
-      const largura = Math.min(1020, window.innerWidth - 80)
-      // Altura máxima reservada para o painel (80% da janela)
-      const alturaMax = Math.round(window.innerHeight * 0.8)
+      // A largura vem da ALÇA (larguraPainel), limitada ao que cabe na janela.
+      const largura = Math.max(320, Math.min(larguraPainel, window.innerWidth - 24))
+      // Altura máxima reservada para o painel (92% da janela: tela cheia)
+      const alturaMax = Math.round(window.innerHeight * 0.92)
       const abaixo = r.bottom + 8
       const cabeAbaixo = abaixo + 120 < window.innerHeight
       const cabeAcima = r.top - 8 - alturaMax > 0
@@ -246,7 +241,7 @@ export function ProductSearchCombobox({
       window.removeEventListener('resize', calcula)
       window.removeEventListener('scroll', calcula, true)
     }
-  }, [wide, isOpen])
+  }, [wide, isOpen, larguraPainel])
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -372,38 +367,93 @@ export function ProductSearchCombobox({
                   left: widePos.left,
                   top: widePos.top,
                   width: widePos.width,
-                  maxHeight: '80vh',
+                  maxHeight: '92vh',
                 }
               : undefined
           }
         >
-          {/* BARRA DE AJUSTE (pedido 01/12): arraste para cima/baixo para deixar
-              a lista do tamanho que você quiser. O tamanho fica salvo. */}
-          <div
-            role="separator"
-            aria-orientation="horizontal"
-            onMouseDown={aoPegarAlca}
-            onTouchStart={aoPegarAlca}
-            onDoubleClick={() => {
-              setAlturaLista(ALTURA_PADRAO)
-              try {
-                window.localStorage.setItem(heightStorageKey, String(ALTURA_PADRAO))
-              } catch (_e) {
-                // sem localStorage: volta ao padrão só nesta sessão
-              }
-            }}
-            className="flex items-center justify-center gap-1 h-4 shrink-0 cursor-ns-resize bg-slate-100 hover:bg-emerald-50 border-b border-slate-200 select-none touch-none"
-            title="Arraste para aumentar ou diminuir a lista (duplo clique volta ao padrão)"
-          >
-            <GripHorizontal className="h-3.5 w-3.5 text-slate-400" />
-            <span className="text-[10px] text-slate-400">
-              arraste para ajustar a altura · {Math.round(alturaLista)}px
-            </span>
+          {/* ============ ALÇA: arraste para ajustar a LARGURA ============
+              PEDIDO (01/12, por voz): a alça é VERTICAL e muda a LARGURA da tela,
+              não a altura. "Eu coloquei a linha em vertical, se aumentou na
+              horizontal, né? Não foi o que eu pedi."
+              Arrastar a borda esquerda para o lado alarga/estreita o painel.
+              O tamanho fica salvo e vale na próxima abertura. */}
+          {wide && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              onMouseDown={aoPegarLargura}
+              onTouchStart={aoPegarLargura}
+              onDoubleClick={() => {
+                setLarguraPainel(LARGURA_PADRAO)
+                try {
+                  window.localStorage.setItem(widthStorageKey, String(LARGURA_PADRAO))
+                } catch (_e) {
+                  // sem localStorage: vale só nesta sessão
+                }
+              }}
+              className="absolute left-0 top-0 bottom-0 z-10 w-2.5 cursor-ew-resize group/alca flex items-center justify-center"
+              title="Arraste para alargar ou estreitar a tela (duplo clique volta ao padrão)"
+            >
+              <span className="flex h-16 w-1.5 flex-col items-center justify-center gap-0.5 rounded-full bg-slate-300 group-hover/alca:bg-emerald-500 transition-colors">
+                <GripVertical className="h-3.5 w-3.5 text-white" />
+              </span>
+            </div>
+          )}
+
+          {/* Cabeçalho da tela cheia: título + largura + fechar */}
+          <div className="flex items-center justify-between gap-3 pl-4 pr-2 py-1.5 border-b border-slate-200 bg-slate-50 shrink-0">
+            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+              <Package className="h-3.5 w-3.5 text-emerald-600" />
+              <span className="font-semibold text-slate-700">Escolher produto</span>
+              {wide && (
+                <span className="hidden sm:inline text-slate-400">
+                  · arraste a borda esquerda para alargar ({Math.round(larguraPainel)}px)
+                </span>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setIsOpen(false)}
+              className="h-7 px-2 text-xs text-slate-500 hover:text-slate-800"
+            >
+              <X className="h-3.5 w-3.5 mr-1" /> Fechar
+            </Button>
           </div>
 
-          <div className="overflow-y-auto flex-1" style={{ maxHeight: alturaLista }}>
+          {/* Busca DENTRO do painel, colada na grade (pedido: "algum campo de
+              busca ali perto daquele layout") */}
+          <div className="px-3 py-2 border-b border-slate-100 bg-white shrink-0">
+            <div className="relative">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Input
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Buscar por nome, SKU, marca ou código..."
+                className="pl-9 h-9 text-sm"
+                autoFocus
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+                  title="Limpar busca"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* ================= A GRADE EM CATÁLOGO =================
+              É o layout que ele mostrou e pediu duas vezes: foto grande,
+              informação em blocos curtos, preço em destaque. */}
+          <div className="overflow-y-auto flex-1 bg-slate-50/60">
             {filteredProducts.length === 0 ? (
-              <div className="p-6 text-center text-sm text-slate-500 space-y-1">
+              <div className="p-10 text-center text-sm text-slate-500 space-y-1">
                 <Package className="h-8 w-8 mx-auto text-slate-300 stroke-1" />
                 <p className="font-medium">Nenhum produto encontrado</p>
                 <p className="text-xs text-slate-400">
@@ -411,27 +461,30 @@ export function ProductSearchCombobox({
                 </p>
               </div>
             ) : (
-              <div>
-                <div className="px-3.5 py-2 bg-slate-50/80 border-b border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-medium">
+              <>
+                <div className="px-3 py-1.5 text-[11px] text-slate-500 font-medium flex items-center justify-between sticky top-0 bg-slate-50/95 backdrop-blur z-[1] border-b border-slate-100">
                   <span>
-                    Resultados ({matchingProducts.length}
-                    {matchingProducts.length !== products.length ? ` de ${products.length}` : ''})
+                    {matchingProducts.length}
+                    {matchingProducts.length !== products.length
+                      ? ` de ${products.length}`
+                      : ''}{' '}
+                    produto(s)
                   </span>
-                  <span className="text-[10px] text-slate-400">Selecione com um clique</span>
+                  <span className="text-[10px] text-slate-400">Clique no cartão para escolher</span>
                 </div>
-                <div className="divide-y divide-slate-100">
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 p-3">
                   {filteredProducts.map((p) => {
                     const isSelected =
                       p.id === value || p.name.trim().toLowerCase() === value.trim().toLowerCase()
                     const isOutOfStock = !p.stock_quantity || p.stock_quantity <= 0
                     const isPriceZeroOrNull =
                       p.price === null || p.price === undefined || p.price <= 0
-
-                    // Formata localização física
                     const locationParts = [p.location_1, p.location_2, p.location_3]
                       .map((s) => (s || '').trim())
                       .filter(Boolean)
                     const locationDisplay = locationParts.join(' · ')
+                    const foto = p.images && p.images.length > 0 ? p.images[0] : ''
 
                     return (
                       <button
@@ -439,133 +492,82 @@ export function ProductSearchCombobox({
                         type="button"
                         onClick={() => handleSelect(p)}
                         className={cn(
-                          'w-full px-4 py-3 text-left flex items-start justify-between gap-3 hover:bg-emerald-50/40 transition-colors cursor-pointer group',
-                          isSelected && 'bg-emerald-50/80 text-emerald-950',
+                          'text-left bg-white rounded-xl border flex flex-col overflow-hidden transition-all hover:shadow-md hover:border-emerald-300',
+                          isSelected
+                            ? 'border-emerald-500 ring-2 ring-emerald-200'
+                            : 'border-slate-200',
                         )}
                       >
-                        <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <div
+                        {/* Bloco 1: FOTO GRANDE */}
+                        <div className="relative w-full aspect-[4/3] bg-white border-b border-slate-100 p-2">
+                          {foto ? (
+                            <img
+                              src={`${pb.baseUrl}/api/files/products/${p.id}/${foto}?thumb=400x400`}
+                              alt={p.name}
+                              className="h-full w-full object-contain"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <span className="flex h-full w-full flex-col items-center justify-center gap-1 text-slate-300">
+                              <Package className="h-7 w-7 stroke-1" />
+                              <span className="text-[10px]">sem foto</span>
+                            </span>
+                          )}
+                          <span
                             className={cn(
-                              'h-[132px] w-[132px] shrink-0 overflow-hidden rounded-xl border mt-0.5 transition-colors flex items-center justify-center',
-                              isSelected
-                                ? 'border-emerald-300 bg-emerald-50'
-                                : 'border-slate-200 bg-slate-50',
+                              'absolute top-1.5 right-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold',
+                              isOutOfStock
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-emerald-100 text-emerald-700',
                             )}
                           >
-                            {p.images && p.images.length > 0 ? (
-                              <img
-                                src={`${pb.baseUrl}/api/files/products/${p.id}/${p.images[0]}?thumb=400x400`}
-                                alt={p.name}
-                                className="h-full w-full object-cover"
-                                loading="lazy"
-                              />
-                            ) : (
-                              <Package className="h-8 w-8 text-slate-300" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1 space-y-1">
-                            {/* Linha 1: Nome do produto e Preço / Sob Consulta */}
-                            <div className="flex items-baseline justify-between gap-3">
-                              <span className="font-semibold text-sm text-slate-900 leading-snug whitespace-normal break-words">
-                                {p.name}
-                                {p.brand && (
-                                  <span className="ml-1.5 text-xs font-normal text-slate-500">
-                                    ({p.brand})
-                                  </span>
-                                )}
-                              </span>
-                              <div className="text-right shrink-0">
-                                {isPriceZeroOrNull ? (
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200/80">
-                                    Sob consulta
-                                  </span>
-                                ) : (
-                                  <span className="text-sm font-bold text-slate-900">
-                                    {formatCurrency(p.price)}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Linha 2: Badges e metadados (SKU, Estoque, Fornecedor) */}
-                            <div className="flex items-center gap-2 text-xs text-slate-600 flex-wrap pt-0.5">
-                              <span className="font-mono text-slate-700 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded text-[11px] font-medium">
-                                SKU: {p.sku}
-                                {p.reduced_code && (
-                                  <span className="text-slate-500 font-normal ml-1">
-                                    · Red: {p.reduced_code}
-                                  </span>
-                                )}
-                              </span>
-                              <span className="text-slate-300">•</span>
-                              <span className="flex items-center gap-1 text-[11px]">
-                                Estoque:
-                                <strong
-                                  className={cn(
-                                    isOutOfStock ? 'text-rose-600 font-semibold' : 'text-slate-900',
-                                  )}
-                                >
-                                  {p.stock_quantity || 0} un.
-                                </strong>
-                                {isOutOfStock ? (
-                                  <Badge
-                                    variant="outline"
-                                    className="text-[10px] py-0 px-1.5 bg-rose-50 text-rose-700 border-rose-200 font-medium"
-                                  >
-                                    Sem estoque
-                                  </Badge>
-                                ) : p.min_stock && p.stock_quantity <= p.min_stock ? (
-                                  <Badge
-                                    variant="outline"
-                                    className="text-[10px] py-0 px-1.5 bg-amber-50 text-amber-700 border-amber-200 font-medium"
-                                  >
-                                    Estoque baixo
-                                  </Badge>
-                                ) : null}
-                              </span>
-
-                              {p.supplier && (
-                                <>
-                                  <span className="text-slate-300">•</span>
-                                  <span className="text-[11px] text-slate-500">
-                                    Fornecedor:{' '}
-                                    <strong className="text-slate-700 font-medium">
-                                      {p.supplier}
-                                    </strong>
-                                  </span>
-                                </>
-                              )}
-                            </div>
-
-                            {/* Linha Localização Física */}
-                            {locationDisplay && (
-                              <div className="flex items-center gap-1 text-[11px] text-slate-600 font-medium pt-0.5">
-                                <span>📍</span>
-                                <span className="text-slate-700">{locationDisplay}</span>
-                              </div>
-                            )}
-
-                            {/* Linha 3: Descrição específica (remover texto genérico SOU.IS) em até 2 linhas */}
-                            {p.description &&
-                              !p.description
-                                .toLowerCase()
-                                .includes(
-                                  'produto sou.is sincronizado via view vw_produto_preco_estoque',
-                                ) && (
-                                <p className="text-xs text-slate-600 leading-relaxed pt-0.5 whitespace-normal break-words line-clamp-2">
-                                  {p.description}
-                                </p>
-                              )}
-                          </div>
+                            {isOutOfStock ? 'sem estoque' : `${p.stock_quantity} un`}
+                          </span>
+                          {isSelected && (
+                            <span className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white">
+                              <Check className="h-3 w-3 stroke-[3]" />
+                            </span>
+                          )}
                         </div>
 
-                        {isSelected && (
-                          <div className="shrink-0 ml-2 mt-1">
-                            <div className="h-5 w-5 rounded-full bg-emerald-600 text-white flex items-center justify-center">
-                              <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-                            </div>
+                        {/* Bloco 2: código */}
+                        <div className="px-2.5 pt-2 flex items-center gap-1.5 text-[11px] font-mono">
+                          <span className="font-bold text-slate-700">SKU {p.sku}</span>
+                          {p.reduced_code && (
+                            <span className="text-slate-400">· Red {p.reduced_code}</span>
+                          )}
+                        </div>
+
+                        {/* Bloco 3: descrição */}
+                        <p className="px-2.5 mt-0.5 text-[13px] font-bold leading-snug text-slate-900 line-clamp-3">
+                          {p.name}
+                        </p>
+
+                        {/* Bloco 4: marca e localização */}
+                        <div className="px-2.5 mt-1 flex items-center justify-between gap-2 text-[10px]">
+                          <span className="font-semibold uppercase tracking-wide text-slate-400">
+                            {p.brand || ''}
+                          </span>
+                          {locationDisplay && (
+                            <span className="text-slate-500 truncate">📍 {locationDisplay}</span>
+                          )}
+                        </div>
+
+                        {/* Bloco 5: PREÇO, o número maior */}
+                        <div className="mt-auto px-2.5 py-2">
+                          <div className="border-t border-slate-100 pt-1.5">
+                            <p className="text-[9px] uppercase tracking-wide text-slate-400">
+                              Preço
+                            </p>
+                            {isPriceZeroOrNull ? (
+                              <p className="text-sm font-bold text-amber-600">Sob consulta</p>
+                            ) : (
+                              <p className="text-base font-extrabold text-slate-900 leading-tight">
+                                {formatCurrency(p.price)}
+                              </p>
+                            )}
                           </div>
-                        )}
+                        </div>
                       </button>
                     )
                   })}
@@ -581,13 +583,13 @@ export function ProductSearchCombobox({
                         e.stopPropagation()
                         setVisibleCount((prev) => prev + 60)
                       }}
-                      className="text-xs text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 h-8 font-medium w-full"
+                      className="text-xs text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 h-8 font-medium"
                     >
                       Carregar mais ({matchingProducts.length - visibleCount} restantes)
                     </Button>
                   </div>
                 )}
-              </div>
+              </>
             )}
           </div>
         </div>
