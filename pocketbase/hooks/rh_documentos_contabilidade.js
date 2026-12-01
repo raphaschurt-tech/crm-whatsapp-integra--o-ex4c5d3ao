@@ -136,19 +136,29 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
 
     for (let i = 0; i < mensagens.length; i++) {
       const msg = mensagens[i]
+      // O ID real vem em `messageId` (medido no diagnóstico de 30/11, não chutado)
       const msgId =
-        msg.id || msg.message_id || msg.messageId || (msg.payload && msg.payload.messageId) || ''
+        msg.messageId || msg.id || msg.message_id || (msg.payload && msg.payload.messageId) || ''
       if (!msgId) continue
 
-      // já arquivado? o índice único também protege, mas aqui evita trabalho
-      let jaTem = false
+      // já arquivado? o índice único também protege, mas aqui evita trabalho.
+      // EXCEÇÃO: registro 'sem_anexo' é reprocessado, porque a primeira versão
+      // deste hook não sabia ler o `attachmentList` e gravou 25 e-mails sem
+      // arquivo nenhum. Sem isso eles ficariam vazios para sempre.
+      let existente = null
       try {
-        $app.findFirstRecordByFilter('rh_documentos', 'gmail_message_id = {:m}', { m: msgId })
-        jaTem = true
+        existente = $app.findFirstRecordByFilter('rh_documentos', 'gmail_message_id = {:m}', {
+          m: msgId,
+        })
       } catch (_) {
-        jaTem = false
+        existente = null
       }
-      if (jaTem) continue
+      if (existente) {
+        const st = String(existente.getString('status') || '')
+        const temArquivo = Boolean(existente.getString('files'))
+        if (st !== 'sem_anexo' && temArquivo) continue
+        // veio sem anexo da última vez: tenta de novo (o código mudou)
+      }
 
       // cabeçalhos
       let senderEmail = ''
@@ -177,7 +187,56 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
       }
 
       // acha os PDFs
+      // ⚠️ MEDIDO: o conector devolve os anexos em `attachmentList` na RAIZ da
+      // mensagem — com as chaves `filename`, `mimeType` e `attachmentId`. Ele NÃO
+      // preenche body.data nesses casos. Ler só o `payload.parts` (como eu fiz na
+      // primeira versão) devolvia zero PDF em 25 de 25 e-mails: o arquivo era
+      // localizado no Gmail mas nunca baixado.
       const anexos = []
+
+      // 1) caminho principal: attachmentList
+      try {
+        const lista = msg.attachmentList || msg.attachments || []
+        for (let a = 0; a < lista.length; a++) {
+          const item = lista[a] || {}
+          const nome = String(item.filename || item.fileName || item.file_name || '')
+          const mime = String(item.mimeType || item.mime_type || '').toLowerCase()
+          const ehPdf = nome.toLowerCase().endsWith('.pdf') || mime.indexOf('pdf') !== -1
+          if (!ehPdf) continue
+          const attId = item.attachmentId || item.attachment_id || item.id || ''
+          if (!attId) continue
+          try {
+            const att = $connectors.executeAsOwner('GMAIL_GET_ATTACHMENT', {
+              message_id: msgId,
+              attachment_id: attId,
+              file_name: nome || 'documento.pdf',
+            })
+            if (att && att.successful && att.data) {
+              let b64 = ''
+              if (typeof att.data === 'string') b64 = att.data
+              else {
+                const f = att.data.file || {}
+                b64 = att.data.data || att.data.content || f.data || ''
+              }
+              if (b64) {
+                const bytes = b64ToBytes(b64)
+                if (bytes && bytes.length > 0) {
+                  anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
+                }
+              }
+            } else {
+              console.log(
+                '[RH-DOC-ATT-VAZIO]',
+                JSON.stringify({ arquivo: nome, ok: Boolean(att && att.successful) }),
+              )
+            }
+          } catch (eAtt) {
+            console.log('[RH-DOC-ATT-ERR]', nome, String(eAtt).slice(0, 140))
+          }
+        }
+      } catch (eList) {
+        console.log('[RH-DOC-LIST-ERR]', String(eList).slice(0, 140))
+      }
       function procurar(parts) {
         if (!Array.isArray(parts)) return
         for (let p = 0; p < parts.length; p++) {
@@ -229,7 +288,8 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
       // mostra que a contabilidade mandou e-mail sem arquivo)
       try {
         const col = $app.findCollectionByNameOrId('rh_documentos')
-        const rec = new Record(col)
+        // reaproveita o registro existente (reprocessamento) em vez de duplicar
+        const rec = existente || new Record(col)
         rec.set('title', String(subject || '(sem assunto)').slice(0, 300))
         rec.set('kind', info.kind)
         rec.set('competencia', info.competencia)
