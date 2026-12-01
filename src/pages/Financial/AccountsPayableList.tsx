@@ -401,23 +401,30 @@ export function AccountsPayableList() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="todos">Todas Categorias</SelectItem>
-              {gruposCategoria.map((g) => (
-                <div key={g.id}>
-                  <SelectItem value={`grupo:${g.id}`} className="font-bold text-slate-900">
-                    {g.name} (grupo)
-                  </SelectItem>
-                  {subgruposDe(g.id).map((s) => (
-                    <SelectItem key={s.id} value={s.id} className="pl-6">
-                      ↳ {s.name}
+              {gruposCategoria.map((g) => {
+                const filhos = subgruposDe(g.id)
+                // Sem filhos é categoria simples: só o nome, sem "(grupo)"
+                // nem seta — senão toda categoria virava grupo na lista.
+                if (filhos.length === 0) {
+                  return (
+                    <SelectItem key={g.id} value={g.id}>
+                      {g.name}
                     </SelectItem>
-                  ))}
-                </div>
-              ))}
-              {categoriasSoltas.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.name}
-                </SelectItem>
-              ))}
+                  )
+                }
+                return (
+                  <div key={g.id}>
+                    <SelectItem value={`grupo:${g.id}`} className="font-bold text-slate-900">
+                      {g.name} — todos
+                    </SelectItem>
+                    {filhos.map((s) => (
+                      <SelectItem key={s.id} value={s.id} className="pl-6">
+                        ↳ {s.name}
+                      </SelectItem>
+                    ))}
+                  </div>
+                )
+              })}
             </SelectContent>
           </Select>
 
@@ -745,23 +752,24 @@ export function AccountsPayableList() {
                   <SelectValue placeholder="Selecione a categoria..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {gruposCategoria.map((g) => (
-                    <div key={g.id}>
-                      <SelectItem value={`grupo:${g.id}`} className="font-bold text-slate-900">
-                        {g.name} (grupo)
-                      </SelectItem>
-                      {subgruposDe(g.id).map((s) => (
-                        <SelectItem key={s.id} value={s.id} className="pl-6">
-                          ↳ {s.name}
+                  {gruposCategoria.map((g) => {
+                    const filhos = subgruposDe(g.id)
+                    // No lançamento só se escolhe CATEGORIA (subgrupo). Grupo
+                    // fica só para filtrar — lançar em grupo não alimenta o
+                    // relatório de custo.
+                    if (filhos.length === 0) {
+                      return (
+                        <SelectItem key={g.id} value={g.id}>
+                          {g.name}
                         </SelectItem>
-                      ))}
-                    </div>
-                  ))}
-                  {categoriasSoltas.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
+                      )
+                    }
+                    return filhos.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {g.name} › {s.name}
+                      </SelectItem>
+                    ))
+                  })}
                 </SelectContent>
               </Select>
               <p className="text-[10px] text-slate-400 mt-1">
