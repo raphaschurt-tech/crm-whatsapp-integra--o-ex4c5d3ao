@@ -114,8 +114,9 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
     let res = null
     try {
       res = $connectors.executeAsOwner('GMAIL_FETCH_EMAILS', {
-        query:
-          'has:attachment filename:pdf (from:genesecontabil.com.br OR from:financeirorpa159@gmail.com)',
+        // SÓ a contabilidade. O financeirorpa159 é o e-mail dele mesmo (Enel,
+        // boletos de fornecedor) e enchia a lista de RH com assunto "peças".
+        query: 'has:attachment filename:pdf from:genesecontabil.com.br',
         max_results: 25,
         include_payload: true,
         verbose: true,
@@ -222,6 +223,55 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
                 const bytes = b64ToBytes(b64)
                 if (bytes && bytes.length > 0) {
                   anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
+                }
+              }
+            }
+            if (att && att.successful && att.data) {
+              // ⚠️ MEDIDO (diag 30/11): o conector não devolve os bytes no corpo —
+              // devolve `display_url` e um objeto `file` com a URL de download.
+              // Por isso a primeira versão salvava 0 PDF com "sucesso": o arquivo
+              // existia no Gmail e a resposta vinha com link, não com conteúdo.
+              const jaTem = anexos.some((x) => x.nome === (nome || 'documento.pdf'))
+              if (!jaTem) {
+                const dados = att.data || {}
+                const objFile = dados.file || {}
+                const urlBaixar =
+                  dados.display_url ||
+                  dados.url ||
+                  dados.download_url ||
+                  objFile.url ||
+                  objFile.s3url ||
+                  objFile.download_url ||
+                  ''
+                if (urlBaixar) {
+                  try {
+                    const dl = $http.send({ url: urlBaixar, method: 'GET', timeout: 60 })
+                    if (dl && dl.statusCode >= 200 && dl.statusCode < 300) {
+                      let bytes = null
+                      if (dl.body instanceof Uint8Array) bytes = dl.body
+                      else if (dl.raw) {
+                        // string binária -> bytes
+                        const s = String(dl.raw)
+                        const arr = new Uint8Array(s.length)
+                        for (let z = 0; z < s.length; z++) arr[z] = s.charCodeAt(z) & 0xff
+                        bytes = arr
+                      }
+                      if (bytes && bytes.length > 1000) {
+                        anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
+                        console.log(
+                          '[RH-DOC-BAIXADO]',
+                          JSON.stringify({ arquivo: nome, bytes: bytes.length }),
+                        )
+                      } else {
+                        console.log(
+                          '[RH-DOC-BAIXADO-VAZIO]',
+                          JSON.stringify({ arquivo: nome, tamanho: bytes ? bytes.length : 0 }),
+                        )
+                      }
+                    }
+                  } catch (eDl) {
+                    console.log('[RH-DOC-DOWNLOAD-ERR]', nome, String(eDl).slice(0, 140))
+                  }
                 }
               }
             } else {
