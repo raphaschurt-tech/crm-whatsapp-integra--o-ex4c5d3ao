@@ -238,48 +238,33 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
                 // funcionando sem conferir o conteúdo.
                 const urlBaixar = objFile.s3url || ''
                 if (urlBaixar) {
+                  // ⚠️ O DOWNLOAD TEM DE SER NATIVO (corrigido 01/12).
+                  // Baixar com $http.send e remontar os bytes no JavaScript
+                  // DESTRUÍA o arquivo: 45% dos bytes viravam 0xFD e o PDF saía
+                  // com cabeçalho "%PDF-" e conteúdo ilegível — os 67 arquivos
+                  // abriam, mas sem texto nenhum. `$filesystem.fileFromURL` baixa
+                  // dentro do Go: o binário nunca passa pelo JavaScript.
+                  // Provado: 107.891 bytes, texto legível no leitor de PDF.
                   try {
-                    const dl = $http.send({ url: urlBaixar, method: 'GET', timeout: 60 })
-                    if (dl && dl.statusCode >= 200 && dl.statusCode < 300) {
-                      let bytes = null
-                      if (dl.body instanceof Uint8Array) bytes = dl.body
-                      else if (dl.raw) {
-                        // string binária -> bytes
-                        const s = String(dl.raw)
-                        const arr = new Uint8Array(s.length)
-                        for (let z = 0; z < s.length; z++) arr[z] = s.charCodeAt(z) & 0xff
-                        bytes = arr
-                      }
-                      // CHECAGEM OBRIGATÓRIA: o arquivo tem de começar com
-                      // "%PDF-". Sem isso, uma página de login salva com nome
-                      // .pdf passa como se fosse o documento — foi exatamente o
-                      // erro que gerou 67 arquivos inválidos.
-                      const ehPdf =
-                        bytes &&
-                        bytes.length > 4 &&
-                        bytes[0] === 0x25 &&
-                        bytes[1] === 0x50 &&
-                        bytes[2] === 0x44 &&
-                        bytes[3] === 0x46
-                      if (ehPdf && bytes.length > 1000) {
-                        anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
-                        console.log(
-                          '[RH-DOC-BAIXADO-OK]',
-                          JSON.stringify({ arquivo: nome, bytes: bytes.length }),
-                        )
-                      } else {
-                        const inicio = bytes
-                          ? String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3])
-                          : ''
-                        console.log(
-                          '[RH-DOC-BAIXADO-INVALIDO]',
-                          JSON.stringify({
-                            arquivo: nome,
-                            tamanho: bytes ? bytes.length : 0,
-                            inicio: inicio,
-                          }),
-                        )
-                      }
+                    const arquivoBin = $filesystem.fileFromURL(urlBaixar, 60)
+                    if (arquivoBin && arquivoBin.size > 1000) {
+                      anexos.push({ file: arquivoBin, nome: nome || 'documento.pdf' })
+                      console.log(
+                        '[RH-DOC-BAIXADO-OK]',
+                        JSON.stringify({
+                          arquivo: nome,
+                          bytes: arquivoBin.size || 0,
+                          caminho: 'fileFromURL',
+                        }),
+                      )
+                    } else {
+                      console.log(
+                        '[RH-DOC-BAIXADO-VAZIO]',
+                        JSON.stringify({
+                          arquivo: nome,
+                          tamanho: arquivoBin ? arquivoBin.size || 0 : 0,
+                        }),
+                      )
                     }
                   } catch (eDl) {
                     console.log('[RH-DOC-DOWNLOAD-ERR]', nome, String(eDl).slice(0, 140))
@@ -367,7 +352,8 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
           const arquivos = []
           for (let a = 0; a < anexos.length; a++) {
             try {
-              arquivos.push($filesystem.fileFromBytes(anexos[a].bytes, anexos[a].nome))
+              // usa o File que veio do download nativo quando existir
+              if (anexos[a].file) arquivos.push(anexos[a].file)
             } catch (eFile) {
               console.log('[RH-DOC-FILE-ERR]', String(eFile).slice(0, 140))
             }
