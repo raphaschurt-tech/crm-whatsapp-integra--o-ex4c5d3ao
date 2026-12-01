@@ -382,7 +382,7 @@ export default function RHRecibosPage() {
         leitor.readAsDataURL(blob)
       })
 
-      const resp = await fetch(`${pb.baseUrl}/backend/v1/whatsapp/send-message`, {
+      const resp = await fetch(`${apiBase}/backend/v1/whatsapp/send-message`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -431,7 +431,7 @@ export default function RHRecibosPage() {
         : `Valor fixo: *${moeda(linha.valor)}*`) +
       `\n\nPara o recibo assinado, abra RH → Recibo do Vale e clique em Imprimir.`
     try {
-      const resp = await fetch(`${pb.baseUrl}/backend/v1/whatsapp/send-message`, {
+      const resp = await fetch(`${apiBase}/backend/v1/whatsapp/send-message`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
         body: JSON.stringify({ phone: numero.replace(/\D/g, ''), message: texto }),
@@ -451,15 +451,19 @@ export default function RHRecibosPage() {
     }
   }
 
-  // ⚠️ O ARQUIVO NÃO É PÚBLICO (medido 01/12, no navegador):
-  // - `pb.baseUrl` = host INTERNO, que o computador dele não alcança;
-  // - `window.location.origin` = domínio do app, mas /api/files devolve 404
-  //   (o arquivo só existe no backend interno).
-  // Solução: buscar o arquivo PELA API, autenticado, e abrir como blob no
-  // navegador. O token é o da sessão dele, então é o mesmo direito de acesso.
+  // ⚠️ ENDEREÇO DO ARQUIVO (medido 01/12, no navegador):
+  // - `window.location.origin` (o domínio do app) devolve o HTML do frontend em
+  //   qualquer rota /api — inclusive 404 no arquivo;
+  // - o endereço que funciona é o mesmo que o app usa para os dados, que vem da
+  //   variável `VITE_POCKETBASE_URL` (é a base do cliente PocketBase).
+  // Então o arquivo é buscado POR ESSA BASE e aberto como blob no navegador,
+  // com o token da sessão dele. Assim o link não depende de o arquivo ser
+  // público.
+  const apiBase = (import.meta.env.VITE_POCKETBASE_URL || '').replace(/\/$/, '')
+
   const abrirArquivo = async (d: DocContab, a: string) => {
     try {
-      const resp = await fetch(`${pb.baseUrl}/api/files/rh_documentos/${d.id}/${a}`, {
+      const resp = await fetch(`${apiBase}/api/files/rh_documentos/${d.id}/${a}`, {
         headers: { Authorization: pb.authStore.token },
       })
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
