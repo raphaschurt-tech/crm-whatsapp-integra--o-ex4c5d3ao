@@ -331,6 +331,8 @@ export default function RHRecibosPage() {
   const casaTipo = (d: DocContab, nome: string) => {
     if (filtroTipo === 'todos') return true
     const n = nome.toLowerCase()
+    if (filtroTipo === 'vale')
+      return nome.indexOf('vale transporte') !== -1 && nome.indexOf('Recibo de vale') === 0
     if (filtroTipo === 'recibo') return ehReciboNome(nome)
     if (filtroTipo === 'guia') return n.indexOf('guia') !== -1
     if (filtroTipo === 'prolabore') return n.indexOf('labore') !== -1
@@ -356,14 +358,16 @@ export default function RHRecibosPage() {
   const arquivosTodos = useMemo(() => {
     const lista: {
       chave: string
-      doc: DocContab
-      arquivo: string
+      doc?: DocContab
+      arquivo?: string
       idx: number
       nome: string
       rotuloTipo: string
       ehRecibo: boolean
       competencia: string
       mesValor: string
+      ehVale?: boolean
+      vale?: (typeof linhaVale)[0]
     }[] = []
     docs.forEach((d) => {
       const arqs = d.files || []
@@ -386,13 +390,29 @@ export default function RHRecibosPage() {
         })
       })
     })
+    // O RECIBO DE VALE TRANSPORTE entra na MESMA lista (pedido 01/12): ele não
+    // é um arquivo guardado, é gerado pelo cálculo do mês. Vem como item próprio,
+    // com Imprimir e WhatsApp, para não existir uma tela separada só para ele.
+    linhaVale.forEach((l) => {
+      lista.push({
+        chave: `vale-${l.f.id}`,
+        idx: 0,
+        nome: `Recibo de vale transporte — ${l.nome}`,
+        rotuloTipo: 'Vale transporte',
+        ehRecibo: true,
+        competencia: `${String(l.mes).padStart(2, '0')}/${l.ano}`,
+        mesValor: `${l.ano}-${String(l.mes).padStart(2, '0')}`,
+        ehVale: true,
+        vale: l,
+      })
+    })
     // recibo primeiro, depois o mais recente
     return lista.sort((x, y) => {
       if (x.ehRecibo !== y.ehRecibo) return x.ehRecibo ? -1 : 1
       if (x.mesValor !== y.mesValor) return x.mesValor < y.mesValor ? 1 : -1
       return x.nome.localeCompare(y.nome)
     })
-  }, [docs])
+  }, [docs, linhaVale])
 
   const mesesDisponiveis = useMemo(() => {
     const set = new Set<string>()
@@ -661,81 +681,122 @@ export default function RHRecibosPage() {
         />
         <span className="text-[10px] text-slate-500">termina em 8805</span>
       </div>
-      <div className="flex gap-1.5 bg-slate-100 p-1 rounded-lg w-fit">
-        <button
-          onClick={() => setAba('vale')}
-          className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition ${
-            aba === 'vale' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-          }`}
-        >
-          <Bus className="w-3.5 h-3.5" />
-          Vale transporte
-        </button>
-        <button
-          onClick={() => setAba('contabilidade')}
-          className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition ${
-            aba === 'contabilidade' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-          }`}
-        >
-          <FolderOpen className="w-3.5 h-3.5" />
-          Recibos da contabilidade ({docs.length})
-        </button>
-      </div>
-      {aba === 'vale' && (
-        <>
-          <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-2 flex-wrap">
-            <Label className="text-xs font-semibold text-slate-700">Competência</Label>
+      {/* UMA LISTA SÓ (pedido 01/12, por voz): antes eram duas abas e ele tinha de
+          lembrar em qual estava o que. Agora "Vale transporte" é um TIPO no
+          filtro, junto com adiantamento, pagamento, 13º, férias e guias. */}
+      <>
+        {/* UM FILTRO, UMA LISTA (pedido 01/12, por voz).
+              Antes a tela mostrava o REGISTRO do e-mail e o botão WhatsApp mandava
+              sempre o arquivo [0] — que é a FOLHA, o descritivo. O recibo, que é o
+              que o funcionário assina, ficava escondido no segundo/terceiro/quartO
+              lugar. Ele recebeu três vezes a mesma folha e nenhum recibo.
+              Agora a lista é POR ARQUIVO, o recibo vem marcado e em primeiro. */}
+        <div className="bg-white border border-slate-200 rounded-xl p-3 grid gap-2 sm:grid-cols-3">
+          <div>
+            <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+              Tipo
+            </label>
             <select
-              value={competencia}
-              onChange={(e) => setCompetencia(e.target.value)}
-              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-sm font-semibold text-slate-800"
+              value={filtroTipo}
+              onChange={(e) => setFiltroTipo(e.target.value)}
+              className="mt-1 w-full h-9 rounded-md border border-slate-300 px-2 text-xs text-slate-800 bg-white"
             >
-              {opcoes.map((o) => (
-                <option key={o.chave} value={o.chave}>
-                  {o.rotulo}
+              <option value="todos">Todos os tipos</option>
+              <option value="recibo">Recibos para assinar</option>
+              <option value="vale">Vale transporte</option>
+              <option value="adiantamento">Adiantamento</option>
+              <option value="pagamento">Pagamento</option>
+              <option value="prolabore">Pró-labore</option>
+              <option value="decimo_terceiro">13º salário</option>
+              <option value="ferias">Férias</option>
+              <option value="outro">Outros (folhas, termos)</option>
+            </select>
+          </div>
+          <div>
+            <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+              Mês referente
+            </label>
+            <select
+              value={filtroMes}
+              onChange={(e) => setFiltroMes(e.target.value)}
+              className="mt-1 w-full h-9 rounded-md border border-slate-300 px-2 text-xs text-slate-800 bg-white"
+            >
+              <option value="todos">Todos os meses</option>
+              {mesesDisponiveis.map((mm) => (
+                <option key={mm.valor} value={mm.valor}>
+                  {mm.rotulo}
                 </option>
               ))}
             </select>
           </div>
+          <div>
+            <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+              Buscar
+            </label>
+            <Input
+              value={filtroTexto}
+              onChange={(e) => setFiltroTexto(e.target.value)}
+              placeholder="ex: Kennedy, FGTS, adiantamento"
+              className="mt-1 h-9 text-xs"
+            />
+          </div>
+        </div>
 
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <p className="text-[11px] text-amber-900 leading-relaxed">
-              O recibo para assinar sai pelo botão <strong>Imprimir</strong> — na janela do
-              navegador escolha a impressora comum, não a Argox. Se quiser o PDF, escolha "Salvar
-              como PDF" nessa mesma janela e depois use o WhatsApp normalmente.
+        <p className="text-[11px] text-slate-500">
+          {arquivosFiltrados.length} arquivo(s) —{' '}
+          {arquivosFiltrados.filter((x) => x.ehRecibo).length} recibo(s) para assinar
+        </p>
+
+        {arquivosFiltrados.length === 0 ? (
+          <div className="p-10 text-center bg-white border border-dashed border-slate-300 rounded-xl">
+            <p className="text-sm font-semibold text-slate-600">Nenhum arquivo com esse filtro</p>
+            <p className="text-xs text-slate-400 mt-1">
+              Troque o tipo ou o mês referente para ver outros.
             </p>
           </div>
-
-          {loading ? (
-            <div className="p-10 text-center text-sm text-slate-500">Carregando...</div>
-          ) : linhaVale.length === 0 ? (
-            <div className="p-10 text-center bg-white border border-dashed border-slate-300 rounded-xl">
-              <p className="text-sm font-semibold text-slate-600">
-                Nenhum funcionário com vale ativo
-              </p>
-            </div>
-          ) : (
-            <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
-              {linhaVale.map((l) => {
-                const chave = `vale-${l.f.id}`
-                const st = statusEnvio[chave]
-                return (
-                  <div
-                    key={l.f.id}
-                    className="p-3 flex items-center justify-between gap-3 flex-wrap"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-bold text-sm text-slate-900">{l.nome}</p>
-                      <p className="text-[11px] text-slate-600">
-                        {l.dias > 0
-                          ? `${l.dias} dias úteis × ${moeda(l.f.vale_daily_rate || 0)}`
-                          : 'valor fixo'}{' '}
-                        = <strong>{moeda(l.valor)}</strong>
-                        {l.f.cpf ? ` · CPF ${formataCpf(l.f.cpf)}` : ' · sem CPF'}
-                      </p>
+        ) : (
+          <div className="space-y-2">
+            {arquivosFiltrados.map((item) => (
+              <div
+                key={item.chave}
+                className={`rounded-xl p-3 border ${
+                  item.ehRecibo
+                    ? 'bg-emerald-50/60 border-emerald-300'
+                    : 'bg-white border-slate-200'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] px-1.5 py-0 ${
+                          item.ehRecibo
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-slate-100 text-slate-700 border-slate-300'
+                        }`}
+                      >
+                        {item.rotuloTipo}
+                      </Badge>
+                      {item.ehRecibo && (
+                        <span className="text-[10px] font-bold text-emerald-800">
+                          ← este é o que o funcionário assina
+                        </span>
+                      )}
+                      {item.competencia && (
+                        <span className="text-[10px] font-semibold text-slate-600">
+                          {item.competencia}
+                        </span>
+                      )}
                     </div>
-                    <div className="flex gap-1.5 shrink-0">
+                    <p className="text-sm font-semibold text-slate-900 mt-1 break-words">
+                      {item.nome}
+                    </p>
+                  </div>
+                  <div className="flex gap-1.5 shrink-0">
+                    {item.ehVale ? (
+                      // O recibo do vale não é arquivo guardado: é impresso em A4
+                      // a partir do cálculo do mês.
                       <Button
                         size="sm"
                         variant="outline"
@@ -745,172 +806,48 @@ export default function RHRecibosPage() {
                         <Printer className="w-3.5 h-3.5 mr-1" />
                         Imprimir
                       </Button>
-                      <Button
-                        size="sm"
-                        onClick={() => enviarVale(l)}
-                        disabled={enviando === chave}
-                        className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white"
-                      >
-                        {st === 'enviado' ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                        ) : (
-                          <Send className="w-3.5 h-3.5 mr-1" />
-                        )}
-                        {st === 'enviado' ? 'Enviado' : 'WhatsApp'}
-                      </Button>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </>
-      )}
-      {aba === 'contabilidade' && (
-        <>
-          {/* UM FILTRO, UMA LISTA (pedido 01/12, por voz).
-              Antes a tela mostrava o REGISTRO do e-mail e o botão WhatsApp mandava
-              sempre o arquivo [0] — que é a FOLHA, o descritivo. O recibo, que é o
-              que o funcionário assina, ficava escondido no segundo/terceiro/quartO
-              lugar. Ele recebeu três vezes a mesma folha e nenhum recibo.
-              Agora a lista é POR ARQUIVO, o recibo vem marcado e em primeiro. */}
-          <div className="bg-white border border-slate-200 rounded-xl p-3 grid gap-2 sm:grid-cols-3">
-            <div>
-              <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                Tipo
-              </label>
-              <select
-                value={filtroTipo}
-                onChange={(e) => setFiltroTipo(e.target.value)}
-                className="mt-1 w-full h-9 rounded-md border border-slate-300 px-2 text-xs text-slate-800 bg-white"
-              >
-                <option value="todos">Todos os tipos</option>
-                <option value="recibo">Só recibos (para assinar)</option>
-                <option value="adiantamento">Adiantamento</option>
-                <option value="pagamento">Pagamento</option>
-                <option value="prolabore">Pró-labore</option>
-                <option value="decimo_terceiro">13º salário</option>
-                <option value="ferias">Férias</option>
-                <option value="outro">Outros (folhas, termos)</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                Mês referente
-              </label>
-              <select
-                value={filtroMes}
-                onChange={(e) => setFiltroMes(e.target.value)}
-                className="mt-1 w-full h-9 rounded-md border border-slate-300 px-2 text-xs text-slate-800 bg-white"
-              >
-                <option value="todos">Todos os meses</option>
-                {mesesDisponiveis.map((mm) => (
-                  <option key={mm.valor} value={mm.valor}>
-                    {mm.rotulo}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                Buscar
-              </label>
-              <Input
-                value={filtroTexto}
-                onChange={(e) => setFiltroTexto(e.target.value)}
-                placeholder="ex: Kennedy, FGTS, adiantamento"
-                className="mt-1 h-9 text-xs"
-              />
-            </div>
-          </div>
-
-          <p className="text-[11px] text-slate-500">
-            {arquivosFiltrados.length} arquivo(s) —{' '}
-            {arquivosFiltrados.filter((x) => x.ehRecibo).length} recibo(s) para assinar
-          </p>
-
-          {arquivosFiltrados.length === 0 ? (
-            <div className="p-10 text-center bg-white border border-dashed border-slate-300 rounded-xl">
-              <p className="text-sm font-semibold text-slate-600">Nenhum arquivo com esse filtro</p>
-              <p className="text-xs text-slate-400 mt-1">
-                Troque o tipo ou o mês referente para ver outros.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {arquivosFiltrados.map((item) => (
-                <div
-                  key={item.chave}
-                  className={`rounded-xl p-3 border ${
-                    item.ehRecibo
-                      ? 'bg-emerald-50/60 border-emerald-300'
-                      : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3 flex-wrap">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <Badge
-                          variant="outline"
-                          className={`text-[10px] px-1.5 py-0 ${
-                            item.ehRecibo
-                              ? 'bg-emerald-600 text-white border-emerald-600'
-                              : 'bg-slate-100 text-slate-700 border-slate-300'
-                          }`}
-                        >
-                          {item.rotuloTipo}
-                        </Badge>
-                        {item.ehRecibo && (
-                          <span className="text-[10px] font-bold text-emerald-800">
-                            ← este é o que o funcionário assina
-                          </span>
-                        )}
-                        {item.competencia && (
-                          <span className="text-[10px] font-semibold text-slate-600">
-                            {item.competencia}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-sm font-semibold text-slate-900 mt-1 break-words">
-                        {item.nome}
-                      </p>
-                    </div>
-                    <div className="flex gap-1.5 shrink-0">
+                    ) : (
                       <button
-                        onClick={() => abrirArquivo(item.doc, item.arquivo)}
+                        onClick={() =>
+                          item.doc && item.arquivo && abrirArquivo(item.doc, item.arquivo)
+                        }
                         className="inline-flex items-center h-8 px-2.5 rounded-md border border-slate-300 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                       >
                         <Printer className="w-3.5 h-3.5 mr-1" />
                         Abrir
                       </button>
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          enviarWhatsapp(
-                            item.chave,
-                            urlArquivo(item.doc, item.arquivo),
-                            nomeParaEnvio(item.arquivo, item.idx, item.doc.file_names),
-                            `${item.rotuloTipo} — ${item.nome.replace(/\.pdf$/i, '')}`,
-                          )
-                        }
-                        disabled={enviando === item.chave}
-                        className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white"
-                      >
-                        {statusEnvio[item.chave] === 'enviado' ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                        ) : (
-                          <Send className="w-3.5 h-3.5 mr-1" />
-                        )}
-                        {statusEnvio[item.chave] === 'enviado' ? 'Enviado' : 'WhatsApp'}
-                      </Button>
-                    </div>
+                    )}
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        item.ehVale && item.vale
+                          ? enviarVale(item.vale)
+                          : item.doc &&
+                            item.arquivo &&
+                            enviarWhatsapp(
+                              item.chave,
+                              urlArquivo(item.doc, item.arquivo),
+                              nomeParaEnvio(item.arquivo, item.idx, item.doc.file_names),
+                              `${item.rotuloTipo} — ${item.nome.replace(/\.pdf$/i, '')}`,
+                            )
+                      }
+                      disabled={enviando === item.chave}
+                      className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      {statusEnvio[item.chave] === 'enviado' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5 mr-1" />
+                      )}
+                      {statusEnvio[item.chave] === 'enviado' ? 'Enviado' : 'WhatsApp'}
+                    </Button>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </>
-      )}{' '}
+              </div>
+            ))}
+          </div>
+        )}
+      </>
     </div>
   )
 }

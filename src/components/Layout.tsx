@@ -179,18 +179,6 @@ export default function Layout() {
                   path: '/rh/recibos',
                   icon: FileCheck2,
                 },
-                {
-                  id: 'rh-recibo-vale',
-                  label: 'Recibo do Vale',
-                  path: '/rh/recibo-vale',
-                  icon: FileText,
-                },
-                {
-                  id: 'rh-documentos',
-                  label: 'Documentos da Contabilidade',
-                  path: '/rh/documentos',
-                  icon: FolderOpen,
-                },
               ],
             },
           ]
