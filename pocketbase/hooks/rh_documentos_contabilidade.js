@@ -366,14 +366,22 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
 
         if (anexos.length > 0) {
           const arquivos = []
+          const nomes = []
           for (let a = 0; a < anexos.length; a++) {
             try {
               // usa o File que veio do download nativo quando existir
-              if (anexos[a].file) arquivos.push(anexos[a].file)
+              if (anexos[a].file) {
+                arquivos.push(anexos[a].file)
+                // NOME ORIGINAL do anexo ("Guia FGTS 08.2026.pdf"). O arquivo no
+                // storage fica com a URL como nome, então sem esta lista o nome
+                // se perde e dois PDFs chegam iguais no WhatsApp (01/12).
+                nomes.push(String(anexos[a].nome || 'documento.pdf'))
+              }
             } catch (eFile) {
               console.log('[RH-DOC-FILE-ERR]', String(eFile).slice(0, 140))
             }
           }
+          if (nomes.length > 0) rec.set('file_names', JSON.stringify(nomes))
           // `files` SUBSTITUI os arquivos antigos (sem o prefixo +), que é o que
           // se quer aqui: apaga o HTML inválido e põe o PDF de verdade.
           if (arquivos.length > 0) rec.set('files', arquivos)

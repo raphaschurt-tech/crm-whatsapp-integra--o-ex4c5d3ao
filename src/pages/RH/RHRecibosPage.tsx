@@ -59,6 +59,7 @@ interface DocContab {
   kind: string
   competencia: string
   files: string[]
+  file_names?: string
   created: string
   document_role?: string
 }
@@ -103,14 +104,37 @@ function formataCpf(cpf?: string) {
 }
 
 // tira a marca de controle que ficou no nome ("Kennedy Rpa")
-// Nome do arquivo para MOSTRAR. O download nativo batizou os arquivos com a URL
-// inteira ("6_x_amz_content_sha256_..._2_f2026120_7n3ww5i3k2.pdf"), porque o
-// conector não guarda o nome original junto com os bytes. Aqui o nome feio é
-// traduzido para o título do registro + ordem, que é o que ele reconhece.
-function nomeLegivel(arquivo: string, ordem: number): string {
+// Nome do arquivo para MOSTRAR e para ENVIAR.
+//
+// O arquivo no storage carrega a URL como nome
+// ("6_x_amz_content_sha256_..._2_f2026120_7n3ww5i3k2.pdf"), porque o download
+// nativo não preserva o nome do anexo. O nome de verdade ("Guia FGTS 08.2026.pdf",
+// "Recibos de Pagamento 08.2026.pdf") vem em `file_names`, gravado pelo hook.
+// Sem isso ele recebia dois PDFs chamados "documento 1" e "documento 2" e não
+// sabia qual era o descritivo e qual era a guia (relato de 01/12).
+function nomeLegivel(arquivo: string, ordem: number, nomesOriginais?: string): string {
   const feio = arquivo.indexOf('amz_content') !== -1 || arquivo.indexOf('x_amz') !== -1
+  const originais = listaNomes(nomesOriginais)
+  if (originais[ordem]) return originais[ordem]
   if (!feio) return arquivo
   return `documento ${ordem + 1}`
+}
+
+function listaNomes(json?: string): string[] {
+  if (!json) return []
+  try {
+    const v = JSON.parse(json)
+    return Array.isArray(v) ? v.map((x) => String(x)) : []
+  } catch (_) {
+    return []
+  }
+}
+
+// nome que o WHATSAPP vai mostrar: o original, com a competência na frente
+// quando fizer sentido. Tem de terminar em .pdf senão a Z-API recusa o doc.
+function nomeParaEnvio(arquivo: string, ordem: number, nomesOriginais?: string): string {
+  const base = nomeLegivel(arquivo, ordem, nomesOriginais)
+  return /\.pdf$/i.test(base) ? base : `${base}.pdf`
 }
 
 function nomeLimpo(nome: string) {
@@ -669,7 +693,7 @@ export default function RHRecibosPage() {
                               enviarWhatsapp(
                                 `doc-${d.id}`,
                                 urlArquivo(d, arqs[0]),
-                                arqs[0],
+                                nomeParaEnvio(arqs[0], 0, d.file_names),
                                 `${TIPOS[d.kind] || 'Documento'}${d.competencia ? ' ' + m + '/' + a : ''} — ${d.title}`,
                               )
                             }
@@ -694,7 +718,7 @@ export default function RHRecibosPage() {
                             className="flex items-center justify-between gap-2 text-[11px]"
                           >
                             <span className="text-slate-600 truncate">
-                              {nomeLegivel(arquivo, idx)}
+                              {nomeLegivel(arquivo, idx, d.file_names)}
                             </span>
                             <div className="flex gap-1 shrink-0">
                               <button
@@ -708,7 +732,7 @@ export default function RHRecibosPage() {
                                   enviarWhatsapp(
                                     `doc-${d.id}-${arquivo}`,
                                     urlArquivo(d, arquivo),
-                                    arquivo,
+                                    nomeParaEnvio(arquivo, idx, d.file_names),
                                     `${TIPOS[d.kind] || 'Documento'} — ${d.title} (${ordem + 1})`,
                                   )
                                 }
