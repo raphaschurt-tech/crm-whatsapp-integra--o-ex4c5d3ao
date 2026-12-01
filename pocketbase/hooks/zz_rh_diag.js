@@ -76,9 +76,62 @@ routerAdd('GET', '/backend/v1/zz_rh_diag', (e) => {
       })
     }
 
+    // TESTE REAL DO DOWNLOAD: é isto que decide por que vem 0 PDF
+    let testeDownload = null
+    try {
+      let alvoMsg = ''
+      let alvoAtt = ''
+      let alvoNome = ''
+      for (let i = 0; i < msgs.length && !alvoAtt; i++) {
+        const al = msgs[i].attachmentList || []
+        for (let j = 0; j < al.length; j++) {
+          const a = al[j] || {}
+          const nm = String(a.filename || '')
+          if (nm.toLowerCase().endsWith('.pdf')) {
+            alvoMsg = msgs[i].messageId || msgs[i].id || ''
+            alvoAtt = a.attachmentId || ''
+            alvoNome = nm
+            break
+          }
+        }
+      }
+      if (alvoAtt) {
+        const r1 = $connectors.executeAsOwner('GMAIL_GET_ATTACHMENT', {
+          message_id: alvoMsg,
+          attachment_id: alvoAtt,
+          file_name: alvoNome,
+        })
+        let formato = 'desconhecido'
+        let tamanho = 0
+        if (r1 && r1.successful && r1.data) {
+          if (typeof r1.data === 'string') {
+            formato = 'string'
+            tamanho = r1.data.length
+          } else {
+            formato = Object.keys(r1.data).join(',')
+            const d = r1.data.data || r1.data.content || (r1.data.file && r1.data.file.data) || ''
+            tamanho = d ? String(d).length : 0
+          }
+        }
+        testeDownload = {
+          arquivo: alvoNome,
+          sucesso: Boolean(r1 && r1.successful),
+          erro: (r1 && (r1.error || r1.message)) || '',
+          formato: formato,
+          tamanhoBase64: tamanho,
+          chavesTopo: r1 ? Object.keys(r1) : [],
+        }
+      } else {
+        testeDownload = { erro: 'nenhum attachmentId encontrado na lista' }
+      }
+    } catch (eT) {
+      testeDownload = { erro: String(eT).slice(0, 250) }
+    }
+
     return e.json(200, {
       totalMensagens: msgs.length,
       chavesDoEnvelope: Object.keys(raw).slice(0, 20),
+      testeDownload: testeDownload,
       inspecao: inspecao,
     })
   } catch (err) {
