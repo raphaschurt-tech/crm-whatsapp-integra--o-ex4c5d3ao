@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useTabState } from '@/hooks/use-tab-state'
 import {
@@ -128,6 +128,16 @@ export default function QuoteForm() {
   // apague o rascunho antes de a lista de produtos terminar de carregar).
   const [isDraftRestored, setIsDraftRestored] = useState(false)
 
+  // Ref com o rascunho sempre atualizado: `loadData` roda uma vez, no primeiro
+  // render, e ali `tabState` ainda está vazio. Este ref entrega o valor certo.
+  const draftRef = useRef<{
+    customer?: string
+    items?: ItemRow[]
+    discount?: number
+    notes?: string
+  }>({})
+  draftRef.current = tabState.quoteDraft || {}
+
   const loadData = async () => {
     setLoading(true)
     setLoadError(null)
@@ -176,7 +186,11 @@ export default function QuoteForm() {
       } else {
         // Restaura o rascunho da aba, se houver. Sem isso, trocar de aba e
         // voltar apagava os produtos já lançados (01/12).
-        const d = tabState.quoteDraft
+        // ⚠️ Lê de `draftRef` (sempre o valor mais novo), NÃO de `tabState`:
+        // `loadData` é criado no primeiro render e captura o `tabState` daquele
+        // momento, que é vazio. Era por isso que o rascunho era gravado mas não
+        // voltava ao reabrir a aba.
+        const d = draftRef.current
         if (d && Array.isArray(d.items) && d.items.length > 0) {
           setSelectedCustomer(d.customer || searchParams.get('customerId') || '')
           setItems(d.items)
