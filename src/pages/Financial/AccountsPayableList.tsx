@@ -60,6 +60,22 @@ export function AccountsPayableList() {
 
   const [items, setItems] = useState<AccountsPayable[]>([])
   const [categories, setCategories] = useState<FinancialCategory[]>([])
+
+  // Grupo = categoria sem padre. Subgrupo = categoria com padre.
+  // Escolher o grupo no filtro busca os lançamentos de TODOS os subgrupos dele.
+  const gruposCategoria = categories.filter((c) => !(c as any).parent)
+  const categoriasSoltas = categories.filter((c) => !(c as any).parent)
+  const subgruposDe = (grupoId: string) => categories.filter((c) => (c as any).parent === grupoId)
+
+  // ids que o filtro deve considerar (grupo = ele + filhos)
+  const idsDoFiltro = (() => {
+    if (categoryFilter === 'todos') return []
+    if (categoryFilter.indexOf('grupo:') === 0) {
+      const gid = categoryFilter.replace('grupo:', '')
+      return [gid, ...subgruposDe(gid).map((s) => s.id)]
+    }
+    return [categoryFilter]
+  })()
   const [suppliers, setSuppliers] = useState<Customer[]>([])
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([])
   const [loading, setLoading] = useState(true)
@@ -104,7 +120,9 @@ export function AccountsPayableList() {
       const [payablesData, catsData, custsData, accountsData] = await Promise.all([
         getAccountsPayable({
           status: statusFilter,
-          category: categoryFilter,
+          // grupo escolhido: manda os filhos também, senão o filtro devolveria
+          // vazio (os lançamentos ficam nos subgrupos, nunca no grupo)
+          category: idsDoFiltro.length > 0 ? idsDoFiltro.join(',') : 'todos',
           supplier: supplierFilter,
           origin: originFilter,
           search: searchTerm,
@@ -369,14 +387,30 @@ export function AccountsPayableList() {
             </SelectContent>
           </Select>
 
-          {/* Filtro de Categoria */}
+          {/* Filtro de Categoria — grupo e subgrupo (pedido 01/12).
+              Antes era uma lista plana: "Impostos" era uma categoria só, e não
+              havia como ver "quanto paguei de DAS" separado de "quanto paguei de
+              ICMS". Agora o grupo aparece como cabeçalho e cada subgrupo é
+              selecionável; escolher o grupo filtra todos os filhos. */}
           <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-            <SelectTrigger className="w-[150px] h-9 text-xs">
+            <SelectTrigger className="w-[190px] h-9 text-xs">
               <SelectValue placeholder="Categoria" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="todos">Todas Categorias</SelectItem>
-              {categories.map((c) => (
+              {gruposCategoria.map((g) => (
+                <div key={g.id}>
+                  <SelectItem value={`grupo:${g.id}`} className="font-bold text-slate-900">
+                    {g.name} (grupo)
+                  </SelectItem>
+                  {subgruposDe(g.id).map((s) => (
+                    <SelectItem key={s.id} value={s.id} className="pl-6">
+                      ↳ {s.name}
+                    </SelectItem>
+                  ))}
+                </div>
+              ))}
+              {categoriasSoltas.map((c) => (
                 <SelectItem key={c.id} value={c.id}>
                   {c.name}
                 </SelectItem>
@@ -708,13 +742,28 @@ export function AccountsPayableList() {
                   <SelectValue placeholder="Selecione a categoria..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {categories.map((c) => (
+                  {gruposCategoria.map((g) => (
+                    <div key={g.id}>
+                      <SelectItem value={`grupo:${g.id}`} className="font-bold text-slate-900">
+                        {g.name} (grupo)
+                      </SelectItem>
+                      {subgruposDe(g.id).map((s) => (
+                        <SelectItem key={s.id} value={s.id} className="pl-6">
+                          ↳ {s.name}
+                        </SelectItem>
+                      ))}
+                    </div>
+                  ))}
+                  {categoriasSoltas.map((c) => (
                     <SelectItem key={c.id} value={c.id}>
                       {c.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Escolha o subgrupo (↳). O grupo serve para filtrar, não para lançar.
+              </p>
             </div>
 
             {/* Fornecedor (Cadastrado ou Texto Livre) */}

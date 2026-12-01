@@ -114,7 +114,17 @@ export async function getAccountsPayable(
     filterParts.push(`supplier = "${filters.supplier}"`)
   }
   if (filters?.category && filters.category !== 'todos') {
-    filterParts.push(`category = "${filters.category}"`)
+    // Aceita um id ou vários separados por vírgula (usado quando o filtro é um
+    // grupo: os lançamentos ficam nos subgrupos, nunca no grupo).
+    const ids = String(filters.category)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (ids.length === 1) {
+      filterParts.push(`category = "${ids[0]}"`)
+    } else if (ids.length > 1) {
+      filterParts.push(`(${ids.map((id) => `category = "${id}"`).join(' || ')})`)
+    }
   }
   if (filters?.origin && filters.origin !== 'todos') {
     filterParts.push(`origin = "${filters.origin}"`)
