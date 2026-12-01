@@ -159,6 +159,25 @@ onRecordAfterCreateSuccess((e) => {
     // conversa (quem falou, o que falou e a hora) e destaca o que responder.
     let conversa = ''
     try {
+      // ⭐ DECODIFICADOR DO TEXTO (01/12): o campo `text` chega como ARRAY DE
+      // BYTES (ex.: [123,34,109,...] = {"message":"..."). String() devolve
+      // "123,34,109..." e nada casa: por isso o aviso saía sempre com
+      // "(sem mensagens registradas)". Medido no log: tipo=object, val=[123,...].
+      const lerCampo = (valor) => {
+        try {
+          if (valor === null || valor === undefined) return ''
+          if (Array.isArray(valor)) {
+            let texto = ''
+            for (let i = 0; i < valor.length; i++)
+              texto += String.fromCharCode(Number(valor[i]) & 0xff)
+            return texto
+          }
+          if (typeof valor === 'string') return valor
+          return JSON.stringify(valor)
+        } catch (_) {
+          return ''
+        }
+      }
       // Busca AMPLA de proposito (01/12): filtrar o campo JSON `phone` com
       // placeholder NAO casava e o aviso saia sempre "(sem mensagens
       // registradas)". Pegamos as ultimas e comparamos o final do numero aqui.
@@ -215,19 +234,14 @@ onRecordAfterCreateSuccess((e) => {
         const h = hist[hi]
         let txt = ''
         try {
-          const raw = h.get('text')
+          const s = lerCampo(h.get('text'))
           let bruto = ''
-          if (raw && typeof raw === 'object') {
-            bruto = String(raw.message || raw.text || '')
-          } else {
-            const s = String(raw || '')
-            try {
-              const pp = JSON.parse(s)
-              bruto = String(pp.message || pp.text || '')
-            } catch (_) {
-              const mm2 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
-              bruto = mm2 ? mm2[1] : s
-            }
+          try {
+            const pp = JSON.parse(s)
+            bruto = String(pp.message || pp.text || '')
+          } catch (_) {
+            const mm2 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
+            bruto = mm2 ? mm2[1] : s
           }
           txt = bruto
             .replace(/[\r\n]+/g, ' ')
@@ -295,18 +309,14 @@ onRecordAfterCreateSuccess((e) => {
         }
       }
       if (ult && ult.length > 0) {
-        const raw = ult[0].get('text')
+        const s = lerCampo(ult[0].get('text'))
         let bruto = ''
-        if (raw && typeof raw === 'object') bruto = String(raw.message || raw.text || '')
-        else {
-          const s = String(raw || '')
-          try {
-            const pp = JSON.parse(s)
-            bruto = String(pp.message || pp.text || '')
-          } catch (_) {
-            const mm3 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
-            bruto = mm3 ? mm3[1] : s
-          }
+        try {
+          const pp = JSON.parse(s)
+          bruto = String(pp.message || pp.text || '')
+        } catch (_) {
+          const mm3 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
+          bruto = mm3 ? mm3[1] : s
         }
         perguntaCliente = bruto
           .replace(/[\r\n]+/g, ' ')
@@ -692,6 +702,26 @@ onRecordAfterUpdateSuccess((e) => {
     // ---------- A CONVERSA ----------
     let conversa = ''
     try {
+      // ⭐ DECODIFICADOR DO TEXTO (01/12): o campo `text` chega como ARRAY DE
+      // BYTES (ex.: [123,34,109,...] = {"message":"..."). Ler com String() dá
+      // "123,34,109..." e a comparação nunca casa: era por isso que o aviso saía
+      // sempre com "(sem mensagens registradas)". Medido no log: tipo=object,
+      // val=[123,34,109,101,...]. Vale para `text` e para `phone`.
+      const lerCampo = (valor) => {
+        try {
+          if (valor === null || valor === undefined) return ''
+          if (Array.isArray(valor)) {
+            let texto = ''
+            for (let i = 0; i < valor.length; i++)
+              texto += String.fromCharCode(Number(valor[i]) & 0xff)
+            return texto
+          }
+          if (typeof valor === 'string') return valor
+          return JSON.stringify(valor)
+        } catch (_) {
+          return ''
+        }
+      }
       const digitosCliente = phone.replace(/\D/g, '').slice(-8)
       const recentes = $app.findRecordsByFilter('webhook_received', 'id != ""', '-created', 60, 0)
       const hist = []
