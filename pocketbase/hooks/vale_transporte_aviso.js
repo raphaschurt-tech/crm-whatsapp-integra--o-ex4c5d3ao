@@ -131,11 +131,17 @@ onRecordAfterCreateSuccess((e) => {
       const valor = l.getFloat('amount') || 0
       total += valor
       // "Vale transporte - Kennedy - 2027-01" -> "Kennedy"
+      // ORDEM IMPORTA (bug pego em teste 30/11): se trocar o hífen por espaço
+      // antes de remover a competência, a data vira "2027 01" e o replace de
+      // "2027-01" não acha mais nada — o nome saía como "Kennedy   2027 01".
+      // Por isso: tira a data primeiro, depois o rótulo, depois os hífens.
       let nome = d
-        .replace(/vale transporte/i, '')
-        .replace(/-/g, ' ')
+        .replace(mesDoDinheiro, ' ')
+        .replace(competencia, ' ')
+        .replace(/vale transporte/i, ' ')
+        .replace(/[-–—]/g, ' ')
+        .replace(/\s+/g, ' ')
         .trim()
-      nome = nome.replace(competencia, '').replace(mesDoDinheiro, '').trim()
       if (!nome) nome = 'Funcionário'
       linhas += '*' + nome + '* — R$ ' + valor.toFixed(2).replace('.', ',') + '\n'
     }
