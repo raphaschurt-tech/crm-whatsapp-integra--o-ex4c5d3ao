@@ -223,10 +223,18 @@ routerAdd(
               '/send-document/' +
               encodeURIComponent(ext)
 
+            // A Z-API ACRESCENTA a extensão sozinha: a rota já é
+            // /send-document/<ext>, e ela repete o que vier no fileName.
+            // Mandando "Folha de Adiantamento 08.2026.pdf" o arquivo chegava
+            // como "...08.2026.pdf.pdf" (provado no eco de 01/12). Aqui o nome
+            // vai SEM extensão e a Z-API devolve com uma só.
+            const nomeSemExtensao = documentFileName
+              ? documentFileName.replace(/\.(pdf|docx?|xlsx?|csv|txt)$/i, '')
+              : 'documento'
             const docPayload = {
               phone: cleanPhone,
               document: documentBase64,
-              fileName: documentFileName || 'documento.' + ext,
+              fileName: nomeSemExtensao,
             }
             if (message) {
               docPayload.caption = message
