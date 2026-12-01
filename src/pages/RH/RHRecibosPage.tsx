@@ -103,6 +103,16 @@ function formataCpf(cpf?: string) {
 }
 
 // tira a marca de controle que ficou no nome ("Kennedy Rpa")
+// Nome do arquivo para MOSTRAR. O download nativo batizou os arquivos com a URL
+// inteira ("6_x_amz_content_sha256_..._2_f2026120_7n3ww5i3k2.pdf"), porque o
+// conector não guarda o nome original junto com os bytes. Aqui o nome feio é
+// traduzido para o título do registro + ordem, que é o que ele reconhece.
+function nomeLegivel(arquivo: string, ordem: number): string {
+  const feio = arquivo.indexOf('amz_content') !== -1 || arquivo.indexOf('x_amz') !== -1
+  if (!feio) return arquivo
+  return `documento ${ordem + 1}`
+}
+
 function nomeLimpo(nome: string) {
   let n = String(nome || '').trim()
   n = n.replace(/\s*[-–—]\s*rpa\s*$/i, '')
@@ -638,12 +648,14 @@ export default function RHRecibosPage() {
                     </div>
                     {arqs.length > 1 && (
                       <div className="mt-2 pt-2 border-t border-slate-100 space-y-1">
-                        {arqs.map((arquivo) => (
+                        {arqs.map((arquivo, idx) => (
                           <div
                             key={arquivo}
                             className="flex items-center justify-between gap-2 text-[11px]"
                           >
-                            <span className="text-slate-600 truncate">{arquivo}</span>
+                            <span className="text-slate-600 truncate">
+                              {nomeLegivel(arquivo, idx)}
+                            </span>
                             <div className="flex gap-1 shrink-0">
                               <a
                                 href={urlArquivo(d, arquivo)}
@@ -659,7 +671,7 @@ export default function RHRecibosPage() {
                                     `doc-${d.id}-${arquivo}`,
                                     urlArquivo(d, arquivo),
                                     arquivo,
-                                    `${TIPOS[d.kind] || 'Documento'} — ${arquivo}`,
+                                    `${TIPOS[d.kind] || 'Documento'} — ${d.title} (${ordem + 1})`,
                                   )
                                 }
                                 disabled={enviando === `doc-${d.id}-${arquivo}`}
