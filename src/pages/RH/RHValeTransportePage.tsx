@@ -50,6 +50,33 @@ interface Funcionario {
   vale_start_day?: number
   vale_end_day?: number
   vale_holidays?: string
+  vale_exception_months?: string
+}
+
+// Limite de dias da competência, considerando a exceção daquele mês.
+// Formato do campo: "2026-12:1,18;2027-01:4,0"  (AAAA-MM:inicio,fim; 0 = até o fim)
+// Fora dos meses listados, o mês é contado inteiro — é o certo, porque férias
+// são exceção de um mês, não regra do ano.
+function limitesDoMes(f: Funcionario, ano: number, mes: number) {
+  let inicio = f.vale_start_day || 1
+  let fim = f.vale_end_day || 0
+  const bruto = f.vale_exception_months || ''
+  if (bruto) {
+    const chave = `${ano}-${String(mes).padStart(2, '0')}`
+    bruto.split(';').forEach((bloco) => {
+      const pedaco = bloco.trim()
+      if (!pedaco) return
+      const par = pedaco.split(':')
+      if (par.length !== 2) return
+      if (par[0].trim() !== chave) return
+      const limites = par[1].split(',')
+      const ini = parseInt(limites[0], 10)
+      const fmm = parseInt(limites[1], 10)
+      if (!isNaN(ini) && ini > 0) inicio = ini
+      if (!isNaN(fmm) && fmm > 0) fim = fmm
+    })
+  }
+  return { inicio, fim }
 }
 
 interface Feriado {
@@ -257,14 +284,8 @@ export default function RHValeTransportePage() {
         .split(';')
         .map((s) => s.trim())
         .filter(Boolean)
-      const dias = contarDiasUteis(
-        ano,
-        mes,
-        f.vale_start_day || 1,
-        f.vale_end_day || 0,
-        feriadosDoModelo,
-        feriados as Feriado[],
-      )
+      const lim = limitesDoMes(f, ano, mes)
+      const dias = contarDiasUteis(ano, mes, lim.inicio, lim.fim, feriadosDoModelo, feriados)
       total += dias * (f.vale_daily_rate || 0)
     })
     return { total, pessoas, mes, ano }
@@ -323,14 +344,7 @@ export default function RHValeTransportePage() {
       .split(';')
       .map((s) => s.trim())
       .filter(Boolean)
-    const dias = contarDiasUteis(
-      ano,
-      mes,
-      Number(inicio) || 1,
-      Number(fim) || 0,
-      lista,
-      feriados as Feriado[],
-    )
+    const dias = contarDiasUteis(ano, mes, Number(inicio) || 1, Number(fim) || 0, lista, feriados)
     return { tipo: 'diario' as const, valor: dias * diario, dias, mes, ano }
   }, [editando, diaDiario, fixoMensal, inicio, fim, feriadosTexto, feriados])
 
@@ -397,15 +411,9 @@ export default function RHValeTransportePage() {
               .filter(Boolean)
             const m = competenciaAlvo.mes
             const a = competenciaAlvo.ano
+            const limLinha = limitesDoMes(f, a, m)
             const dias = porDia
-              ? contarDiasUteis(
-                  a,
-                  m,
-                  f.vale_start_day || 1,
-                  f.vale_end_day || 0,
-                  feriadosDoModelo,
-                  feriados as Feriado[],
-                )
+              ? contarDiasUteis(a, m, limLinha.inicio, limLinha.fim, feriadosDoModelo, feriados)
               : 0
             const valorMes = fixo ? f.vale_fixed_amount || 0 : dias * (f.vale_daily_rate || 0)
 
