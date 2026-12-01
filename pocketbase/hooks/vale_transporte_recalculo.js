@@ -234,8 +234,18 @@ onRecordAfterUpdateSuccess((e) => {
 
       // ---------------- 4. o aviso: atualiza ou retifica ----------------
       const marcador = 'vale_transporte:' + mesDoDinheiro
+
+      // nome de quem recebe, para o texto ficar igual ao do aviso original
+      let nomeDestino = ''
+      try {
+        const cfg = $app.findRecordsByFilter('settings', '', '-created', 1, 0)
+        if (cfg && cfg.length > 0) nomeDestino = String(cfg[0].getString('vale_payer_name') || '')
+      } catch (_) {}
+
       const texto =
-        'Bom dia! Aqui é da RPA Auto Peças. Seguem os valores do vale transporte referentes a ' +
+        'Bom dia' +
+        (nomeDestino ? ', ' + nomeDestino : '') +
+        '! Aqui é da RPA Auto Peças. Seguem os valores do vale transporte referentes a ' +
         mesDoDinheiro.slice(5) +
         '/' +
         mesDoDinheiro.slice(0, 4) +
@@ -243,7 +253,7 @@ onRecordAfterUpdateSuccess((e) => {
         linhas.join('\n') +
         '\n\n*Total: R$ ' +
         total.toFixed(2).replace('.', ',') +
-        '*'
+        '*\n\nQualquer dúvida, é só chamar. Obrigado!'
 
       let aviso = null
       try {
@@ -265,6 +275,35 @@ onRecordAfterUpdateSuccess((e) => {
           aviso.set('message', texto)
           $app.save(aviso)
           console.log('[VALE-RECALC-AVISO-ATUALIZADO] ' + mesDoDinheiro)
+
+          // a CÓPIA que vai para o dono precisa ser reescrita também — senão ele
+          // confere uma mensagem e o Pedro recebe outra (aconteceu no teste).
+          try {
+            const copia = $app.findFirstRecordByFilter(
+              'scheduled_messages',
+              'kind = {:k} && status != "cancelado"',
+              { k: marcador + ':copia' },
+            )
+            if (copia) {
+              let nomePagar = ''
+              try {
+                const cfg2 = $app.findRecordsByFilter('settings', '', '-created', 1, 0)
+                if (cfg2 && cfg2.length > 0)
+                  nomePagar = String(cfg2[0].getString('vale_payer_name') || '')
+              } catch (_) {}
+              copia.set(
+                'message',
+                '🔔 *CÓPIA* — esta é a mensagem que vai para ' +
+                  (nomePagar || 'quem paga') +
+                  ':\n\n' +
+                  texto,
+              )
+              $app.save(copia)
+              console.log('[VALE-RECALC-COPIA-ATUALIZADA] ' + mesDoDinheiro)
+            }
+          } catch (eCop) {
+            console.log('[VALE-RECALC-ERR-COPIA] ' + String(eCop).slice(0, 150))
+          }
         } else {
           // já saiu: nova mensagem, marcada como retificação
           const col = $app.findCollectionByNameOrId('scheduled_messages')
