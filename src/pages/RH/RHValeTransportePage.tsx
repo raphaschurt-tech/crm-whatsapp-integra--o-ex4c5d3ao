@@ -25,7 +25,7 @@ import {
 } from '@/components/ui/dialog'
 import { toast } from '@/hooks/use-toast'
 
-// RH → Vale Transporte
+// RH → Vale Transporte  (tela com seletor de mês)
 //
 // PEDIDO (30/11): "uma linha RH, dentro do RH estaria vale transporte, aí eu
 // acharia o funcionário lá dentro e colocaria o valor diário dele."
@@ -225,6 +225,48 @@ export default function RHValeTransportePage() {
     competenciaInicial,
   )
 
+  // Seletor de mês (pedido 30/11: "não tem um filtro por mês, só está aparecendo
+  // referente mês 01/2027, pode criar um filtro por mês").
+  // Vazio = automático (a próxima competência que a rotina vai gerar).
+  // Escolhendo um mês, ele para de adivinhar e mostra o que foi pedido.
+  const [mesEscolhido, setMesEscolhido] = useState<string>('')
+
+  // competências de vale que já têm lançamento — para o seletor poder avisar
+  const [lancados, setLancados] = useState<Set<string>>(new Set())
+
+  // opções do seletor: 12 meses atrás até 24 à frente
+  const opcoesMes = useMemo(() => {
+    const lista: { chave: string; rotulo: string }[] = []
+    const hoje = new Date()
+    let ano = hoje.getFullYear()
+    let mes = hoje.getMonth() + 1 - 12
+    while (mes < 1) {
+      mes += 12
+      ano--
+    }
+    for (let i = 0; i < 37; i++) {
+      lista.push({
+        chave: `${ano}-${String(mes).padStart(2, '0')}`,
+        rotulo: `${String(mes).padStart(2, '0')}/${ano}`,
+      })
+      mes++
+      if (mes > 12) {
+        mes = 1
+        ano++
+      }
+    }
+    return lista
+  }, [])
+
+  // o mês que a tela está mostrando: o escolhido, ou o automático
+  const competenciaExibida = useMemo(() => {
+    if (mesEscolhido) {
+      const partes = mesEscolhido.split('-')
+      return { ano: Number(partes[0]), mes: Number(partes[1]) }
+    }
+    return competenciaAlvo
+  }, [mesEscolhido, competenciaAlvo])
+
   useEffect(() => {
     // procura as competências de vale já lançadas e avança até a primeira livre
     const calcular = async () => {
@@ -236,22 +278,26 @@ export default function RHValeTransportePage() {
           filter: 'origin = "recorrente"',
           fields: 'recurring_competence,description',
         })
-        const existentes = new Set<string>()
+        const paraDetectar = new Set<string>()
+        const jaLancados = new Set<string>()
         lancados.forEach((l: any) => {
           const desc = String(l.description || '').toLowerCase()
           const ehVale =
             desc.indexOf('vale transporte') !== -1 || desc.indexOf('vale_transporte') !== -1
           if (!ehVale) return
           const c = String(l.recurring_competence || '')
-          if (c) existentes.add(c)
+          if (!c) return
+          paraDetectar.add(c)
+          jaLancados.add(c)
         })
+        setLancados(jaLancados)
 
         // parte da competência inicial e avança até achar uma que ainda não saiu
         let { ano, mes } = competenciaInicial()
         // no máximo 24 meses à frente, para não entrar em laço infinito
         for (let i = 0; i < 24; i++) {
           const chave = `${ano}-${String(mes).padStart(2, '0')}`
-          if (!existentes.has(chave)) {
+          if (!paraDetectar.has(chave)) {
             setCompetenciaAlvo({ ano, mes })
             return
           }
@@ -269,7 +315,7 @@ export default function RHValeTransportePage() {
   }, [])
 
   const totalMes = useMemo(() => {
-    const { ano, mes } = competenciaAlvo
+    const { ano, mes } = competenciaExibida
     let total = 0
     let pessoas = 0
     funcionarios.forEach((f) => {
@@ -289,7 +335,7 @@ export default function RHValeTransportePage() {
       total += dias * (f.vale_daily_rate || 0)
     })
     return { total, pessoas, mes, ano }
-  }, [funcionarios, competenciaAlvo, feriados])
+  }, [funcionarios, competenciaExibida, feriados])
 
   const abrirEdicao = (f: Funcionario) => {
     setEditando(f)
@@ -366,11 +412,56 @@ export default function RHValeTransportePage() {
         </Button>
       </div>
 
+      {/* SELETOR DE MÊS (pedido 30/11): antes só aparecia a competência que a
+          rotina ia gerar, sem jeito de olhar outro mês. Agora ele escolhe. */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+            <CalendarDays className="w-3.5 h-3.5 text-emerald-600" />
+            Ver o mês
+          </Label>
+          <select
+            value={mesEscolhido}
+            onChange={(e) => setMesEscolhido(e.target.value)}
+            className="h-8 rounded-md border border-slate-300 bg-white px-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          >
+            <option value="">
+              Automático ({String(competenciaAlvo.mes).padStart(2, '0')}/{competenciaAlvo.ano})
+            </option>
+            {opcoesMes.map((o) => (
+              <option key={o.chave} value={o.chave}>
+                {o.rotulo}
+                {lancados.has(o.chave) ? ' · já lançado' : ''}
+              </option>
+            ))}
+          </select>
+          {mesEscolhido && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setMesEscolhido('')}
+              className="h-7 text-[11px] text-slate-500"
+            >
+              Voltar ao automático
+            </Button>
+          )}
+        </div>
+        <p className="text-[10px] text-slate-500">
+          O automático mostra a próxima competência que a rotina do dia 31 vai gerar (a do mês
+          seguinte ao pagamento).
+        </p>
+      </div>
+
       {totalMes.pessoas > 0 && (
         <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <p className="text-[11px] font-semibold text-emerald-700">
+            <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
               Prévia de {String(totalMes.mes).padStart(2, '0')}/{totalMes.ano}
+              {lancados.has(`${totalMes.ano}-${String(totalMes.mes).padStart(2, '0')}`) && (
+                <Badge className="text-[9px] px-1.5 py-0 bg-amber-100 text-amber-800 border-amber-200">
+                  já lançado
+                </Badge>
+              )}
             </p>
             <p className="text-xl font-extrabold text-emerald-900">{moeda(totalMes.total)}</p>
           </div>
@@ -409,8 +500,8 @@ export default function RHValeTransportePage() {
               .split(';')
               .map((s) => s.trim())
               .filter(Boolean)
-            const m = competenciaAlvo.mes
-            const a = competenciaAlvo.ano
+            const m = competenciaExibida.mes
+            const a = competenciaExibida.ano
             const limLinha = limitesDoMes(f, a, m)
             const dias = porDia
               ? contarDiasUteis(a, m, limLinha.inicio, limLinha.fim, feriadosDoModelo, feriados)
