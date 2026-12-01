@@ -357,6 +357,24 @@ export default function RHRecibosPage() {
 
   // ⚠️ PRECISA vir ANTES de `arquivosTodos`, que o usa na lista. Ficou declarado
   // depois e derrubou a tela com "Cannot access 'F' before initialization" (01/12).
+  const linhaVale = useMemo(() => {
+    if (!competencia) return []
+    const [a, m] = competencia.split('-').map(Number)
+    return funcionarios.map((f) => {
+      const lim = limitesMes(f, a, m)
+      const extras: string[] = []
+      const fixo = f.vale_fixed_amount || 0
+      let dias = 0
+      let valor = 0
+      if (fixo > 0) {
+        valor = fixo
+      } else {
+        dias = contarUteis(a, m, lim.ini, lim.fim, feriados, extras)
+        valor = dias * (f.vale_daily_rate || 0)
+      }
+      return { f, nome: nomeLimpo(f.name), dias, valor, ano: a, mes: m }
+    })
+  }, [funcionarios, feriados, competencia])
 
   const arquivosTodos = useMemo(() => {
     const lista: {
@@ -504,25 +522,6 @@ export default function RHRecibosPage() {
   useEffect(() => {
     if (!competencia && opcoes.length > 1) setCompetencia(opcoes[1].chave)
   }, [opcoes, competencia])
-
-  const linhaVale = useMemo(() => {
-    if (!competencia) return []
-    const [a, m] = competencia.split('-').map(Number)
-    return funcionarios.map((f) => {
-      const lim = limitesMes(f, a, m)
-      const extras: string[] = []
-      const fixo = f.vale_fixed_amount || 0
-      let dias = 0
-      let valor = 0
-      if (fixo > 0) {
-        valor = fixo
-      } else {
-        dias = contarUteis(a, m, lim.ini, lim.fim, feriados, extras)
-        valor = dias * (f.vale_daily_rate || 0)
-      }
-      return { f, nome: nomeLimpo(f.name), dias, valor, ano: a, mes: m }
-    })
-  }, [funcionarios, feriados, competencia])
 
   // ---------- envio do PDF para o WhatsApp do dono ----------
   const enviarWhatsapp = async (
