@@ -755,19 +755,14 @@ onRecordAfterUpdateSuccess((e) => {
         const h = hist[hi]
         let txt = ''
         try {
-          const raw = h.get('text')
+          const s = lerCampo(h.get('text'))
           let bruto = ''
-          if (raw && typeof raw === 'object') {
-            bruto = String(raw.message || raw.text || '')
-          } else {
-            const s = String(raw || '')
-            try {
-              const pp = JSON.parse(s)
-              bruto = String(pp.message || pp.text || '')
-            } catch (_) {
-              const mm2 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
-              bruto = mm2 ? mm2[1] : s
-            }
+          try {
+            const pp = JSON.parse(s)
+            bruto = String(pp.message || pp.text || '')
+          } catch (_) {
+            const mm2 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
+            bruto = mm2 ? mm2[1] : s
           }
           txt = bruto
             .replace(/[\r\n]+/g, ' ')
