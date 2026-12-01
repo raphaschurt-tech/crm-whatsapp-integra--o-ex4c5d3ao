@@ -68,8 +68,10 @@ const CORES: Record<string, string> = {
   outro: 'bg-slate-100 text-slate-600 border-slate-300',
 }
 
+// Endereço PÚBLICO, não o interno: `pb.baseUrl` aponta para o host de dentro da
+// infraestrutura, que o navegador dele não alcança (corrigido 01/12).
 function urlDoArquivo(doc: Doc, arquivo: string) {
-  return `${pb.baseUrl}/api/files/rh_documentos/${doc.id}/${arquivo}`
+  return `${window.location.origin}/api/files/rh_documentos/${doc.id}/${arquivo}`
 }
 
 export default function RHDocumentosPage() {

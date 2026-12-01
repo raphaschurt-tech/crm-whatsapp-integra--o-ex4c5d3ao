@@ -435,8 +435,15 @@ export default function RHRecibosPage() {
     }
   }
 
+  // ⚠️ O link tem de usar o ENDEREÇO PÚBLICO (corrigido 01/12).
+  // `pb.baseUrl` devolve o host INTERNO do servidor
+  // (crm-whatsapp-integracao-aee3e.shrd03.internal.goskip.dev), que só funciona
+  // de dentro da infraestrutura — no computador dele o clique não abria nada.
+  // `window.location.origin` é o endereço pelo qual a página foi aberta, que é
+  // o que o navegador dele alcança. Serve também para o envio por WhatsApp: é
+  // público, então o servidor consegue buscar o arquivo.
   const urlArquivo = (d: DocContab, a: string) =>
-    `${pb.baseUrl}/api/files/rh_documentos/${d.id}/${a}`
+    `${window.location.origin}/api/files/rh_documentos/${d.id}/${a}`
 
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-4xl mx-auto">
