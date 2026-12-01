@@ -159,7 +159,29 @@ onRecordAfterCreateSuccess((e) => {
       const recentes = $app.findRecordsByFilter('webhook_received', 'id != ""', '-created', 60, 0)
       const hist = []
       for (let ri = 0; ri < recentes.length; ri++) {
-        const pdig = String(recentes[ri].get('phone') || '').replace(/\D/g, '')
+        // `phone` é campo JSON: pode vir objeto, string ou BYTES. Sem decodificar
+        // a comparação nunca casa e o aviso sai sem conversa (medido 01/12).
+        let pdig = ''
+        try {
+          const rawP = recentes[ri].get('phone')
+          let sP = ''
+          if (typeof rawP === 'string') sP = rawP
+          else if (Array.isArray(rawP) && rawP.length > 0 && typeof rawP[0] === 'number') {
+            let pct = ''
+            for (let bi = 0; bi < rawP.length; bi++) {
+              const b = Number(rawP[bi]) & 0xff
+              pct += '%' + (b < 16 ? '0' : '') + b.toString(16)
+            }
+            sP = decodeURIComponent(pct)
+          } else if (rawP && typeof rawP === 'object') {
+            sP = String(rawP.phone || rawP.number || '')
+          }
+          try {
+            const pj = JSON.parse(sP)
+            if (pj && typeof pj === 'object') sP = String(pj.phone || pj.number || '')
+          } catch (_) {}
+          pdig = sP.replace(/\D/g, '')
+        } catch (_) {}
         if (pdig.indexOf(digitosCliente) !== -1) hist.push(recentes[ri])
         if (hist.length >= 8) break
       }
@@ -221,7 +243,27 @@ onRecordAfterCreateSuccess((e) => {
       )
       const ult = []
       for (let ui = 0; ui < recentesUlt.length; ui++) {
-        const pdigU = String(recentesUlt[ui].get('phone') || '').replace(/\D/g, '')
+        let pdigU = ''
+        try {
+          const rawPU = recentesUlt[ui].get('phone')
+          let sPU = ''
+          if (typeof rawPU === 'string') sPU = rawPU
+          else if (Array.isArray(rawPU) && rawPU.length > 0 && typeof rawPU[0] === 'number') {
+            let pctU = ''
+            for (let bi = 0; bi < rawPU.length; bi++) {
+              const b = Number(rawPU[bi]) & 0xff
+              pctU += '%' + (b < 16 ? '0' : '') + b.toString(16)
+            }
+            sPU = decodeURIComponent(pctU)
+          } else if (rawPU && typeof rawPU === 'object') {
+            sPU = String(rawPU.phone || rawPU.number || '')
+          }
+          try {
+            const pjU = JSON.parse(sPU)
+            if (pjU && typeof pjU === 'object') sPU = String(pjU.phone || pjU.number || '')
+          } catch (_) {}
+          pdigU = sPU.replace(/\D/g, '')
+        } catch (_) {}
         if (pdigU.indexOf(digitosUlt) !== -1) {
           ult.push(recentesUlt[ui])
           break
@@ -615,7 +657,27 @@ onRecordAfterUpdateSuccess((e) => {
       const recentes = $app.findRecordsByFilter('webhook_received', 'id != ""', '-created', 60, 0)
       const hist = []
       for (let ri = 0; ri < recentes.length; ri++) {
-        const pdig = String(recentes[ri].get('phone') || '').replace(/\D/g, '')
+        let pdig = ''
+        try {
+          const rawP = recentes[ri].get('phone')
+          let sP = ''
+          if (typeof rawP === 'string') sP = rawP
+          else if (Array.isArray(rawP) && rawP.length > 0 && typeof rawP[0] === 'number') {
+            let pct = ''
+            for (let bi = 0; bi < rawP.length; bi++) {
+              const b = Number(rawP[bi]) & 0xff
+              pct += '%' + (b < 16 ? '0' : '') + b.toString(16)
+            }
+            sP = decodeURIComponent(pct)
+          } else if (rawP && typeof rawP === 'object') {
+            sP = String(rawP.phone || rawP.number || '')
+          }
+          try {
+            const pj = JSON.parse(sP)
+            if (pj && typeof pj === 'object') sP = String(pj.phone || pj.number || '')
+          } catch (_) {}
+          pdig = sP.replace(/\D/g, '')
+        } catch (_) {}
         if (pdig.indexOf(digitosCliente) !== -1) hist.push(recentes[ri])
         if (hist.length >= 8) break
       }
@@ -676,7 +738,18 @@ onRecordAfterUpdateSuccess((e) => {
       )
       const ult = []
       for (let ui = 0; ui < recentesUlt.length; ui++) {
-        const pdigU = String(recentesUlt[ui].get('phone') || '').replace(/\D/g, '')
+        let pdigU = ''
+        try {
+          const rawPU = recentesUlt[ui].get('phone')
+          pdigU = String(
+            rawPU && typeof rawPU === 'object' ? rawPU.phone || rawPU.number || '' : rawPU || '',
+          ).replace(/\D/g, '')
+          try {
+            const pjU = JSON.parse(pdigU)
+            if (pjU && typeof pjU === 'object') pdigU = String(pjU.phone || pjU.number || '')
+          } catch (_) {}
+          pdigU = pdigU.replace(/\D/g, '')
+        } catch (_) {}
         if (pdigU.indexOf(digitosUlt) !== -1) {
           ult.push(recentesUlt[ui])
           break
