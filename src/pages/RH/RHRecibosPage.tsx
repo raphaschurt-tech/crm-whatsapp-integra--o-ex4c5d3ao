@@ -60,6 +60,7 @@ interface DocContab {
   competencia: string
   files: string[]
   created: string
+  document_role?: string
 }
 
 const MESES = [
@@ -284,7 +285,10 @@ export default function RHRecibosPage() {
       ])
       setFuncionarios(pessoas.filter((p) => p.vale_active))
       setFeriados(fer as Feriado[])
-      setDocs(documentos as DocContab[])
+      // SÓ RECIBO (pedido 01/12): guia de pagamento vai para Contas a Pagar e
+      // relatório de conferência não é recibo. Aqui fica o que o funcionário
+      // assina — é o que ele faz: clica, imprime e pede a assinatura.
+      setDocs((documentos as DocContab[]).filter((d) => d.document_role === 'recibo'))
     } catch (err: any) {
       toast({
         title: 'Erro ao carregar',
@@ -471,7 +475,7 @@ export default function RHRecibosPage() {
           }`}
         >
           <FolderOpen className="w-3.5 h-3.5" />
-          Contabilidade ({docs.length})
+          Recibos da contabilidade ({docs.length})
         </button>
       </div>
 
