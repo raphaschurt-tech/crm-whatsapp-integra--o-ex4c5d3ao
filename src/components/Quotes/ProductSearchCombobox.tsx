@@ -69,7 +69,9 @@ export function ProductSearchCombobox({
     try {
       const salvo = Number(window.localStorage.getItem(heightStorageKey) || 0)
       if (salvo >= ALTURA_MIN && salvo <= ALTURA_MAX) return salvo
-    } catch (_) {}
+    } catch (_e) {
+      // localStorage indisponível: usa o padrão
+    }
     return ALTURA_PADRAO
   })
   const arrastandoRef = useRef<{ y: number; altura: number } | null>(null)
@@ -95,7 +97,9 @@ export function ProductSearchCombobox({
     setAlturaLista((atual) => {
       try {
         window.localStorage.setItem(heightStorageKey, String(Math.round(atual)))
-      } catch (_) {}
+      } catch (_e) {
+        // sem localStorage: a altura vale só nesta sessão
+      }
       return atual
     })
   }, [aoMoverAlca, heightStorageKey])
@@ -384,7 +388,9 @@ export function ProductSearchCombobox({
               setAlturaLista(ALTURA_PADRAO)
               try {
                 window.localStorage.setItem(heightStorageKey, String(ALTURA_PADRAO))
-              } catch (_) {}
+              } catch (_e) {
+                // sem localStorage: volta ao padrão só nesta sessão
+              }
             }}
             className="flex items-center justify-center gap-1 h-4 shrink-0 cursor-ns-resize bg-slate-100 hover:bg-emerald-50 border-b border-slate-200 select-none touch-none"
             title="Arraste para aumentar ou diminuir a lista (duplo clique volta ao padrão)"
