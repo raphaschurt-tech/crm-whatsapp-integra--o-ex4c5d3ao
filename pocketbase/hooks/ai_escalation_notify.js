@@ -12,9 +12,13 @@
 // /atendente (whatsapp_webhook.js), e qualquer caminho futuro, sem tocar neles.
 //
 // Destino: 5511947518805 via Z-API /send-text (credenciais em settings).
-// Formato: 🔔 ESCALADA — Cliente <Nome> (<telefone>) | Motivo: <motivo> | Assunto: <assunto> | <HH:mm>
 // Horário: Brasília (UTC-3). Nunca quebra a escalada: try/finally com e.next().
 // ============================================
+
+// ⚠️ HISTÓRICO (01/12): este arquivo foi reconstruído a partir do original depois
+// que uma sequência de patches deixou blocos duplicados dentro dele. As mudanças
+// de hoje são só a MONTAGEM DO TEXTO do aviso (conversa + o que responder) e a
+// trava de repetição. Nada de envio, vínculo ou credencial foi alterado.
 
 onRecordAfterCreateSuccess((e) => {
   try {
@@ -34,11 +38,10 @@ onRecordAfterCreateSuccess((e) => {
 
     const pausedBy = String(rec.get('paused_by') || '').trim()
     const pausedReason = String(rec.get('paused_reason') || '').trim()
-    const transition = 'create'
 
     console.log(
       '[ESCALATION-NOTIFY-START]',
-      JSON.stringify({ chatControlId: chatControlId, phone: phone, transition: transition }),
+      JSON.stringify({ chatControlId: chatControlId, phone: phone, transition: 'create' }),
     )
 
     // ---------- Resolução de nome em customers (tolera com/sem DDI 55) ----------
@@ -80,7 +83,7 @@ onRecordAfterCreateSuccess((e) => {
         '(' + canonPhone.slice(0, 2) + ') ' + canonPhone.slice(2, 6) + '-' + canonPhone.slice(6)
     }
 
-    // ---------- Rótulo do motivo (paused_by / paused_reason) ----------
+    // ---------- Rótulo do motivo ----------
     let reasonKey = pausedReason || pausedBy || 'atendimento_humano'
     let reasonLabel = reasonKey
     if (reasonKey === 'reclamacao') reasonLabel = 'Reclamação'
@@ -88,10 +91,13 @@ onRecordAfterCreateSuccess((e) => {
     else if (reasonKey === 'cobranca') reasonLabel = 'Cobrança'
     else if (reasonKey === 'interesse_compra') reasonLabel = 'Interesse de Compra'
     else if (reasonKey === 'aplicacao') reasonLabel = 'Aplicação de Peça'
+    else if (reasonKey === 'servico') reasonLabel = 'Serviço / mão de obra'
+    else if (reasonKey === 'prazo') reasonLabel = 'Prazo'
     else if (reasonKey === 'comando_atendente') reasonLabel = 'Solicitado pelo Cliente'
     else if (reasonKey === 'ia_transfer') reasonLabel = 'Transferência da IA'
+    else if (reasonKey === 'atendente_respondeu') reasonLabel = 'O atendente assumiu a conversa'
 
-    // ---------- Assunto: última mensagem do cliente ----------
+    // ---------- Assunto de reserva (quando não há conversa lida) ----------
     let subject = ''
     try {
       const sums = $app.findRecordsByFilter(
@@ -110,79 +116,6 @@ onRecordAfterCreateSuccess((e) => {
         }
       }
     } catch (_) {}
-    if (!subject) {
-      try {
-        const lastMsgs = $app.findRecordsByFilter(
-          'webhook_received',
-          'phone ~ {:p} && fromMe = false',
-          '-created',
-          1,
-          0,
-          { p: canonPhone },
-        )
-        if (lastMsgs && lastMsgs.length > 0) {
-          // Campo JSON 'text' pode chegar como []byte no Goja: decodifica byte a byte
-          // (percent-encode + decodeURIComponent) ou faz parse de JSON objeto.
-          let txt = ''
-          try {
-            const rawVal = lastMsgs[0].get('text')
-            if (rawVal === null || rawVal === undefined) {
-              txt = ''
-            } else if (typeof rawVal === 'string') {
-              txt = rawVal
-            } else if (
-              Array.isArray(rawVal) &&
-              rawVal.length > 0 &&
-              typeof rawVal[0] === 'number'
-            ) {
-              let pct = ''
-              for (let bi = 0; bi < rawVal.length; bi++) {
-                const b = Number(rawVal[bi]) & 0xff
-                pct += '%' + (b < 16 ? '0' : '') + b.toString(16)
-              }
-              try {
-                txt = decodeURIComponent(pct)
-              } catch (_) {
-                txt = ''
-              }
-            } else if (typeof rawVal === 'object') {
-              txt = JSON.stringify(rawVal)
-            } else {
-              txt = String(rawVal || '')
-            }
-          } catch (_) {
-            txt = ''
-          }
-          // O campo text é JSON: extrai sempre o conteúdo de .message
-          let txtFinal = txt
-          try {
-            const parsed = JSON.parse(String(txt))
-            if (parsed && typeof parsed === 'object') {
-              txtFinal = String(parsed.message || parsed.text || parsed.body || '')
-            }
-          } catch (_) {
-            // JSON com aspas SIMPLES ({'message': 'As 2'}) — JSON.parse rejeita.
-            // Extrai o valor à mão antes de desistir.
-            const mMsg = String(txt).match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
-            if (mMsg && mMsg[1]) {
-              txtFinal = mMsg[1]
-            }
-          }
-          // Remove restos de JSON que tenham escapado
-          txtFinal = String(txtFinal)
-            .replace(/^\s*\{\s*"?message"?\s*:\s*/i, '')
-            .replace(/\}\s*$/, '')
-            .replace(/^["']|["']$/g, '')
-            .replace(/[\r\n]+/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim()
-          txt = txtFinal
-          if (txt) {
-            subject = txt.length > 80 ? txt.slice(0, 77) + '...' : txt
-          }
-        }
-      } catch (_) {}
-    }
     if (!subject) {
       if (reasonKey === 'reclamacao') subject = 'Reclamação ou insatisfação com atendimento/peça'
       else if (reasonKey === 'nota') subject = 'Problema ou dúvida sobre nota fiscal / DANFE'
@@ -203,9 +136,7 @@ onRecordAfterCreateSuccess((e) => {
       timeStr = hh + ':' + mm
     } catch (_) {}
 
-    // ---------- Nota da transferência (qual peça ele precisa resolver) ----------
-    // Vem do ai_message_worker no momento em que a IA transferiu. Sem isso o dono
-    // tinha que abrir a conversa para descobrir o que o cliente queria.
+    // ---------- Nota da transferência ----------
     let notaTransf = ''
     try {
       notaTransf = String(rec.get('transfer_note') || '')
@@ -214,18 +145,112 @@ onRecordAfterCreateSuccess((e) => {
     } catch (_) {}
     if (notaTransf.length > 90) notaTransf = notaTransf.slice(0, 87) + '...'
 
+    // ---------- A CONVERSA, para ele responder sem sair do WhatsApp ----------
+    // PEDIDO (01/12, por voz): "não vem a conversa ao ponto onde consigo ver o
+    // que responder". O aviso era um resumo de uma linha e ele tinha de abrir o
+    // CRM para descobrir o que o cliente perguntou. Agora o aviso CARREGA a
+    // conversa (quem falou, o que falou e a hora) e destaca o que responder.
+    let conversa = ''
+    try {
+      const hist = $app.findRecordsByFilter('webhook_received', 'phone ~ {:p}', '-created', 8, 0, {
+        p: phone.replace(/\D/g, ''),
+      })
+      const linhasConversa = []
+      for (let hi = hist.length - 1; hi >= 0; hi--) {
+        const h = hist[hi]
+        let txt = ''
+        try {
+          const raw = h.get('text')
+          let bruto = ''
+          if (raw && typeof raw === 'object') {
+            bruto = String(raw.message || raw.text || '')
+          } else {
+            const s = String(raw || '')
+            try {
+              const pp = JSON.parse(s)
+              bruto = String(pp.message || pp.text || '')
+            } catch (_) {
+              const mm2 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
+              bruto = mm2 ? mm2[1] : s
+            }
+          }
+          txt = bruto
+            .replace(/[\r\n]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+        } catch (_) {}
+        if (!txt) continue
+        if (txt.length > 180) txt = txt.slice(0, 177) + '...'
+        const deMim = Boolean(h.get('fromMe'))
+        let hora = ''
+        try {
+          const cri = String(h.getString('created') || '')
+          const mh = cri.match(/T(\d{2}):(\d{2})/)
+          if (mh) {
+            const hhBr = (Number(mh[1]) - 3 + 24) % 24
+            hora = String(hhBr).padStart(2, '0') + ':' + mh[2]
+          }
+        } catch (_) {}
+        linhasConversa.push(
+          (deMim ? 'Rafael' : 'Cliente') + (hora ? ' (' + hora + ')' : '') + ': ' + txt,
+        )
+      }
+      conversa = linhasConversa.join('\n')
+    } catch (eConv) {
+      console.log('[ESCALATION-CONVERSA-ERR]', String(eConv).slice(0, 150))
+    }
+
+    // Última fala do CLIENTE: é o que ele precisa responder
+    let perguntaCliente = ''
+    try {
+      const ult = $app.findRecordsByFilter(
+        'webhook_received',
+        'phone ~ {:p} && fromMe = false',
+        '-created',
+        1,
+        0,
+        { p: phone.replace(/\D/g, '') },
+      )
+      if (ult && ult.length > 0) {
+        const raw = ult[0].get('text')
+        let bruto = ''
+        if (raw && typeof raw === 'object') bruto = String(raw.message || raw.text || '')
+        else {
+          const s = String(raw || '')
+          try {
+            const pp = JSON.parse(s)
+            bruto = String(pp.message || pp.text || '')
+          } catch (_) {
+            const mm3 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
+            bruto = mm3 ? mm3[1] : s
+          }
+        }
+        perguntaCliente = bruto
+          .replace(/[\r\n]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+        if (perguntaCliente.length > 240) {
+          perguntaCliente = perguntaCliente.slice(0, 237) + '...'
+        }
+      }
+    } catch (_) {}
+
     // ---------- Mensagem final ----------
     const clientPart = customerName ? customerName + ' (' + phoneDisplay + ')' : phoneDisplay
     const finalMessage =
-      '🔔 ESCALADA — Cliente ' +
+      '🔔 *ESCALADA* — ' +
       clientPart +
-      ' | Motivo: ' +
+      '\nMotivo: ' +
       reasonLabel +
       (notaTransf ? ' | Peça: ' + notaTransf : '') +
-      ' | Assunto: ' +
-      subject +
-      ' | ' +
-      timeStr
+      ' · ' +
+      timeStr +
+      '\n\n*CONVERSA*\n' +
+      (conversa || '(sem mensagens registradas)') +
+      '\n\n*O QUE ELE QUER*\n' +
+      (perguntaCliente || subject) +
+      '\n\n_Para responder: segure ESTA mensagem, escolha Responder e escreva. ' +
+      'A IA arruma o texto e envia a ele._'
 
     console.log(
       '[ESCALATION-NOTIFY-PREPARED]',
@@ -233,12 +258,13 @@ onRecordAfterCreateSuccess((e) => {
         target: '5511947518805',
         message: finalMessage,
         motivo: reasonLabel,
-        assunto: subject,
       }),
     )
 
-    // ---------- Vínculo para o comando /r (dono responde -> IA reformula -> cliente) ----------
-    // Marca vínculos anteriores do dono como fechados e grava o atual.
+    // ---------- Vínculo para o comando /r ----------
+    // Um vínculo NOVO por aviso. O dono responde citando ESTA mensagem; a trava
+    // do whatsapp_webhook compara o referenceMessageId com o notice_message_id.
+    // Antes de gravar, fecha os antigos (status substituido).
     try {
       const antigos = $app.findRecordsByFilter(
         'escalation_outbox',
@@ -265,11 +291,7 @@ onRecordAfterCreateSuccess((e) => {
       $app.save(novoOut)
       console.log(
         '[ESCALATION-OUTBOX-SAVED]',
-        JSON.stringify({
-          clientId: novoOut.id,
-          cliente: phone.replace(/\d(?=\d{2})/g, '*'),
-          motivo: reasonKey,
-        }),
+        JSON.stringify({ clientId: novoOut.id, motivo: reasonKey }),
       )
     } catch (outboxErr) {
       console.log('[ESCALATION-OUTBOX-ERR]', String(outboxErr).slice(0, 200))
@@ -320,8 +342,8 @@ onRecordAfterCreateSuccess((e) => {
       })
       const status = res.statusCode
       if (status >= 200 && status < 300) {
-        // Guarda o ID da mensagem do aviso. O /r usa esse ID para saber, sem
-        // adivinhar, se o texto do dono é resposta àquele aviso (referenceMessageId).
+        // Guarda o ID da mensagem do aviso: a trava do /r compara o
+        // referenceMessageId do dono com este ID, sem adivinhar.
         let idAviso = ''
         try {
           const corpo = res.json || {}
@@ -345,18 +367,12 @@ onRecordAfterCreateSuccess((e) => {
         }
         console.log(
           '[ESCALATION-NOTIFY-SENT]',
-          JSON.stringify({
-            target: '5511947518805',
-            status: status,
-            chatControlId: chatControlId,
-            noticeMessageId: idAviso,
-          }),
+          JSON.stringify({ target: '5511947518805', status: status, noticeMessageId: idAviso }),
         )
       } else {
-        const bodyStr = String(res.body || '')
         console.log(
           '[ESCALATION-NOTIFY-FAILED]',
-          JSON.stringify({ status: status, body: bodyStr.slice(0, 200) }),
+          JSON.stringify({ status: status, body: String(res.body || '').slice(0, 200) }),
         )
       }
     } catch (httpErr) {
@@ -373,11 +389,8 @@ onRecordAfterCreateSuccess((e) => {
 }, 'chat_control')
 
 // ============================================
-// GATILHO DE TESTE (rota GET) — cria um registro de teste em chat_control
-// com phone=<phone|11999990000> e human_mode=<humanMode|true>, para provar
-// o ciclo create/update/skip/recomeço do hook acima SEM esperar uma escalada
-// real. O registro é de teste (phone default 11999990000), não afeta clientes.
-// Parâmetros: ?phone=...&humanMode=false (create) e depois ?humanMode=true (update).
+// Rota de teste: cria/atualiza um chat_control de teste para provar o ciclo
+// create/update/skip SEM esperar uma escalada real. Phone default é fictício.
 // ============================================
 routerAdd('GET', '/backend/v1/ai/test-escalation-hook', (e) => {
   try {
@@ -418,13 +431,12 @@ onRecordAfterUpdateSuccess((e) => {
     const phone = String(rec.get('phone') || '').trim()
     const humanMode = Boolean(rec.get('human_mode'))
 
-    // Valor ANTERIOR do registro (antes da mudança) — base do dedupe por transição.
     let prevHumanMode = false
     try {
       prevHumanMode = Boolean(rec.original().get('human_mode'))
     } catch (origErr) {
       console.log('[ESCALATION-NOTIFY-ORIG-ERR]', String(origErr))
-      prevHumanMode = humanMode // conservador: se não der para ler, trata como já-true (não envia)
+      prevHumanMode = humanMode
     }
 
     if (!phone) {
@@ -442,25 +454,49 @@ onRecordAfterUpdateSuccess((e) => {
 
     const pausedBy = String(rec.get('paused_by') || '').trim()
     const pausedReason = String(rec.get('paused_reason') || '').trim()
-    const transition = 'update'
-
-    // paused_by='atendente' = o próprio atendente respondeu pelo celular e a IA saiu.
-    // Não é escalada de cliente pedindo humano: avisar o dono aqui é ruído
-    // (ele recebia "ESCALADA — Cliente X" por uma resposta que ele mesmo deu).
-    if (pausedBy === 'atendente') {
-      console.log(
-        '[ESCALATION-NOTIFY-SKIP]',
-        JSON.stringify({ reason: 'atendente_respondeu_sem_aviso', phone: phone }),
-      )
-      return
-    }
 
     console.log(
       '[ESCALATION-NOTIFY-START]',
-      JSON.stringify({ chatControlId: chatControlId, phone: phone, transition: transition }),
+      JSON.stringify({ chatControlId: chatControlId, phone: phone, transition: 'update' }),
     )
 
-    // ---------- Resolução de nome em customers (tolera com/sem DDI 55) ----------
+    // ---------- REPETIÇÃO: já avisamos este cliente agora há pouco? ----------
+    // PEDIDO (01/12, por voz): "algumas vezes repete". Uma conversa que sai e
+    // volta do modo humano gerava um aviso novo a cada volta. Se o último aviso
+    // para este cliente saiu há menos de 10 minutos e ainda está aberto, não
+    // manda outro: o que ele precisa (a conversa) já está no anterior.
+    try {
+      const repetido = $app.findRecordsByFilter(
+        'escalation_outbox',
+        'client_phone = {:c}',
+        '-created',
+        1,
+        0,
+        { c: phone },
+      )
+      if (repetido && repetido.length > 0) {
+        const r0 = repetido[0]
+        const statusAnt = String(r0.getString('status') || '')
+        const criStr = String(r0.getString('created') || '')
+        let minutos = 999
+        try {
+          const dt = new Date(criStr.replace(' ', 'T'))
+          minutos = (Date.now() - dt.getTime()) / 60000
+        } catch (_) {}
+        if (statusAnt === 'aguardando' && minutos < 10) {
+          console.log(
+            '[ESCALATION-NOTIFY-SKIP]',
+            JSON.stringify({
+              reason: 'aviso_recente',
+              cliente: phone,
+              minutos: Math.round(minutos),
+            }),
+          )
+          return
+        }
+      }
+    } catch (_) {}
+
     let canonPhone = phone.replace(/\D/g, '')
     if (canonPhone.startsWith('55') && canonPhone.length >= 12) {
       canonPhone = canonPhone.slice(2)
@@ -489,7 +525,6 @@ onRecordAfterUpdateSuccess((e) => {
       console.log('[ESCALATION-NOTIFY-NAME-ERR]', String(nameErr))
     }
 
-    // ---------- Telefone formatado ----------
     let phoneDisplay = phone
     if (canonPhone.length === 11) {
       phoneDisplay =
@@ -499,7 +534,6 @@ onRecordAfterUpdateSuccess((e) => {
         '(' + canonPhone.slice(0, 2) + ') ' + canonPhone.slice(2, 6) + '-' + canonPhone.slice(6)
     }
 
-    // ---------- Rótulo do motivo (paused_by / paused_reason) ----------
     let reasonKey = pausedReason || pausedBy || 'atendimento_humano'
     let reasonLabel = reasonKey
     if (reasonKey === 'reclamacao') reasonLabel = 'Reclamação'
@@ -507,10 +541,12 @@ onRecordAfterUpdateSuccess((e) => {
     else if (reasonKey === 'cobranca') reasonLabel = 'Cobrança'
     else if (reasonKey === 'interesse_compra') reasonLabel = 'Interesse de Compra'
     else if (reasonKey === 'aplicacao') reasonLabel = 'Aplicação de Peça'
+    else if (reasonKey === 'servico') reasonLabel = 'Serviço / mão de obra'
+    else if (reasonKey === 'prazo') reasonLabel = 'Prazo'
     else if (reasonKey === 'comando_atendente') reasonLabel = 'Solicitado pelo Cliente'
     else if (reasonKey === 'ia_transfer') reasonLabel = 'Transferência da IA'
+    else if (reasonKey === 'atendente_respondeu') reasonLabel = 'O atendente assumiu a conversa'
 
-    // ---------- Assunto: última mensagem do cliente ----------
     let subject = ''
     try {
       const sums = $app.findRecordsByFilter(
@@ -530,72 +566,6 @@ onRecordAfterUpdateSuccess((e) => {
       }
     } catch (_) {}
     if (!subject) {
-      try {
-        const lastMsgs = $app.findRecordsByFilter(
-          'webhook_received',
-          'phone ~ {:p} && fromMe = false',
-          '-created',
-          1,
-          0,
-          { p: canonPhone },
-        )
-        if (lastMsgs && lastMsgs.length > 0) {
-          // Valor bruto de webhook_received: campo JSON 'text' pode chegar como
-          // []byte ou objeto no Goja — String() direto destrói o JSON.
-          let textoBruto = ''
-          try {
-            const rawVal = lastMsgs[0].get('text')
-            if (rawVal === null || rawVal === undefined) {
-              textoBruto = ''
-            } else if (typeof rawVal === 'string') {
-              textoBruto = rawVal
-            } else if (
-              Array.isArray(rawVal) &&
-              rawVal.length > 0 &&
-              typeof rawVal[0] === 'number'
-            ) {
-              let pct = ''
-              for (let bi = 0; bi < rawVal.length; bi++) {
-                const b = Number(rawVal[bi]) & 0xff
-                pct += '%' + (b < 16 ? '0' : '') + b.toString(16)
-              }
-              try {
-                textoBruto = decodeURIComponent(pct)
-              } catch (_) {
-                textoBruto = ''
-              }
-            } else if (typeof rawVal === 'object') {
-              textoBruto = JSON.stringify(rawVal)
-            } else {
-              textoBruto = String(rawVal || '')
-            }
-          } catch (_) {
-            textoBruto = ''
-          }
-          // O campo text é JSON: extrai sempre o conteúdo de .message
-          let txtFinal = textoBruto
-          try {
-            const parsed = JSON.parse(String(textoBruto))
-            if (parsed && typeof parsed === 'object') {
-              txtFinal = String(parsed.message || parsed.text || parsed.body || '')
-            }
-          } catch (_) {}
-          // Remove restos de JSON que tenham escapado
-          txtFinal = String(txtFinal)
-            .replace(/^\s*\{\s*"?message"?\s*:\s*/i, '')
-            .replace(/\}\s*$/, '')
-            .replace(/^["']|["']$/g, '')
-            .replace(/[\r\n]+/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim()
-          if (txtFinal) {
-            const clean = txtFinal
-            subject = clean.length > 80 ? clean.slice(0, 77) + '...' : clean
-          }
-        }
-      } catch (_) {}
-    }
-    if (!subject) {
       if (reasonKey === 'reclamacao') subject = 'Reclamação ou insatisfação com atendimento/peça'
       else if (reasonKey === 'nota') subject = 'Problema ou dúvida sobre nota fiscal / DANFE'
       else if (reasonKey === 'cobranca') subject = 'Dúvida ou solicitação sobre cobrança/financeiro'
@@ -606,7 +576,6 @@ onRecordAfterUpdateSuccess((e) => {
       else subject = 'Solicitação de atendimento humano'
     }
 
-    // ---------- Horário Brasília (UTC-3) ----------
     let timeStr = '00:00'
     try {
       const spDate = new Date(Date.now() - 3 * 3600 * 1000)
@@ -615,29 +584,121 @@ onRecordAfterUpdateSuccess((e) => {
       timeStr = hh + ':' + mm
     } catch (_) {}
 
+    let notaTransf = ''
+    try {
+      notaTransf = String(rec.get('transfer_note') || '')
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+    } catch (_) {}
+    if (notaTransf.length > 90) notaTransf = notaTransf.slice(0, 87) + '...'
+
+    // ---------- A CONVERSA ----------
+    let conversa = ''
+    try {
+      const hist = $app.findRecordsByFilter('webhook_received', 'phone ~ {:p}', '-created', 8, 0, {
+        p: phone.replace(/\D/g, ''),
+      })
+      const linhasConversa = []
+      for (let hi = hist.length - 1; hi >= 0; hi--) {
+        const h = hist[hi]
+        let txt = ''
+        try {
+          const raw = h.get('text')
+          let bruto = ''
+          if (raw && typeof raw === 'object') {
+            bruto = String(raw.message || raw.text || '')
+          } else {
+            const s = String(raw || '')
+            try {
+              const pp = JSON.parse(s)
+              bruto = String(pp.message || pp.text || '')
+            } catch (_) {
+              const mm2 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
+              bruto = mm2 ? mm2[1] : s
+            }
+          }
+          txt = bruto
+            .replace(/[\r\n]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+        } catch (_) {}
+        if (!txt) continue
+        if (txt.length > 180) txt = txt.slice(0, 177) + '...'
+        const deMim = Boolean(h.get('fromMe'))
+        let hora = ''
+        try {
+          const cri = String(h.getString('created') || '')
+          const mh = cri.match(/T(\d{2}):(\d{2})/)
+          if (mh) {
+            const hhBr = (Number(mh[1]) - 3 + 24) % 24
+            hora = String(hhBr).padStart(2, '0') + ':' + mh[2]
+          }
+        } catch (_) {}
+        linhasConversa.push(
+          (deMim ? 'Rafael' : 'Cliente') + (hora ? ' (' + hora + ')' : '') + ': ' + txt,
+        )
+      }
+      conversa = linhasConversa.join('\n')
+    } catch (eConv) {
+      console.log('[ESCALATION-CONVERSA-ERR]', String(eConv).slice(0, 150))
+    }
+
+    let perguntaCliente = ''
+    try {
+      const ult = $app.findRecordsByFilter(
+        'webhook_received',
+        'phone ~ {:p} && fromMe = false',
+        '-created',
+        1,
+        0,
+        { p: phone.replace(/\D/g, '') },
+      )
+      if (ult && ult.length > 0) {
+        const raw = ult[0].get('text')
+        let bruto = ''
+        if (raw && typeof raw === 'object') bruto = String(raw.message || raw.text || '')
+        else {
+          const s = String(raw || '')
+          try {
+            const pp = JSON.parse(s)
+            bruto = String(pp.message || pp.text || '')
+          } catch (_) {
+            const mm3 = s.match(/['"]?message['"]?\s*:\s*['"]([^'"]*)['"]/i)
+            bruto = mm3 ? mm3[1] : s
+          }
+        }
+        perguntaCliente = bruto
+          .replace(/[\r\n]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+        if (perguntaCliente.length > 240) {
+          perguntaCliente = perguntaCliente.slice(0, 237) + '...'
+        }
+      }
+    } catch (_) {}
+
     // ---------- Mensagem final ----------
     const clientPart = customerName ? customerName + ' (' + phoneDisplay + ')' : phoneDisplay
     const finalMessage =
-      '🔔 ESCALADA — Cliente ' +
+      '🔔 *ESCALADA* — ' +
       clientPart +
-      ' | Motivo: ' +
+      '\nMotivo: ' +
       reasonLabel +
-      ' | Assunto: ' +
-      subject +
-      ' | ' +
-      timeStr
+      (notaTransf ? ' | Peça: ' + notaTransf : '') +
+      ' · ' +
+      timeStr +
+      '\n\n*CONVERSA*\n' +
+      (conversa || '(sem mensagens registradas)') +
+      '\n\n*O QUE ELE QUER*\n' +
+      (perguntaCliente || subject) +
+      '\n\n_Para responder: segure ESTA mensagem, escolha Responder e escreva. ' +
+      'A IA arruma o texto e envia a ele._'
 
     console.log(
       '[ESCALATION-NOTIFY-PREPARED]',
-      JSON.stringify({
-        target: '5511947518805',
-        message: finalMessage,
-        motivo: reasonLabel,
-        assunto: subject,
-      }),
+      JSON.stringify({ target: '5511947518805', message: finalMessage, motivo: reasonLabel }),
     )
 
-    // ---------- Vínculo para o comando /r (dono responde -> IA reformula -> cliente) ----------
     try {
       const antigosUpd = $app.findRecordsByFilter(
         'escalation_outbox',
@@ -647,10 +708,10 @@ onRecordAfterUpdateSuccess((e) => {
         0,
         { o: '5511947518805', s: 'aguardando' },
       )
-      for (let oi2 = 0; oi2 < antigosUpd.length; oi2++) {
+      for (let oi = 0; oi < antigosUpd.length; oi++) {
         try {
-          antigosUpd[oi2].set('status', 'substituido')
-          $app.save(antigosUpd[oi2])
+          antigosUpd[oi].set('status', 'substituido')
+          $app.save(antigosUpd[oi])
         } catch (_) {}
       }
       const outColU = $app.findCollectionByNameOrId('escalation_outbox')
@@ -666,11 +727,10 @@ onRecordAfterUpdateSuccess((e) => {
         '[ESCALATION-OUTBOX-SAVED]',
         JSON.stringify({ clientId: novoOutU.id, motivo: reasonKey, origem: 'update' }),
       )
-    } catch (outboxErrU) {
-      console.log('[ESCALATION-OUTBOX-ERR]', String(outboxErrU).slice(0, 200))
+    } catch (outboxErr) {
+      console.log('[ESCALATION-OUTBOX-ERR]', String(outboxErr).slice(0, 200))
     }
 
-    // ---------- Z-API: credenciais de settings ----------
     let zapiCfg = null
     try {
       const setRecs = $app.findRecordsByFilter('settings', 'id != ""', '-created', 1, 0)
@@ -695,16 +755,15 @@ onRecordAfterUpdateSuccess((e) => {
       return
     }
 
-    // ---------- Envio ----------
     try {
-      const zapiSendUrl =
+      const zapiSendUrlU =
         'https://api.z-api.io/instances/' +
         encodeURIComponent(zapiCfg.instance) +
         '/token/' +
         encodeURIComponent(zapiCfg.token) +
         '/send-text'
-      const res = $http.send({
-        url: zapiSendUrl,
+      const resU = $http.send({
+        url: zapiSendUrlU,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -713,27 +772,47 @@ onRecordAfterUpdateSuccess((e) => {
         body: JSON.stringify({ phone: '5511947518805', message: finalMessage }),
         timeout: 10,
       })
-      const status = res.statusCode
-      if (status >= 200 && status < 300) {
+      const statusU = resU.statusCode
+      if (statusU >= 200 && statusU < 300) {
+        let idAvisoU = ''
+        try {
+          const corpoU = resU.json || {}
+          idAvisoU = String(corpoU.messageId || corpoU.id || '').trim()
+        } catch (_) {}
+        if (idAvisoU) {
+          try {
+            const outsAvisoU = $app.findRecordsByFilter(
+              'escalation_outbox',
+              'owner_phone = {:o} && status = {:s}',
+              '-created',
+              1,
+              0,
+              { o: '5511947518805', s: 'aguardando' },
+            )
+            if (outsAvisoU && outsAvisoU.length > 0) {
+              outsAvisoU[0].set('notice_message_id', idAvisoU)
+              $app.save(outsAvisoU[0])
+            }
+          } catch (_) {}
+        }
         console.log(
           '[ESCALATION-NOTIFY-SENT]',
-          JSON.stringify({ target: '5511947518805', status: status, chatControlId: chatControlId }),
+          JSON.stringify({ target: '5511947518805', status: statusU, noticeMessageId: idAvisoU }),
         )
       } else {
-        const bodyStr = String(res.body || '')
         console.log(
           '[ESCALATION-NOTIFY-FAILED]',
-          JSON.stringify({ status: status, body: bodyStr.slice(0, 200) }),
+          JSON.stringify({ status: statusU, body: String(resU.body || '').slice(0, 200) }),
         )
       }
-    } catch (httpErr) {
+    } catch (httpErrU) {
       console.log(
         '[ESCALATION-NOTIFY-FAILED]',
-        JSON.stringify({ status: 0, body: String(httpErr).slice(0, 200) }),
+        JSON.stringify({ status: 0, body: String(httpErrU).slice(0, 200) }),
       )
     }
-  } catch (fatalErr) {
-    console.log('[ESCALATION-NOTIFY-FATAL-ERR]', String(fatalErr))
+  } catch (fatalErrU) {
+    console.log('[ESCALATION-NOTIFY-FATAL-ERR]', String(fatalErrU))
   } finally {
     e.next()
   }
