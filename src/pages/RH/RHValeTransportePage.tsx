@@ -56,25 +56,52 @@ interface Feriado {
   id: string
   date: string
   name?: string
+  scope?: string
+  state?: string
+  city?: string
+  is_working_day?: boolean
 }
 
 // Mesma conta que o servidor faz — mostrada aqui para ele conferir ANTES de o
 // lançamento sair, em vez de descobrir o valor depois.
+// Conta dia útil do jeito que o SERVIDOR conta: sábado/domingo fora, mais os
+// feriados do calendário de São Paulo capital (nacional + municipal de SP/SP +
+// estadual de SP), mais as exceções digitadas na pessoa.
+//
+// Por que assim: antes esta tela só olhava o campo digitado à mão, então ela e
+// o lançamento do financeiro podiam mostrar números diferentes para o mesmo
+// mês — e ele conferiria pelo número da tela.
 function contarDiasUteis(
   ano: number,
   mes: number,
   inicio: number,
   fim: number,
   feriados: string[],
+  calendario: Feriado[],
 ): number {
   const total = new Date(ano, mes, 0).getDate()
   const ultimo = fim > 0 ? Math.min(fim, total) : total
+  const doCalendario: string[] = []
+  calendario.forEach((f) => {
+    if (f.is_working_day) return
+    const escopo = f.scope || 'nacional'
+    const cidade = (f.city || '').toLowerCase()
+    const uf = (f.state || '').toLowerCase()
+    let vale = false
+    if (escopo === 'nacional') vale = true
+    else if (escopo === 'municipal')
+      vale = cidade.indexOf('são paulo') !== -1 || cidade.indexOf('sao paulo') !== -1
+    else if (escopo === 'estadual') vale = uf === 'sp'
+    if (vale && f.date) doCalendario.push(f.date)
+  })
+
   let uteis = 0
   for (let dia = Math.max(1, inicio); dia <= ultimo; dia++) {
     const d = new Date(ano, mes - 1, dia)
     const dow = d.getDay()
     if (dow === 0 || dow === 6) continue
     const iso = `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
+    if (doCalendario.indexOf(iso) !== -1) continue
     if (feriados.indexOf(iso) !== -1) continue
     uteis++
   }
@@ -236,11 +263,12 @@ export default function RHValeTransportePage() {
         f.vale_start_day || 1,
         f.vale_end_day || 0,
         feriadosDoModelo,
+        feriados as Feriado[],
       )
       total += dias * (f.vale_daily_rate || 0)
     })
     return { total, pessoas, mes, ano }
-  }, [funcionarios, competenciaAlvo])
+  }, [funcionarios, competenciaAlvo, feriados])
 
   const abrirEdicao = (f: Funcionario) => {
     setEditando(f)
@@ -295,9 +323,16 @@ export default function RHValeTransportePage() {
       .split(';')
       .map((s) => s.trim())
       .filter(Boolean)
-    const dias = contarDiasUteis(ano, mes, Number(inicio) || 1, Number(fim) || 0, lista)
+    const dias = contarDiasUteis(
+      ano,
+      mes,
+      Number(inicio) || 1,
+      Number(fim) || 0,
+      lista,
+      feriados as Feriado[],
+    )
     return { tipo: 'diario' as const, valor: dias * diario, dias, mes, ano }
-  }, [editando, diaDiario, fixoMensal, inicio, fim, feriadosTexto])
+  }, [editando, diaDiario, fixoMensal, inicio, fim, feriadosTexto, feriados])
 
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-4xl mx-auto">
@@ -363,7 +398,14 @@ export default function RHValeTransportePage() {
             const m = competenciaAlvo.mes
             const a = competenciaAlvo.ano
             const dias = porDia
-              ? contarDiasUteis(a, m, f.vale_start_day || 1, f.vale_end_day || 0, feriadosDoModelo)
+              ? contarDiasUteis(
+                  a,
+                  m,
+                  f.vale_start_day || 1,
+                  f.vale_end_day || 0,
+                  feriadosDoModelo,
+                  feriados as Feriado[],
+                )
               : 0
             const valorMes = fixo ? f.vale_fixed_amount || 0 : dias * (f.vale_daily_rate || 0)
 
