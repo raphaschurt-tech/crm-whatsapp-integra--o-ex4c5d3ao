@@ -25,6 +25,7 @@ import RHFuncionariosPage from './pages/RH/RHFuncionariosPage'
 import RHValeTransportePage from './pages/RH/RHValeTransportePage'
 import RHReciboValePage from './pages/RH/RHReciboValePage'
 import RHDocumentosPage from './pages/RH/RHDocumentosPage'
+import RHRecibosPage from './pages/RH/RHRecibosPage'
 import UserList from './pages/Users/UserList'
 import SettingsPage from './pages/Settings/SettingsPage'
 import PaymentPage from './pages/Payment/PaymentPage'
@@ -178,6 +179,14 @@ export function App() {
                   element={
                     <ProtectedRoute adminOnly>
                       <RHDocumentosPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="rh/recibos"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <RHRecibosPage />
                     </ProtectedRoute>
                   }
                 />

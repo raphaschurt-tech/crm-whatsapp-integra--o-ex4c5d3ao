@@ -1,0 +1,680 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  FileCheck2,
+  Printer,
+  Send,
+  RefreshCw,
+  AlertCircle,
+  Bus,
+  FolderOpen,
+  CheckCircle2,
+  X,
+} from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import pb from '@/lib/pocketbase/client'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import { toast } from '@/hooks/use-toast'
+
+// RH → Recibos (central de impressão e envio)
+//
+// PEDIDO (01/12): "se não consegui imprimir diretamente pode criar um menu dentro
+// do RH de recibos e lá consigo imprimir e também enviar arquivo em PDF no meu
+// número ...8805"
+//
+// O QUE ELE RESOLVE: o navegador não manda para a impressora sozinho, então ele
+// quer UM lugar onde os recibos estejam prontos para: (1) imprimir e (2) receber
+// o PDF no WhatsApp dele, para abrir e imprimir de onde estiver.
+//
+// NÃO É UM RECIBO NOVO: é uma central que reúne dois tipos que já existem —
+// o recibo de vale transporte (gerado pelo CRM) e os recibos da contabilidade
+// (folha, adiantamento, 13º, férias, guias) que chegam por e-mail.
+
+interface Funcionario {
+  id: string
+  name: string
+  contact_name?: string
+  cpf?: string
+  internal_role?: string
+  vale_active?: boolean
+  vale_daily_rate?: number
+  vale_fixed_amount?: number
+  vale_exception_months?: string
+}
+
+interface Feriado {
+  id: string
+  date: string
+  scope?: string
+  state?: string
+  city?: string
+  is_working_day?: boolean
+}
+
+interface DocContab {
+  id: string
+  title: string
+  kind: string
+  competencia: string
+  files: string[]
+  created: string
+}
+
+const MESES = [
+  'janeiro',
+  'fevereiro',
+  'março',
+  'abril',
+  'maio',
+  'junho',
+  'julho',
+  'agosto',
+  'setembro',
+  'outubro',
+  'novembro',
+  'dezembro',
+]
+
+// O número do dono, como ele mesmo pediu: termina em 8805.
+const MEU_NUMERO = '5511947518805'
+
+const TIPOS: Record<string, string> = {
+  adiantamento: 'Adiantamento',
+  pagamento: 'Pagamento',
+  decimo_terceiro: '13º',
+  ferias: 'Férias',
+  encargos: 'Encargos',
+  guia: 'Guia',
+  folha: 'Folha',
+  outro: 'Outro',
+}
+
+function moeda(v: number) {
+  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+}
+
+function formataCpf(cpf?: string) {
+  const d = (cpf || '').replace(/\D/g, '')
+  if (d.length !== 11) return cpf || ''
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`
+}
+
+// tira a marca de controle que ficou no nome ("Kennedy Rpa")
+function nomeLimpo(nome: string) {
+  let n = String(nome || '').trim()
+  n = n.replace(/\s*[-–—]\s*rpa\s*$/i, '')
+  n = n.replace(/\s+rpa\s*$/i, '')
+  n = n.replace(/\s+/g, ' ').trim()
+  return n
+}
+
+function contarUteis(
+  ano: number,
+  mes: number,
+  ini: number,
+  fim: number,
+  feriados: Feriado[],
+  extras: string[],
+) {
+  const total = new Date(ano, mes, 0).getDate()
+  const ult = fim > 0 ? Math.min(fim, total) : total
+  const cal: string[] = []
+  feriados.forEach((f) => {
+    if (f.is_working_day) return
+    const esc = f.scope || 'nacional'
+    const cid = (f.city || '').toLowerCase()
+    const uf = (f.state || '').toLowerCase()
+    if (
+      esc === 'nacional' ||
+      (esc === 'municipal' &&
+        (cid.indexOf('são paulo') !== -1 || cid.indexOf('sao paulo') !== -1)) ||
+      (esc === 'estadual' && uf === 'sp')
+    ) {
+      if (f.date) cal.push(f.date)
+    }
+  })
+  let n = 0
+  for (let d = Math.max(1, ini); d <= ult; d++) {
+    const dt = new Date(ano, mes - 1, d)
+    if (dt.getDay() === 0 || dt.getDay() === 6) continue
+    const iso = `${ano}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    if (cal.indexOf(iso) !== -1) continue
+    if (extras.indexOf(iso) !== -1) continue
+    n++
+  }
+  return n
+}
+
+function limitesMes(f: Funcionario, ano: number, mes: number) {
+  let ini = 1
+  let fim = 0
+  const bruto = f.vale_exception_months || ''
+  if (bruto) {
+    const chave = `${ano}-${String(mes).padStart(2, '0')}`
+    bruto.split(';').forEach((b) => {
+      const p = b.trim()
+      if (!p) return
+      const par = p.split(':')
+      if (par.length !== 2 || par[0].trim() !== chave) return
+      const l = par[1].split(',')
+      const a = parseInt(l[0], 10)
+      const z = parseInt(l[1], 10)
+      if (!isNaN(a) && a > 0) ini = a
+      if (!isNaN(z) && z > 0) fim = z
+    })
+  }
+  return { ini, fim }
+}
+
+function valorPorExtenso(v: number): string {
+  const u = [
+    '',
+    'um',
+    'dois',
+    'três',
+    'quatro',
+    'cinco',
+    'seis',
+    'sete',
+    'oito',
+    'nove',
+    'dez',
+    'onze',
+    'doze',
+    'treze',
+    'quatorze',
+    'quinze',
+    'dezesseis',
+    'dezessete',
+    'dezoito',
+    'dezenove',
+  ]
+  const dz = [
+    '',
+    '',
+    'vinte',
+    'trinta',
+    'quarenta',
+    'cinquenta',
+    'sessenta',
+    'setenta',
+    'oitenta',
+    'noventa',
+  ]
+  const ct = [
+    '',
+    'cento',
+    'duzentos',
+    'trezentos',
+    'quatrocentos',
+    'quinhentos',
+    'seiscentos',
+    'setecentos',
+    'oitocentos',
+    'novecentos',
+  ]
+  function cen(n: number): string {
+    if (n === 0) return ''
+    if (n === 100) return 'cem'
+    const c = Math.floor(n / 100)
+    const r = n % 100
+    let s = ct[c]
+    if (r > 0) {
+      if (r < 20) s += ' e ' + u[r]
+      else {
+        const d = Math.floor(r / 10)
+        const x = r % 10
+        const parte = dz[d] + (x > 0 ? ' e ' + u[x] : '')
+        s = s ? s + ' e ' + parte : parte
+      }
+    }
+    return s
+  }
+  function esc(n: number): string {
+    if (n === 0) return 'zero'
+    if (n < 100) return cen(n)
+    if (n < 1000) {
+      const c = Math.floor(n / 100)
+      const r = n % 100
+      return r === 0 ? cen(n) : cen(c * 100) + ' e ' + cen(r)
+    }
+    const mil = Math.floor(n / 1000)
+    const r = n % 1000
+    let s = mil === 1 ? 'mil' : esc(mil) + ' mil'
+    if (r > 0) s += (r < 100 ? ' e ' : ' ') + esc(r)
+    return s
+  }
+  const cv = Math.round((v % 1) * 100)
+  const it = Math.floor(v)
+  let t = esc(it) + (it === 1 ? ' real' : ' reais')
+  if (cv > 0) t += ' e ' + esc(cv) + (cv === 1 ? ' centavo' : ' centavos')
+  return t
+}
+
+export default function RHRecibosPage() {
+  const navigate = useNavigate()
+  const [aba, setAba] = useState<'vale' | 'contabilidade'>('vale')
+  const [funcionarios, setFuncionarios] = useState<Funcionario[]>([])
+  const [feriados, setFeriados] = useState<Feriado[]>([])
+  const [docs, setDocs] = useState<DocContab[]>([])
+  const [loading, setLoading] = useState(true)
+  const [competencia, setCompetencia] = useState('')
+  const [enviando, setEnviando] = useState('')
+  const [numero, setNumero] = useState(MEU_NUMERO)
+  const [statusEnvio, setStatusEnvio] = useState<Record<string, string>>({})
+
+  const carregar = async () => {
+    setLoading(true)
+    try {
+      const [pessoas, fer, documentos] = await Promise.all([
+        pb.collection<Funcionario>('customers').getFullList({
+          filter: 'roles ~ "funcionario" || is_internal = true',
+          sort: 'name',
+        }),
+        pb
+          .collection<Feriado>('holidays')
+          .getFullList({ sort: 'date' })
+          .catch(() => []),
+        pb
+          .collection<DocContab>('rh_documentos')
+          .getFullList({ sort: '-created' })
+          .catch(() => []),
+      ])
+      setFuncionarios(pessoas.filter((p) => p.vale_active))
+      setFeriados(fer as Feriado[])
+      setDocs(documentos as DocContab[])
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao carregar',
+        description: err?.message || 'Falha ao buscar os recibos.',
+        variant: 'destructive',
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    carregar()
+  }, [])
+
+  const opcoes = useMemo(() => {
+    const l: { chave: string; rotulo: string }[] = []
+    const hoje = new Date()
+    let ano = hoje.getFullYear()
+    let mes = hoje.getMonth() + 1
+    for (let i = 0; i < 24; i++) {
+      l.push({
+        chave: `${ano}-${String(mes).padStart(2, '0')}`,
+        rotulo: `${MESES[mes - 1]}/${ano}`,
+      })
+      mes++
+      if (mes > 12) {
+        mes = 1
+        ano++
+      }
+    }
+    return l
+  }, [])
+
+  useEffect(() => {
+    if (!competencia && opcoes.length > 1) setCompetencia(opcoes[1].chave)
+  }, [opcoes, competencia])
+
+  const linhaVale = useMemo(() => {
+    if (!competencia) return []
+    const [a, m] = competencia.split('-').map(Number)
+    return funcionarios.map((f) => {
+      const lim = limitesMes(f, a, m)
+      const extras: string[] = []
+      const fixo = f.vale_fixed_amount || 0
+      let dias = 0
+      let valor = 0
+      if (fixo > 0) {
+        valor = fixo
+      } else {
+        dias = contarUteis(a, m, lim.ini, lim.fim, feriados, extras)
+        valor = dias * (f.vale_daily_rate || 0)
+      }
+      return { f, nome: nomeLimpo(f.name), dias, valor, ano: a, mes: m }
+    })
+  }, [funcionarios, feriados, competencia])
+
+  // ---------- envio do PDF para o WhatsApp do dono ----------
+  const enviarWhatsapp = async (
+    chave: string,
+    arquivoUrl: string,
+    nomeArquivo: string,
+    legenda: string,
+  ) => {
+    setEnviando(chave)
+    setStatusEnvio((s) => ({ ...s, [chave]: 'enviando' }))
+    try {
+      const resp = await fetch(`${pb.baseUrl}/backend/v1/whatsapp/send-message`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: pb.authStore.token,
+        },
+        body: JSON.stringify({
+          phone: numero.replace(/\D/g, ''),
+          message: legenda,
+          document: arquivoUrl,
+          fileName: nomeArquivo,
+        }),
+      })
+      const json = await resp.json().catch(() => ({}))
+      if (resp.ok && (json.ok || json.success || json.zapiSuccess)) {
+        setStatusEnvio((s) => ({ ...s, [chave]: 'enviado' }))
+        toast({ title: 'Enviado', description: `${nomeArquivo} foi para o seu WhatsApp.` })
+      } else {
+        const msg = json.error || json.message || `HTTP ${resp.status}`
+        setStatusEnvio((s) => ({ ...s, [chave]: 'erro' }))
+        toast({ title: 'Não enviou', description: msg, variant: 'destructive' })
+      }
+    } catch (err: any) {
+      setStatusEnvio((s) => ({ ...s, [chave]: 'erro' }))
+      toast({
+        title: 'Não enviou',
+        description: err?.message || 'Falha na chamada.',
+        variant: 'destructive',
+      })
+    } finally {
+      setEnviando('')
+    }
+  }
+
+  // recibo de vale: gera o PDF no navegador e manda o texto com o link do cadastro
+  const enviarVale = async (linha: (typeof linhaVale)[0]) => {
+    const chave = `vale-${linha.f.id}`
+    setEnviando(chave)
+    // mensagem de aviso: o recibo é impresso pela tela; o PDF completo sai pelo
+    // botão Imprimir -> "Salvar como PDF". Não invento arquivo que não existe.
+    const texto =
+      `*Recibo de vale transporte* — ${MESES[linha.mes - 1]}/${linha.ano}\n\n` +
+      `Funcionário: ${linha.nome}\n` +
+      `CPF: ${formataCpf(linha.f.cpf) || 'não informado'}\n` +
+      (linha.dias > 0
+        ? `${linha.dias} dias úteis × ${moeda(linha.f.vale_daily_rate || 0)} = *${moeda(linha.valor)}*`
+        : `Valor fixo: *${moeda(linha.valor)}*`) +
+      `\n\nPara o recibo assinado, abra RH → Recibo do Vale e clique em Imprimir.`
+    try {
+      const resp = await fetch(`${pb.baseUrl}/backend/v1/whatsapp/send-message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
+        body: JSON.stringify({ phone: numero.replace(/\D/g, ''), message: texto }),
+      })
+      const json = await resp.json().catch(() => ({}))
+      if (resp.ok && (json.ok || json.success || json.zapiSuccess)) {
+        setStatusEnvio((s) => ({ ...s, [chave]: 'enviado' }))
+        toast({ title: 'Enviado', description: `Resumo do vale de ${linha.nome} no seu WhatsApp.` })
+      } else {
+        throw new Error(json.error || json.message || `HTTP ${resp.status}`)
+      }
+    } catch (err: any) {
+      setStatusEnvio((s) => ({ ...s, [chave]: 'erro' }))
+      toast({ title: 'Não enviou', description: err?.message, variant: 'destructive' })
+    } finally {
+      setEnviando('')
+    }
+  }
+
+  const urlArquivo = (d: DocContab, a: string) =>
+    `${pb.baseUrl}/api/files/rh_documentos/${d.id}/${a}`
+
+  return (
+    <div className="p-4 sm:p-6 space-y-4 max-w-4xl mx-auto">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+            <FileCheck2 className="w-5 h-5 text-emerald-600" />
+            RH — Recibos
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Tudo que precisa de assinatura ou comprovante, num lugar: imprimir ou mandar no
+            WhatsApp.
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={carregar} disabled={loading}>
+          <RefreshCw className={`w-4 h-4 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
+          Atualizar
+        </Button>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-2 flex-wrap">
+        <Label className="text-xs font-semibold text-slate-700">Enviar para o número</Label>
+        <Input
+          value={numero}
+          onChange={(e) => setNumero(e.target.value)}
+          className="h-8 w-44 text-sm font-mono"
+          placeholder="5511947518805"
+        />
+        <span className="text-[10px] text-slate-500">termina em 8805</span>
+      </div>
+
+      <div className="flex gap-1.5 bg-slate-100 p-1 rounded-lg w-fit">
+        <button
+          onClick={() => setAba('vale')}
+          className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition ${
+            aba === 'vale' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+          }`}
+        >
+          <Bus className="w-3.5 h-3.5" />
+          Vale transporte
+        </button>
+        <button
+          onClick={() => setAba('contabilidade')}
+          className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition ${
+            aba === 'contabilidade' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+          }`}
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+          Contabilidade ({docs.length})
+        </button>
+      </div>
+
+      {aba === 'vale' && (
+        <>
+          <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-2 flex-wrap">
+            <Label className="text-xs font-semibold text-slate-700">Competência</Label>
+            <select
+              value={competencia}
+              onChange={(e) => setCompetencia(e.target.value)}
+              className="h-8 rounded-md border border-slate-300 bg-white px-2 text-sm font-semibold text-slate-800"
+            >
+              {opcoes.map((o) => (
+                <option key={o.chave} value={o.chave}>
+                  {o.rotulo}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <p className="text-[11px] text-amber-900 leading-relaxed">
+              O recibo para assinar sai pelo botão <strong>Imprimir</strong> — na janela do
+              navegador escolha a impressora comum, não a Argox. Se quiser o PDF, escolha "Salvar
+              como PDF" nessa mesma janela e depois use o WhatsApp normalmente.
+            </p>
+          </div>
+
+          {loading ? (
+            <div className="p-10 text-center text-sm text-slate-500">Carregando...</div>
+          ) : linhaVale.length === 0 ? (
+            <div className="p-10 text-center bg-white border border-dashed border-slate-300 rounded-xl">
+              <p className="text-sm font-semibold text-slate-600">
+                Nenhum funcionário com vale ativo
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
+              {linhaVale.map((l) => {
+                const chave = `vale-${l.f.id}`
+                const st = statusEnvio[chave]
+                return (
+                  <div
+                    key={l.f.id}
+                    className="p-3 flex items-center justify-between gap-3 flex-wrap"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm text-slate-900">{l.nome}</p>
+                      <p className="text-[11px] text-slate-600">
+                        {l.dias > 0
+                          ? `${l.dias} dias úteis × ${moeda(l.f.vale_daily_rate || 0)}`
+                          : 'valor fixo'}{' '}
+                        = <strong>{moeda(l.valor)}</strong>
+                        {l.f.cpf ? ` · CPF ${formataCpf(l.f.cpf)}` : ' · sem CPF'}
+                      </p>
+                    </div>
+                    <div className="flex gap-1.5 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => navigate('/rh/recibo-vale')}
+                        className="h-8"
+                      >
+                        <Printer className="w-3.5 h-3.5 mr-1" />
+                        Imprimir
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => enviarVale(l)}
+                        disabled={enviando === chave}
+                        className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white"
+                      >
+                        {st === 'enviado' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5 mr-1" />
+                        )}
+                        {st === 'enviado' ? 'Enviado' : 'WhatsApp'}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {aba === 'contabilidade' && (
+        <>
+          {docs.length === 0 ? (
+            <div className="p-10 text-center bg-white border border-dashed border-slate-300 rounded-xl">
+              <p className="text-sm font-semibold text-slate-600">Nenhum documento arquivado</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {docs.map((d) => {
+                const arqs = d.files || []
+                const [a, m] = (d.competencia || '').split('-')
+                return (
+                  <div key={d.id} className="bg-white border border-slate-200 rounded-xl p-3">
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                            {TIPOS[d.kind] || d.kind}
+                          </Badge>
+                          {d.competencia && (
+                            <span className="text-[10px] font-semibold text-slate-600">
+                              {m}/{a}
+                            </span>
+                          )}
+                          {arqs.length === 0 && (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] px-1.5 py-0 bg-amber-50 text-amber-800 border-amber-300"
+                            >
+                              sem anexo
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-sm font-semibold text-slate-900 mt-1 break-words">
+                          {d.title}
+                        </p>
+                      </div>
+                      {arqs.length > 0 && (
+                        <div className="flex gap-1.5 shrink-0 flex-wrap">
+                          <a
+                            href={urlArquivo(d, arqs[0])}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center h-8 px-2.5 rounded-md border border-slate-300 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Printer className="w-3.5 h-3.5 mr-1" />
+                            Imprimir
+                          </a>
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              enviarWhatsapp(
+                                `doc-${d.id}`,
+                                urlArquivo(d, arqs[0]),
+                                arqs[0],
+                                `${TIPOS[d.kind] || 'Documento'}${d.competencia ? ' ' + m + '/' + a : ''} — ${d.title}`,
+                              )
+                            }
+                            disabled={enviando === `doc-${d.id}`}
+                            className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white"
+                          >
+                            {statusEnvio[`doc-${d.id}`] === 'enviado' ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5 mr-1" />
+                            )}
+                            WhatsApp
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                    {arqs.length > 1 && (
+                      <div className="mt-2 pt-2 border-t border-slate-100 space-y-1">
+                        {arqs.map((arquivo) => (
+                          <div
+                            key={arquivo}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="text-slate-600 truncate">{arquivo}</span>
+                            <div className="flex gap-1 shrink-0">
+                              <a
+                                href={urlArquivo(d, arquivo)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-emerald-700 font-semibold hover:underline"
+                              >
+                                abrir
+                              </a>
+                              <button
+                                onClick={() =>
+                                  enviarWhatsapp(
+                                    `doc-${d.id}-${arquivo}`,
+                                    urlArquivo(d, arquivo),
+                                    arquivo,
+                                    `${TIPOS[d.kind] || 'Documento'} — ${arquivo}`,
+                                  )
+                                }
+                                disabled={enviando === `doc-${d.id}-${arquivo}`}
+                                className="text-slate-600 font-semibold hover:text-emerald-700"
+                              >
+                                whatsapp
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

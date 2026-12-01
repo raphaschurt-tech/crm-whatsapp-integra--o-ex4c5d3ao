@@ -29,6 +29,7 @@ import {
   Clock,
   Bus,
   FolderOpen,
+  FileCheck2,
 } from 'lucide-react'
 import logoImg from '@/assets/logo-rpa-auto-parts-01-definitivo-correto-1d75c.png'
 import { useAuth } from '@/hooks/use-auth'
@@ -171,6 +172,12 @@ export default function Layout() {
                   label: 'Vale Transporte',
                   path: '/rh/vale-transporte',
                   icon: Bus,
+                },
+                {
+                  id: 'rh-recibos',
+                  label: 'Recibos',
+                  path: '/rh/recibos',
+                  icon: FileCheck2,
                 },
                 {
                   id: 'rh-recibo-vale',
