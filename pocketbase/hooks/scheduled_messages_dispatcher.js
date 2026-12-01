@@ -136,6 +136,23 @@ cronAdd('scheduled-messages-dispatcher', '*/5 * * * *', () => {
       continue
     }
 
+    // ⚠️ TRAVA DE TESTE (01/12): uma mensagem de teste foi para um CLIENTE real
+    // (55 83 9855-5000), que estava conversando sobre bucha de bandeja, e ficou
+    // como última mensagem da conversa dele. Teste só existe para o número do
+    // dono: qualquer coisa marcada como teste vai para outro número → BLOCA.
+    const ehTeste = String(msg.getString('kind') || '').indexOf('teste') === 0
+    const NUMERO_DO_DONO = '5511947518805'
+    if (ehTeste && phone !== NUMERO_DO_DONO) {
+      msg.set('status', 'erro')
+      msg.set('last_error', 'Teste bloqueado: destino diferente do numero do dono (' + phone + ')')
+      try {
+        $app.save(msg)
+      } catch (_) {}
+      erros++
+      console.log('[SCHED-MSG-TESTE-BLOQUEADO]', JSON.stringify({ id: msgId, phone: phone }))
+      continue
+    }
+
     // marca como enviando para o cron não pegar de novo
     msg.set('status', 'enviando')
     try {

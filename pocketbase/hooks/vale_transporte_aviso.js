@@ -182,14 +182,24 @@ onRecordAfterCreateSuccess((e) => {
       const ultimoDiaDoMes = new Date(Date.UTC(anoBr, mesBr, 0)).getUTCDate()
       const ehUltimoDia = diaBr === ultimoDiaDoMes
 
+      // ⚠️ CORRIGIDO 01/12: o "senão" era "daqui a 1 hora", e isso mandou a
+      // mensagem do vale para o Pedro às 03:00 da manhã de 01/12 — fora da
+      // regra dele ("paga no último dia do mês o vale do mês seguinte").
+      // O aviso SÓ pode sair no último dia do mês. Se o cálculo rodar em
+      // qualquer outro dia, o agendamento fica para o último dia do mês corrente.
       let alvoMs
       if (ehUltimoDia && horaBr < 9) {
-        // hoje mesmo, às 09:00
-        alvoMs = Date.UTC(anoBr, mesBr - 1, diaBr, 12, 0, 0) // 09:00 BRT = 12:00 UTC
-      } else {
-        // daqui a 1 hora
+        // hoje mesmo, às 09:00 BRT
+        alvoMs = Date.UTC(anoBr, mesBr - 1, diaBr, 12, 0, 0)
+      } else if (ehUltimoDia) {
+        // último dia, mas já passou das 9h: sai em 1 hora ainda hoje
         alvoMs = Date.now() + 60 * 60 * 1000
+      } else {
+        // qualquer outro dia: espera o ÚLTIMO DIA deste mês às 09:00 BRT
+        alvoMs = Date.UTC(anoBr, mesBr, ultimoDiaDoMes, 12, 0, 0)
       }
+      // nunca no passado, senão o disparo nunca vence
+      if (alvoMs < Date.now()) alvoMs = Date.now() + 60 * 60 * 1000
       quando = new Date(alvoMs).toISOString()
     } catch (eQ) {
       quando = new Date(Date.now() + 60 * 60 * 1000).toISOString()
