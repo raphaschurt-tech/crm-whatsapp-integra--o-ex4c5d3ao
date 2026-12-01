@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { searchProducts, deleteProduct } from '@/services/products'
 import { PrintLabelsModal } from '@/components/PrintLabelsModal'
+import { ProductCatalogGrid } from '@/components/Products/ProductCatalogGrid'
 import pb from '@/lib/pocketbase/client'
 import { syncStock, lookupStock } from '@/services/stock'
 import { Product } from '@/types/crm'
@@ -95,6 +96,26 @@ export default function ProductList() {
   // Seleção múltipla para impressão de etiquetas em lote
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([])
   const [printModalOpen, setPrintModalOpen] = useState(false)
+
+  // Visão do catálogo (pedido 01/12): ele prefere FOTO GRANDE + blocos curtos a
+  // tabela densa — "para mim que tenho dificuldade em gerir informação visual me
+  // ajuda muito". A escolha fica salva no navegador; o padrão é o catálogo.
+  const [visao, setVisao] = useState<'catalogo' | 'tabela'>(() => {
+    try {
+      const salvo = window.localStorage.getItem('crm_produtos_visao')
+      if (salvo === 'tabela' || salvo === 'catalogo') return salvo
+    } catch (_e) {
+      // sem localStorage: usa o padrão
+    }
+    return 'catalogo'
+  })
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('crm_produtos_visao', visao)
+    } catch (_e) {
+      // sem localStorage: a escolha vale só nesta sessão
+    }
+  }, [visao])
   const [productsToPrint, setProductsToPrint] = useState<Product[]>([])
 
   // Correção 5: loadData é estável (useCallback com deps de estado), e o useEffect
@@ -331,6 +352,36 @@ export default function ProductList() {
               Estoque baixo/em falta
             </Label>
           </div>
+
+          {/* Alternar catálogo (foto grande) / tabela (planilha) */}
+          <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+            <button
+              type="button"
+              onClick={() => setVisao('catalogo')}
+              className={
+                'px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors ' +
+                (visao === 'catalogo'
+                  ? 'bg-white text-emerald-700 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700')
+              }
+              title="Ver em catálogo, com foto grande"
+            >
+              Catálogo
+            </button>
+            <button
+              type="button"
+              onClick={() => setVisao('tabela')}
+              className={
+                'px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors ' +
+                (visao === 'tabela'
+                  ? 'bg-white text-emerald-700 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700')
+              }
+              title="Ver em tabela, tipo planilha"
+            >
+              Tabela
+            </button>
+          </div>
         </div>
       </div>
 
@@ -392,236 +443,256 @@ export default function ProductList() {
             </div>
           )}
 
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 text-xs uppercase font-semibold text-slate-500 border-b">
-                  <th className="p-4 w-10 text-center">
-                    <input
-                      type="checkbox"
-                      aria-label="Selecionar todos os produtos visíveis"
-                      checked={
-                        filtered.length > 0 &&
-                        filtered.every((p) => selectedProductIds.includes(p.id))
-                      }
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          const allFilteredIds = filtered.map((p) => p.id)
-                          setSelectedProductIds((prev) =>
-                            Array.from(new Set([...prev, ...allFilteredIds])),
-                          )
-                        } else {
-                          const currentFilteredSet = new Set(filtered.map((p) => p.id))
-                          setSelectedProductIds((prev) =>
-                            prev.filter((id) => !currentFilteredSet.has(id)),
-                          )
+          {visao === 'catalogo' ? (
+            <div className="p-4">
+              <ProductCatalogGrid
+                products={products}
+                selectedIds={selectedProductIds}
+                onToggleSelect={(id) =>
+                  setSelectedProductIds((prev) =>
+                    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+                  )
+                }
+              />
+            </div>
+          ) : (
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 text-xs uppercase font-semibold text-slate-500 border-b">
+                    <th className="p-4 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="Selecionar todos os produtos visíveis"
+                        checked={
+                          filtered.length > 0 &&
+                          filtered.every((p) => selectedProductIds.includes(p.id))
                         }
-                      }}
-                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer h-4 w-4"
-                    />
-                  </th>
-                  <th className="p-4 w-28">Foto</th>
-                  <th className="p-4">Produto / SKU</th>
-                  <th className="p-4">Naturezas</th>
-                  <th className="p-4">Preço</th>
-                  <th className="p-4">Custo</th>
-                  <th className="p-4">Estoque</th>
-                  <th className="p-4">Status</th>
-                  <th className="p-4 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filtered.map((p) => {
-                  const isChecked = selectedProductIds.includes(p.id)
-                  const isPur =
-                    p.is_purchased !== undefined
-                      ? Boolean(p.is_purchased)
-                      : p.product_type !== 'produzido'
-                  const isProd =
-                    p.is_produced !== undefined
-                      ? Boolean(p.is_produced)
-                      : p.product_type === 'produzido'
-                  const isComp = Boolean(p.is_component)
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            const allFilteredIds = filtered.map((p) => p.id)
+                            setSelectedProductIds((prev) =>
+                              Array.from(new Set([...prev, ...allFilteredIds])),
+                            )
+                          } else {
+                            const currentFilteredSet = new Set(filtered.map((p) => p.id))
+                            setSelectedProductIds((prev) =>
+                              prev.filter((id) => !currentFilteredSet.has(id)),
+                            )
+                          }
+                        }}
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer h-4 w-4"
+                      />
+                    </th>
+                    <th className="p-4 w-28">Foto</th>
+                    <th className="p-4">Produto / SKU</th>
+                    <th className="p-4">Naturezas</th>
+                    <th className="p-4">Preço</th>
+                    <th className="p-4">Custo</th>
+                    <th className="p-4">Estoque</th>
+                    <th className="p-4">Status</th>
+                    <th className="p-4 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filtered.map((p) => {
+                    const isChecked = selectedProductIds.includes(p.id)
+                    const isPur =
+                      p.is_purchased !== undefined
+                        ? Boolean(p.is_purchased)
+                        : p.product_type !== 'produzido'
+                    const isProd =
+                      p.is_produced !== undefined
+                        ? Boolean(p.is_produced)
+                        : p.product_type === 'produzido'
+                    const isComp = Boolean(p.is_component)
 
-                  return (
-                    <tr
-                      key={p.id}
-                      className={`hover:bg-slate-50/80 transition-colors ${
-                        isChecked ? 'bg-emerald-50/40' : ''
-                      }`}
-                    >
-                      <td className="p-4 text-center">
-                        <input
-                          type="checkbox"
-                          aria-label={`Selecionar produto ${p.name}`}
-                          checked={isChecked}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedProductIds((prev) => [...prev, p.id])
-                            } else {
-                              setSelectedProductIds((prev) => prev.filter((id) => id !== p.id))
-                            }
-                          }}
-                          className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer h-4 w-4"
-                        />
-                      </td>
-                      <td className="p-4">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/produtos/${p.id}`)}
-                          className="block h-[88px] w-[88px] overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
-                          title="Abrir produto"
-                        >
-                          {p.images && p.images.length > 0 ? (
-                            <img
-                              src={`${pb.baseUrl}/api/files/products/${p.id}/${p.images[0]}?thumb=400x400`}
-                              alt={p.name}
-                              className="h-full w-full object-cover"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <span className="flex h-full w-full items-center justify-center text-[10px] text-slate-300">
-                              —
-                            </span>
-                          )}
-                        </button>
-                      </td>
-                      <td className="p-4">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/produtos/${p.id}`)}
-                          className="text-left group cursor-pointer block max-w-md"
-                        >
-                          <p className="font-bold text-slate-900 group-hover:text-emerald-700 transition-colors leading-snug">
-                            {p.name}
-                            {p.brand && (
-                              <span className="ml-1.5 text-xs font-normal text-slate-500">
-                                ({p.brand})
+                    return (
+                      <tr
+                        key={p.id}
+                        className={`hover:bg-slate-50/80 transition-colors ${
+                          isChecked ? 'bg-emerald-50/40' : ''
+                        }`}
+                      >
+                        <td className="p-4 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`Selecionar produto ${p.name}`}
+                            checked={isChecked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedProductIds((prev) => [...prev, p.id])
+                              } else {
+                                setSelectedProductIds((prev) => prev.filter((id) => id !== p.id))
+                              }
+                            }}
+                            className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer h-4 w-4"
+                          />
+                        </td>
+                        <td className="p-4">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/produtos/${p.id}`)}
+                            className="block h-[88px] w-[88px] overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+                            title="Abrir produto"
+                          >
+                            {p.images && p.images.length > 0 ? (
+                              <img
+                                src={`${pb.baseUrl}/api/files/products/${p.id}/${p.images[0]}?thumb=400x400`}
+                                alt={p.name}
+                                className="h-full w-full object-cover"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <span className="flex h-full w-full items-center justify-center text-[10px] text-slate-300">
+                                —
                               </span>
                             )}
-                          </p>
+                          </button>
+                        </td>
+                        <td className="p-4">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/produtos/${p.id}`)}
+                            className="text-left group cursor-pointer block max-w-md"
+                          >
+                            <p className="font-bold text-slate-900 group-hover:text-emerald-700 transition-colors leading-snug">
+                              {p.name}
+                              {p.brand && (
+                                <span className="ml-1.5 text-xs font-normal text-slate-500">
+                                  ({p.brand})
+                                </span>
+                              )}
+                            </p>
 
-                          <div className="flex items-center gap-1.5 flex-wrap text-xs text-slate-500 font-mono mt-0.5">
-                            <span className="text-slate-400">SKU: {p.sku}</span>
-                            {p.reduced_code && (
-                              <span className="text-slate-500 font-normal">
-                                · Red: {p.reduced_code}
-                              </span>
+                            <div className="flex items-center gap-1.5 flex-wrap text-xs text-slate-500 font-mono mt-0.5">
+                              <span className="text-slate-400">SKU: {p.sku}</span>
+                              {p.reduced_code && (
+                                <span className="text-slate-500 font-normal">
+                                  · Red: {p.reduced_code}
+                                </span>
+                              )}
+                              {p.barcode && (
+                                <span className="text-slate-500 font-normal">
+                                  · EAN: {p.barcode}
+                                </span>
+                              )}
+                            </div>
+
+                            {formatProductLocation(p) && (
+                              <div className="flex items-center gap-1 text-[11px] text-slate-600 font-medium mt-0.5">
+                                <span>📍</span>
+                                <span className="text-slate-700">{formatProductLocation(p)}</span>
+                              </div>
                             )}
-                            {p.barcode && (
-                              <span className="text-slate-500 font-normal">· EAN: {p.barcode}</span>
+
+                            {p.supplier && (
+                              <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                                {p.supplier}
+                              </p>
+                            )}
+                          </button>
+                        </td>
+                        <td className="p-4">
+                          <div className="flex flex-wrap gap-1 max-w-[210px]">
+                            {isPur && (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] py-0 px-1.5 bg-emerald-50 text-emerald-800 border-emerald-200 flex items-center gap-1 font-semibold"
+                                title="Comprado: pode gerar ordem de compra"
+                              >
+                                <ShoppingCart className="h-3 w-3" /> Comprado
+                              </Badge>
+                            )}
+                            {isProd && (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] py-0 px-1.5 bg-purple-50 text-purple-800 border-purple-200 flex items-center gap-1 font-semibold"
+                                title="Produzido: fabricado internamente com composição"
+                              >
+                                <Factory className="h-3 w-3" /> Produzido
+                              </Badge>
+                            )}
+                            {isComp && (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] py-0 px-1.5 bg-blue-50 text-blue-800 border-blue-200 flex items-center gap-1 font-semibold"
+                                title="Composto (insumo): pode ser insumo em famílias de produtos fabricados"
+                              >
+                                <Boxes className="h-3 w-3" /> Insumo
+                              </Badge>
+                            )}
+                            {!isPur && !isProd && !isComp && (
+                              <span className="text-xs text-slate-400 italic">
+                                Sem classificação
+                              </span>
                             )}
                           </div>
-
-                          {formatProductLocation(p) && (
-                            <div className="flex items-center gap-1 text-[11px] text-slate-600 font-medium mt-0.5">
-                              <span>📍</span>
-                              <span className="text-slate-700">{formatProductLocation(p)}</span>
-                            </div>
+                        </td>
+                        <td className="p-4 font-semibold text-slate-900">
+                          {!p.stock_quantity || p.stock_quantity <= 0 ? (
+                            <span className="text-amber-700 font-semibold text-xs italic bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                              Sob consulta
+                            </span>
+                          ) : (
+                            formatCurrency(p.price || 0)
                           )}
-
-                          {p.supplier && (
-                            <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                              {p.supplier}
-                            </p>
-                          )}
-                        </button>
-                      </td>
-                      <td className="p-4">
-                        <div className="flex flex-wrap gap-1 max-w-[210px]">
-                          {isPur && (
-                            <Badge
-                              variant="outline"
-                              className="text-[10px] py-0 px-1.5 bg-emerald-50 text-emerald-800 border-emerald-200 flex items-center gap-1 font-semibold"
-                              title="Comprado: pode gerar ordem de compra"
-                            >
-                              <ShoppingCart className="h-3 w-3" /> Comprado
-                            </Badge>
-                          )}
-                          {isProd && (
-                            <Badge
-                              variant="outline"
-                              className="text-[10px] py-0 px-1.5 bg-purple-50 text-purple-800 border-purple-200 flex items-center gap-1 font-semibold"
-                              title="Produzido: fabricado internamente com composição"
-                            >
-                              <Factory className="h-3 w-3" /> Produzido
-                            </Badge>
-                          )}
-                          {isComp && (
-                            <Badge
-                              variant="outline"
-                              className="text-[10px] py-0 px-1.5 bg-blue-50 text-blue-800 border-blue-200 flex items-center gap-1 font-semibold"
-                              title="Composto (insumo): pode ser insumo em famílias de produtos fabricados"
-                            >
-                              <Boxes className="h-3 w-3" /> Insumo
-                            </Badge>
-                          )}
-                          {!isPur && !isProd && !isComp && (
-                            <span className="text-xs text-slate-400 italic">Sem classificação</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="p-4 font-semibold text-slate-900">
-                        {!p.stock_quantity || p.stock_quantity <= 0 ? (
-                          <span className="text-amber-700 font-semibold text-xs italic bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                            Sob consulta
-                          </span>
-                        ) : (
-                          formatCurrency(p.price || 0)
-                        )}
-                      </td>
-                      <td className="p-4 text-xs font-semibold text-slate-600">
-                        {p.cost ? formatCurrency(p.cost || 0) : '—'}
-                      </td>
-                      <td className="p-4 font-bold text-slate-800">{p.stock_quantity || 0} un.</td>
-                      <td className="p-4">
-                        {getStockBadge(p.stock_quantity || 0, p.min_stock || 0)}
-                      </td>
-                      <td className="p-4 text-right space-x-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setProductsToPrint([p])
-                            setPrintModalOpen(true)
-                          }}
-                          className="text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
-                          title="Imprimir Etiqueta Térmica deste produto"
-                        >
-                          <Printer className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleOpenLookup(p)}
-                          title="Consultar API Externa"
-                        >
-                          <RefreshCw className="h-4 w-4 text-emerald-600" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => navigate(`/produtos/${p.id}/editar`)}
-                          title="Editar Produto"
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => promptDelete(p)}
-                          className="text-red-500 hover:text-red-700"
-                          title="Excluir Produto"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                        <td className="p-4 text-xs font-semibold text-slate-600">
+                          {p.cost ? formatCurrency(p.cost || 0) : '—'}
+                        </td>
+                        <td className="p-4 font-bold text-slate-800">
+                          {p.stock_quantity || 0} un.
+                        </td>
+                        <td className="p-4">
+                          {getStockBadge(p.stock_quantity || 0, p.min_stock || 0)}
+                        </td>
+                        <td className="p-4 text-right space-x-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setProductsToPrint([p])
+                              setPrintModalOpen(true)
+                            }}
+                            className="text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
+                            title="Imprimir Etiqueta Térmica deste produto"
+                          >
+                            <Printer className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleOpenLookup(p)}
+                            title="Consultar API Externa"
+                          >
+                            <RefreshCw className="h-4 w-4 text-emerald-600" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => navigate(`/produtos/${p.id}/editar`)}
+                            title="Editar Produto"
+                          >
+                            <Edit className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => promptDelete(p)}
+                            className="text-red-500 hover:text-red-700"
+                            title="Excluir Produto"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {/* Correção 5: rodapé de paginação — Página X de Y — N itens */}
           {!loading && !loadError && totalItems > 0 && (
