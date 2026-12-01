@@ -36,6 +36,35 @@ onRecordAfterCreateSuccess((e) => {
     const competencia = String(rec.getString('recurring_competence') || '')
     if (!competencia) return e.next()
 
+    // ⚠️ CUIDADO COM DOIS "MESES" DIFERENTES (corrigido 30/11):
+    // `recurring_competence` é o mês do PAGAMENTO (o fechamento) — é ele que
+    // impede gerar duas vezes no mesmo fechamento.
+    // O mês a que o DINHEIRO se refere está no fim da descrição, porque paga-se
+    // no fim do mês o vale do mês seguinte. A mensagem para quem paga tem de
+    // dizer o mês do dinheiro; antes ela dizia o do pagamento e ia sair
+    // "referentes a 12/2026" com os valores de janeiro/2027 dentro.
+    let mesDoDinheiro = ''
+    try {
+      const achado = descricao.match(/(\d{4})-(\d{2})\s*$/)
+      if (achado) mesDoDinheiro = achado[1] + '-' + achado[2]
+    } catch (_) {
+      mesDoDinheiro = ''
+    }
+    if (!mesDoDinheiro) {
+      const partes = competencia.split('-')
+      if (partes.length === 2) {
+        let anoD = Number(partes[0])
+        let mesD = Number(partes[1]) + 1
+        if (mesD > 12) {
+          mesD = 1
+          anoD = anoD + 1
+        }
+        mesDoDinheiro = anoD + '-' + String(mesD).padStart(2, '0')
+      } else {
+        mesDoDinheiro = competencia
+      }
+    }
+
     // ---------- para quem mandar ----------
     let telefoneDestino = ''
     let nomeDestino = ''
@@ -60,7 +89,7 @@ onRecordAfterCreateSuccess((e) => {
 
     // ---------- a mensagem já foi agendada para esta competência? ----------
     // O kind carrega a competência: vale_transporte:2027-01
-    const marcador = 'vale_transporte:' + competencia
+    const marcador = 'vale_transporte:' + mesDoDinheiro
     try {
       const jaExiste = $app.findFirstRecordByFilter(
         'scheduled_messages',
@@ -68,7 +97,7 @@ onRecordAfterCreateSuccess((e) => {
         { k: marcador },
       )
       if (jaExiste) {
-        console.log('[VALE-AVISO] já agendado para ' + competencia)
+        console.log('[VALE-AVISO] já agendado para ' + mesDoDinheiro)
         return e.next()
       }
     } catch (_) {
@@ -86,6 +115,8 @@ onRecordAfterCreateSuccess((e) => {
         0,
         { c: competencia },
       )
+      // competencia aqui é a do PAGAMENTO: é assim que os 3 lançamentos do
+      // fechamento ficam juntos na mesma mensagem.
     } catch (err) {
       console.log('[VALE-AVISO-ERR] ' + String(err).slice(0, 150))
       return e.next()
@@ -104,14 +135,14 @@ onRecordAfterCreateSuccess((e) => {
         .replace(/vale transporte/i, '')
         .replace(/-/g, ' ')
         .trim()
-      nome = nome.replace(competencia, '').trim()
+      nome = nome.replace(competencia, '').replace(mesDoDinheiro, '').trim()
       if (!nome) nome = 'Funcionário'
       linhas += '*' + nome + '* — R$ ' + valor.toFixed(2).replace('.', ',') + '\n'
     }
 
     if (!linhas) return e.next()
 
-    const competenciaBonita = competencia // já vem AAAA-MM
+    const competenciaBonita = mesDoDinheiro // já vem AAAA-MM
     const mes = competenciaBonita.slice(5)
     const ano = competenciaBonita.slice(0, 4)
 
@@ -128,10 +159,35 @@ onRecordAfterCreateSuccess((e) => {
       total.toFixed(2).replace('.', ',') +
       '*\n\nQualquer dúvida, é só chamar. Obrigado!'
 
-    // ---------- agenda para hoje, daqui a 1 hora ----------
-    const quando = new Date(Date.now() - 3 * 3600 * 1000 + 60 * 60 * 1000)
-      .toISOString()
-      .replace('Z', '-03:00')
+    // ---------- quando sai ----------
+    // ANTES: "daqui a 1 hora" a partir da execução do cron, que roda às 03:00 de
+    // Brasília — ou seja, ia acordar o Pedro às 04:00. Agora o aviso sai no
+    // ÚLTIMO DIA do mês às 09:00 de Brasília, que é quando o pagamento é feito.
+    // Se o cálculo rodar depois desse horário, sai 1 hora depois de ficar pronto
+    // (nunca no passado, senão o disparo nunca vence).
+    let quando = ''
+    try {
+      const agoraBr = new Date(Date.now() - 3 * 3600 * 1000)
+      const anoBr = agoraBr.getUTCFullYear()
+      const mesBr = agoraBr.getUTCMonth() + 1
+      const diaBr = agoraBr.getUTCDate()
+      const horaBr = agoraBr.getUTCHours()
+
+      const ultimoDiaDoMes = new Date(Date.UTC(anoBr, mesBr, 0)).getUTCDate()
+      const ehUltimoDia = diaBr === ultimoDiaDoMes
+
+      let alvoMs
+      if (ehUltimoDia && horaBr < 9) {
+        // hoje mesmo, às 09:00
+        alvoMs = Date.UTC(anoBr, mesBr - 1, diaBr, 12, 0, 0) // 09:00 BRT = 12:00 UTC
+      } else {
+        // daqui a 1 hora
+        alvoMs = Date.now() + 60 * 60 * 1000
+      }
+      quando = new Date(alvoMs).toISOString()
+    } catch (eQ) {
+      quando = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+    }
 
     try {
       const col = $app.findCollectionByNameOrId('scheduled_messages')
@@ -151,7 +207,13 @@ onRecordAfterCreateSuccess((e) => {
 
       console.log(
         '[VALE-AVISO-AGENDADO]',
-        JSON.stringify({ competencia: competencia, total: total, destino: nomeDestino }),
+        JSON.stringify({
+          competenciaPagamento: competencia,
+          competenciaDoDinheiro: mesDoDinheiro,
+          total: total,
+          destino: nomeDestino,
+          enviaEm: quando,
+        }),
       )
     } catch (errSched) {
       console.log('[VALE-AVISO-ERR-AGENDAR] ' + String(errSched).slice(0, 200))
