@@ -744,7 +744,7 @@ export default function RHRecibosPage() {
                                     `doc-${d.id}-${arquivo}`,
                                     urlArquivo(d, arquivo),
                                     nomeParaEnvio(arquivo, idx, d.file_names),
-                                    `${TIPOS[d.kind] || 'Documento'} — ${d.title} (${ordem + 1})`,
+                                    `${TIPOS[d.kind] || 'Documento'} — ${d.title} (${idx + 1})`,
                                   )
                                 }
                                 disabled={enviando === `doc-${d.id}-${arquivo}`}
