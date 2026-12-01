@@ -1,0 +1,287 @@
+// RH — arquiva os documentos da contabilidade que chegam por e-mail.
+//
+// PEDIDO (30/11): "quando a contabilidade enviar os recibos de adiantamento e
+// pagamento e décimo terceiro etc, no e-mail já lançar e imprimir, pode ficar no
+// RH"
+//
+// POR QUE UM ARQUIVO SEPARADO: o `nfe_email_inbox.js` tem 4.500 linhas e cuida
+// de NOTA FISCAL, com regra de XML, chave de acesso e fila de conferência. Folha
+// de pagamento não tem nada disso. Misturar faria uma mudança pequena virar
+// risco num arquivo que já funciona — e no JSVM do Skip Cloud os callbacks não
+// compartilham estado de qualquer jeito (globalThis não funciona, descoberto em
+// 15/11).
+//
+// O QUE ELE FAZ
+//   A cada 10 minutos, busca no Gmail os e-mails da contabilidade, pega os PDFs
+//   anexados e guarda em `rh_documentos`, com o tipo e a competência lidos do
+//   assunto. O arquivo passa a existir no CRM, imprimível, em vez de ser jogado
+//   fora como acontece hoje.
+//
+// SOBRE "IMPRIMIR": o CRM deixa o PDF pronto e com botão de imprimir. Um site
+// não manda para a impressora sem alguém confirmar — proteção do navegador.
+
+cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
+  function bIso() {
+    try {
+      return new Date(Date.now() - 3 * 3600 * 1000).toISOString().replace('Z', '-03:00')
+    } catch (_) {
+      return new Date().toISOString()
+    }
+  }
+
+  // base64 -> bytes
+  function b64ToBytes(b64) {
+    try {
+      const limpo = String(b64 || '')
+        .replace(/^data:[^;]+;base64,/, '')
+        .replace(/\s/g, '')
+      const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+      const out = []
+      let buffer = 0
+      let bits = 0
+      for (let i = 0; i < limpo.length; i++) {
+        const ch = limpo.charAt(i)
+        if (ch === '=') break
+        const idx = chars.indexOf(ch)
+        if (idx === -1) continue
+        buffer = (buffer << 6) | idx
+        bits += 6
+        if (bits >= 8) {
+          bits -= 8
+          out.push((buffer >> bits) & 0xff)
+        }
+      }
+      return new Uint8Array(out)
+    } catch (e) {
+      console.log('[RH-DOC-B64-ERR]', String(e).slice(0, 120))
+      return null
+    }
+  }
+
+  // "RPA - FOLHA DE ADIANTAMENTO 10.2026." -> { kind, competencia, employee }
+  function classificar(assunto) {
+    const s = String(assunto || '').toUpperCase()
+    let kind = 'outro'
+    if (s.indexOf('ADIANTAMENTO') !== -1) kind = 'adiantamento'
+    else if (s.indexOf('13') !== -1 || s.indexOf('DECIMO') !== -1 || s.indexOf('DÉCIMO') !== -1)
+      kind = 'decimo_terceiro'
+    else if (s.indexOf('FERIAS') !== -1 || s.indexOf('FÉRIAS') !== -1) kind = 'ferias'
+    else if (s.indexOf('PAGAMENTO') !== -1) kind = 'pagamento'
+    else if (s.indexOf('ENCARGO') !== -1 || s.indexOf('FGTS') !== -1 || s.indexOf('INSS') !== -1)
+      kind = 'encargos'
+    else if (s.indexOf('GUIA') !== -1 || s.indexOf('ISS') !== -1 || s.indexOf('SIMPLES') !== -1)
+      kind = 'guia'
+    else if (s.indexOf('FOLHA') !== -1) kind = 'folha'
+
+    // competência: 10.2026 / 10/2026 / 2026-10
+    let competencia = ''
+    let m = s.match(/(\d{2})[.\/](\d{4})/)
+    if (m) competencia = m[2] + '-' + m[1]
+    if (!competencia) {
+      m = s.match(/(\d{4})[.\/-](\d{2})/)
+      if (m) competencia = m[1] + '-' + m[2]
+    }
+
+    // nomes citados quando o assunto lista funcionários
+    let employee = ''
+    const idx = s.indexOf('FÉRIAS')
+    const idx2 = s.indexOf('FERIAS')
+    const pos = idx !== -1 ? idx : idx2
+    if (pos !== -1) {
+      employee = String(assunto || '')
+        .slice(pos)
+        .replace(/F[ÉE]RIAS/i, '')
+        .replace(/[.,;]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 200)
+    }
+
+    return { kind: kind, competencia: competencia, employee: employee }
+  }
+
+  let encontrados = 0
+  let arquivados = 0
+  let semAnexo = 0
+
+  try {
+    if (!$connectors || typeof $connectors.executeAsOwner !== 'function') {
+      console.log('[RH-DOC-SKIP] conector Gmail indisponivel')
+      return
+    }
+
+    // Contabilidade: Genese (rh@genesecontabil.com.br) e o financeiro da RPA.
+    let res = null
+    try {
+      res = $connectors.executeAsOwner('GMAIL_FETCH_EMAILS', {
+        query:
+          'has:attachment filename:pdf (from:genesecontabil.com.br OR from:financeirorpa159@gmail.com)',
+        max_results: 25,
+        include_payload: true,
+        verbose: true,
+      })
+    } catch (eF) {
+      console.log('[RH-DOC-FETCH-ERR]', String(eF).slice(0, 160))
+      return
+    }
+
+    let mensagens = []
+    const raw = (res && res.data) || {}
+    if (Array.isArray(raw)) mensagens = raw
+    else if (Array.isArray(raw.messages)) mensagens = raw.messages
+    else if (Array.isArray(raw.emails)) mensagens = raw.emails
+    else if (raw.data && Array.isArray(raw.data.messages)) mensagens = raw.data.messages
+
+    encontrados = mensagens.length
+
+    for (let i = 0; i < mensagens.length; i++) {
+      const msg = mensagens[i]
+      const msgId =
+        msg.id || msg.message_id || msg.messageId || (msg.payload && msg.payload.messageId) || ''
+      if (!msgId) continue
+
+      // já arquivado? o índice único também protege, mas aqui evita trabalho
+      let jaTem = false
+      try {
+        $app.findFirstRecordByFilter('rh_documentos', 'gmail_message_id = {:m}', { m: msgId })
+        jaTem = true
+      } catch (_) {
+        jaTem = false
+      }
+      if (jaTem) continue
+
+      // cabeçalhos
+      let senderEmail = ''
+      let senderName = ''
+      let subject = ''
+      let emailDate = ''
+      if (msg.payload && Array.isArray(msg.payload.headers)) {
+        for (let h = 0; h < msg.payload.headers.length; h++) {
+          const nome = (msg.payload.headers[h].name || '').toLowerCase()
+          const val = msg.payload.headers[h].value || ''
+          if (nome === 'from') {
+            const mm = val.match(/<([^>]+)>/)
+            senderEmail = mm ? mm[1].toLowerCase().trim() : val.toLowerCase().trim()
+            senderName = val
+              .replace(/<[^>]+>/, '')
+              .replace(/["']/g, '')
+              .trim()
+          } else if (nome === 'subject') subject = val
+          else if (nome === 'date') emailDate = val
+        }
+      } else {
+        senderEmail = String(msg.sender || msg.from || '').toLowerCase()
+        senderName = String(msg.sender_name || '')
+        subject = String(msg.subject || '')
+        emailDate = String(msg.date || '')
+      }
+
+      // acha os PDFs
+      const anexos = []
+      function procurar(parts) {
+        if (!Array.isArray(parts)) return
+        for (let p = 0; p < parts.length; p++) {
+          const part = parts[p]
+          if (!part || typeof part !== 'object') continue
+          if (Array.isArray(part.parts)) procurar(part.parts)
+          const nome = String(part.filename || part.file_name || '')
+          const mime = String(part.mimeType || part.mime_type || '').toLowerCase()
+          const ehPdf = nome.toLowerCase().endsWith('.pdf') || mime.indexOf('pdf') !== -1
+          if (!ehPdf) continue
+          const body = part.body || {}
+          if (body.data && typeof body.data === 'string') {
+            const bytes = b64ToBytes(body.data)
+            if (bytes && bytes.length > 0)
+              anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
+          } else if (body.attachmentId || part.attachment_id || part.attachmentId) {
+            const attId = body.attachmentId || part.attachment_id || part.attachmentId
+            try {
+              const att = $connectors.executeAsOwner('GMAIL_GET_ATTACHMENT', {
+                message_id: msgId,
+                attachment_id: attId,
+                file_name: nome || 'documento.pdf',
+              })
+              if (att && att.successful && att.data) {
+                let b64 = ''
+                if (typeof att.data === 'string') b64 = att.data
+                else {
+                  const f = att.data.file || {}
+                  b64 = att.data.data || att.data.content || f.data || ''
+                }
+                if (b64) {
+                  const bytes = b64ToBytes(b64)
+                  if (bytes && bytes.length > 0)
+                    anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
+                }
+              }
+            } catch (eA) {
+              console.log('[RH-DOC-ATT-ERR]', String(eA).slice(0, 140))
+            }
+          }
+        }
+      }
+
+      if (msg.payload) procurar(msg.payload.parts)
+
+      const info = classificar(subject)
+
+      // grava o registro, com ou sem anexo (sem anexo também é informação:
+      // mostra que a contabilidade mandou e-mail sem arquivo)
+      try {
+        const col = $app.findCollectionByNameOrId('rh_documentos')
+        const rec = new Record(col)
+        rec.set('title', String(subject || '(sem assunto)').slice(0, 300))
+        rec.set('kind', info.kind)
+        rec.set('competencia', info.competencia)
+        rec.set('employee_names', info.employee)
+        rec.set('gmail_message_id', msgId)
+        rec.set('sender_email', senderEmail)
+        rec.set('sender_name', senderName)
+        rec.set('subject', String(subject || '').slice(0, 500))
+        rec.set('email_date', emailDate)
+        rec.set('status', anexos.length > 0 ? 'arquivado' : 'sem_anexo')
+
+        if (anexos.length > 0) {
+          const arquivos = []
+          for (let a = 0; a < anexos.length; a++) {
+            try {
+              arquivos.push($filesystem.fileFromBytes(anexos[a].bytes, anexos[a].nome))
+            } catch (eFile) {
+              console.log('[RH-DOC-FILE-ERR]', String(eFile).slice(0, 140))
+            }
+          }
+          if (arquivos.length > 0) rec.set('files', arquivos)
+        }
+
+        $app.save(rec)
+        if (anexos.length > 0) arquivados++
+        else semAnexo++
+
+        console.log(
+          '[RH-DOC-ARQUIVADO]',
+          JSON.stringify({
+            assunto: String(subject || '').slice(0, 80),
+            tipo: info.kind,
+            competencia: info.competencia,
+            pdfs: anexos.length,
+            de: senderEmail,
+          }),
+        )
+      } catch (eSave) {
+        console.log('[RH-DOC-SAVE-ERR]', String(eSave).slice(0, 180))
+      }
+    }
+
+    console.log(
+      '[RH-DOC-FINISH]',
+      JSON.stringify({
+        horarioBrasilia: bIso(),
+        encontrados: encontrados,
+        arquivados: arquivados,
+        semAnexo: semAnexo,
+      }),
+    )
+  } catch (eGeral) {
+    console.log('[RH-DOC-ERR]', String(eGeral).slice(0, 200))
+  }
+})
