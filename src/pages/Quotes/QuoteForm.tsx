@@ -207,6 +207,12 @@ export default function QuoteForm() {
   // é desmontado e, ao voltar, os produtos sumiam. Agora cada mudança vai para
   // o estado da aba (TabsContext, já persistido em sessionStorage) e é
   // restaurada ao montar. Só orçamento NOVO: em edição os dados vêm do banco.
+  // ⚠️ ARMADILHA (01/12): `setTabState` NÃO pode entrar nas dependências deste
+  // efeito. Ele atualiza o estado da aba -> a aba muda -> o contexto re-renderiza
+  // -> `setTabState` ganha nova identidade -> efeito roda de novo -> grava ->
+  // loop infinito. O resultado era a tela TRAVADA: o endereço mudava mas nada
+  // renderizava, e nenhuma outra aba abria. Por isso o efeito depende só dos
+  // dados. A gravação é barata e compara o conteúdo antes de escrever de novo.
   useEffect(() => {
     if (id) return
     if (loading) return
@@ -218,6 +224,16 @@ export default function QuoteForm() {
       Boolean(notes) ||
       Number(discount) > 0
     if (!temConteudo) return
+    const atual = tabState.quoteDraft
+    if (
+      atual &&
+      JSON.stringify(atual.items) === JSON.stringify(items) &&
+      (atual.customer || '') === (selectedCustomer || '') &&
+      Number(atual.discount || 0) === Number(discount || 0) &&
+      (atual.notes || '') === (notes || '')
+    ) {
+      return
+    }
     setTabState({
       quoteDraft: {
         customer: selectedCustomer,
@@ -226,7 +242,7 @@ export default function QuoteForm() {
         notes,
       },
     })
-  }, [items, selectedCustomer, discount, notes, loading, id, setTabState])
+  }, [items, selectedCustomer, discount, notes, loading, id])
 
   const handleCustomerChange = (val: string) => {
     setSelectedCustomer(val)

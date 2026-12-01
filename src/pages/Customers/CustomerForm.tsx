@@ -131,6 +131,10 @@ export default function CustomerForm() {
     setDraftLoaded(true)
   }, [id])
 
+  // ⚠️ ARMADILHA (01/12): nada de `setTabState` nas dependências. Gravar atualiza
+  // a aba, o contexto re-renderiza, a função mudaria de identidade e o efeito
+  // rodaria de novo: loop infinito que travava a tela. Identidade estável já é
+  // garantida pelo hook; aqui o efeito depende só dos campos.
   useEffect(() => {
     if (id) return
     if (!draftLoaded) return
