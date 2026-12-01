@@ -171,6 +171,12 @@ export default function Layout() {
                   path: '/rh/vale-transporte',
                   icon: Bus,
                 },
+                {
+                  id: 'rh-recibo-vale',
+                  label: 'Recibo do Vale',
+                  path: '/rh/recibo-vale',
+                  icon: FileText,
+                },
               ],
             },
           ]

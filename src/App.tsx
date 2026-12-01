@@ -23,6 +23,7 @@ import AtendimentoMetricasPage from './pages/WhatsApp/AtendimentoMetricasPage'
 import MensagensProgramadasPage from './pages/WhatsApp/MensagensProgramadasPage'
 import RHFuncionariosPage from './pages/RH/RHFuncionariosPage'
 import RHValeTransportePage from './pages/RH/RHValeTransportePage'
+import RHReciboValePage from './pages/RH/RHReciboValePage'
 import UserList from './pages/Users/UserList'
 import SettingsPage from './pages/Settings/SettingsPage'
 import PaymentPage from './pages/Payment/PaymentPage'
@@ -160,6 +161,14 @@ export function App() {
                   element={
                     <ProtectedRoute adminOnly>
                       <RHValeTransportePage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="rh/recibo-vale"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <RHReciboValePage />
                     </ProtectedRoute>
                   }
                 />
