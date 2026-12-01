@@ -66,9 +66,47 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
     try {
       const porDiaUtil = Boolean(tmpl.getBool('business_days_only'))
       if (porDiaUtil) {
+        // FERIADOS (corrigido 30/11): antes o cálculo só olhava o campo
+        // `holidays` digitado à mão em cada modelo — então "dia útil" era só
+        // "não é sábado nem domingo", e todo feriado tinha de ser lembrado por
+        // alguém. Agora ele lê a coleção `holidays`, que é o calendário de São
+        // Paulo capital, e o campo do modelo continua valendo por cima (para a
+        // exceção de um funcionário específico).
         function feriadosDoModelo() {
-          const raw = String(tmpl.getString('holidays') || '')
           const lista = {}
+
+          // 1) calendário da coleção: nacional + municipal de São Paulo/SP.
+          //    Estadual de SP não existe (o estado não tem feriado próprio).
+          try {
+            const registros = $app.findRecordsByFilter(
+              'holidays',
+              'is_working_day != true',
+              'date',
+              500,
+              0,
+            )
+            for (let h = 0; h < registros.length; h++) {
+              const r = registros[h]
+              const escopo = String(r.getString('scope') || 'nacional')
+              const cidade = String(r.getString('city') || '').toLowerCase()
+              const uf = String(r.getString('state') || '').toLowerCase()
+              let vale = false
+              if (escopo === 'nacional') vale = true
+              else if (escopo === 'municipal') {
+                vale = cidade.indexOf('são paulo') !== -1 || cidade.indexOf('sao paulo') !== -1
+              } else if (escopo === 'estadual') {
+                vale = uf === 'sp'
+              }
+              if (!vale) continue
+              const d = String(r.getString('date') || '')
+              if (d) lista[d] = true
+            }
+          } catch (eCal) {
+            console.log('[FIN-VALE-CALENDARIO-ERR]', String(eCal).slice(0, 150))
+          }
+
+          // 2) exceções digitadas no próprio modelo (vêm por cima)
+          const raw = String(tmpl.getString('holidays') || '')
           const partes = raw.split(';')
           for (let h = 0; h < partes.length; h++) {
             const p = partes[h].trim()
@@ -112,6 +150,16 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
         const ultimoDia = new Date(Date.UTC(year, brDate.getUTCMonth() + 1, 0)).getUTCDate()
         vencimentoCalculado = ymd(year, brDate.getUTCMonth() + 1, ultimoDia)
 
+        // quais feriados realmente caíram dentro da janela contada (prova no log)
+        const feriadosAplicados = []
+        for (const dataFeriado in feriados) {
+          const partesData = dataFeriado.split('-')
+          if (partesData.length !== 3) continue
+          if (Number(partesData[0]) !== alvoAno) continue
+          if (Number(partesData[1]) !== alvoMes) continue
+          feriadosAplicados.push(dataFeriado)
+        }
+
         console.log(
           '[FIN-VALE-TRANSPORTE]',
           JSON.stringify({
@@ -120,6 +168,9 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
             valorDiario: tmpl.getFloat('daily_rate') || 0,
             total: valorCalculado,
             vencimento: vencimentoCalculado,
+            inicio: inicioDia,
+            fim: diaFinal,
+            feriadosNaJanela: feriadosAplicados,
           }),
         )
       }
