@@ -143,9 +143,10 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
       if (!msgId) continue
 
       // já arquivado? o índice único também protege, mas aqui evita trabalho.
-      // EXCEÇÃO: registro 'sem_anexo' é reprocessado, porque a primeira versão
-      // deste hook não sabia ler o `attachmentList` e gravou 25 e-mails sem
-      // arquivo nenhum. Sem isso eles ficariam vazios para sempre.
+      // REPROCESSAMENTO: qualquer registro existente é refeito, porque os
+      // arquivos gravados até 01/12 estão INVÁLIDOS (HTML de login do Google com
+      // nome .pdf, por causa do link errado). Os bytes ficam no `files`, então a
+      // única forma de consertar é baixar de novo.
       let existente = null
       try {
         existente = $app.findFirstRecordByFilter('rh_documentos', 'gmail_message_id = {:m}', {
@@ -153,12 +154,6 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
         })
       } catch (_) {
         existente = null
-      }
-      if (existente) {
-        const st = String(existente.getString('status') || '')
-        const temArquivo = Boolean(existente.getString('files'))
-        if (st !== 'sem_anexo' && temArquivo) continue
-        // veio sem anexo da última vez: tenta de novo (o código mudou)
       }
 
       // cabeçalhos
@@ -235,14 +230,13 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
               if (!jaTem) {
                 const dados = att.data || {}
                 const objFile = dados.file || {}
-                const urlBaixar =
-                  dados.display_url ||
-                  dados.url ||
-                  dados.download_url ||
-                  objFile.url ||
-                  objFile.s3url ||
-                  objFile.download_url ||
-                  ''
+                // ⚠️ CORRIGIDO 01/12: o link do ARQUIVO é `file.s3url`.
+                // `display_url` é só o endereço da mensagem no Gmail
+                // (mail.google.com/mail/u/0/#all/...) — baixar ele devolve a
+                // página de login do Google. Foi isso que gravou 67 arquivos de
+                // ~945 KB de HTML com nome .pdf, e eu disse que estava
+                // funcionando sem conferir o conteúdo.
+                const urlBaixar = objFile.s3url || ''
                 if (urlBaixar) {
                   try {
                     const dl = $http.send({ url: urlBaixar, method: 'GET', timeout: 60 })
@@ -256,16 +250,34 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
                         for (let z = 0; z < s.length; z++) arr[z] = s.charCodeAt(z) & 0xff
                         bytes = arr
                       }
-                      if (bytes && bytes.length > 1000) {
+                      // CHECAGEM OBRIGATÓRIA: o arquivo tem de começar com
+                      // "%PDF-". Sem isso, uma página de login salva com nome
+                      // .pdf passa como se fosse o documento — foi exatamente o
+                      // erro que gerou 67 arquivos inválidos.
+                      const ehPdf =
+                        bytes &&
+                        bytes.length > 4 &&
+                        bytes[0] === 0x25 &&
+                        bytes[1] === 0x50 &&
+                        bytes[2] === 0x44 &&
+                        bytes[3] === 0x46
+                      if (ehPdf && bytes.length > 1000) {
                         anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
                         console.log(
-                          '[RH-DOC-BAIXADO]',
+                          '[RH-DOC-BAIXADO-OK]',
                           JSON.stringify({ arquivo: nome, bytes: bytes.length }),
                         )
                       } else {
+                        const inicio = bytes
+                          ? String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3])
+                          : ''
                         console.log(
-                          '[RH-DOC-BAIXADO-VAZIO]',
-                          JSON.stringify({ arquivo: nome, tamanho: bytes ? bytes.length : 0 }),
+                          '[RH-DOC-BAIXADO-INVALIDO]',
+                          JSON.stringify({
+                            arquivo: nome,
+                            tamanho: bytes ? bytes.length : 0,
+                            inicio: inicio,
+                          }),
                         )
                       }
                     }
@@ -360,7 +372,12 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
               console.log('[RH-DOC-FILE-ERR]', String(eFile).slice(0, 140))
             }
           }
+          // `files` SUBSTITUI os arquivos antigos (sem o prefixo +), que é o que
+          // se quer aqui: apaga o HTML inválido e põe o PDF de verdade.
           if (arquivos.length > 0) rec.set('files', arquivos)
+        } else if (existente) {
+          // não conseguiu baixar nada agora: limpa o que estava errado
+          rec.set('files-', rec.getString('files'))
         }
 
         $app.save(rec)
