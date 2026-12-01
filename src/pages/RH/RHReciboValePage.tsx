@@ -363,7 +363,7 @@ ${
   (${valorPorExtenso(linha.valor)}), referente ao <strong>vale transporte</strong> do mês de
   <span class="campo">${MESES[linha.mes - 1]} de ${linha.ano}</span>,
   correspondente a <span class="campo">${linha.dias || '—'} dia(s) útil(eis)</span>
-  ${linha.dias ? `a <span class="campo">${moeda(linha.f.valor ?? 0)}</span> por dia` : ''}.
+  ${linha.dias ? `a <span class="campo">${moeda(linha.f.vale_daily_rate || 0)}</span> por dia` : ''}.
 </div>
 
 <table>
