@@ -761,8 +761,12 @@ onRecordAfterUpdateSuccess((e) => {
         )
       }
       conversa = linhasConversa.join('\n')
+      console.log(
+        '[ESCALATION-CONVERSA-DEBUG]',
+        JSON.stringify({ precisa: digitosCliente, lidos: recentes.length, achados: hist.length }),
+      )
     } catch (eConv) {
-      console.log('[ESCALATION-CONVERSA-ERR]', String(eConv).slice(0, 150))
+      console.log('[ESCALATION-CONVERSA-ERR]', String(eConv).slice(0, 300))
     }
 
     let perguntaCliente = ''
