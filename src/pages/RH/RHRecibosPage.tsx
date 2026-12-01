@@ -366,6 +366,22 @@ export default function RHRecibosPage() {
     setEnviando(chave)
     setStatusEnvio((s) => ({ ...s, [chave]: 'enviando' }))
     try {
+      // O arquivo vem como base64 do próprio CRM: um LINK interno não serve para
+      // o servidor buscar depois, e o link público devolve 404 (medido 01/12).
+      console.log('[RH-ENVIO] baixando', nomeArquivo)
+      const bin = await fetch(arquivoUrl, {
+        headers: { Authorization: pb.authStore.token },
+      })
+      if (!bin.ok) throw new Error(`Arquivo não abriu (HTTP ${bin.status})`)
+      const blob = await bin.blob()
+      if (blob.size < 1000) throw new Error('Arquivo vazio')
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const leitor = new FileReader()
+        leitor.onload = () => resolve(String(leitor.result || ''))
+        leitor.onerror = () => reject(new Error('Falha ao ler o arquivo'))
+        leitor.readAsDataURL(blob)
+      })
+
       const resp = await fetch(`${pb.baseUrl}/backend/v1/whatsapp/send-message`, {
         method: 'POST',
         headers: {
@@ -375,7 +391,7 @@ export default function RHRecibosPage() {
         body: JSON.stringify({
           phone: numero.replace(/\D/g, ''),
           message: legenda,
-          document: arquivoUrl,
+          document: base64,
           fileName: nomeArquivo,
         }),
       })
@@ -435,15 +451,30 @@ export default function RHRecibosPage() {
     }
   }
 
-  // ⚠️ O link tem de usar o ENDEREÇO PÚBLICO (corrigido 01/12).
-  // `pb.baseUrl` devolve o host INTERNO do servidor
-  // (crm-whatsapp-integracao-aee3e.shrd03.internal.goskip.dev), que só funciona
-  // de dentro da infraestrutura — no computador dele o clique não abria nada.
-  // `window.location.origin` é o endereço pelo qual a página foi aberta, que é
-  // o que o navegador dele alcança. Serve também para o envio por WhatsApp: é
-  // público, então o servidor consegue buscar o arquivo.
-  const urlArquivo = (d: DocContab, a: string) =>
-    `${window.location.origin}/api/files/rh_documentos/${d.id}/${a}`
+  // ⚠️ O ARQUIVO NÃO É PÚBLICO (medido 01/12, no navegador):
+  // - `pb.baseUrl` = host INTERNO, que o computador dele não alcança;
+  // - `window.location.origin` = domínio do app, mas /api/files devolve 404
+  //   (o arquivo só existe no backend interno).
+  // Solução: buscar o arquivo PELA API, autenticado, e abrir como blob no
+  // navegador. O token é o da sessão dele, então é o mesmo direito de acesso.
+  const abrirArquivo = async (d: DocContab, a: string) => {
+    try {
+      const resp = await fetch(`${pb.baseUrl}/api/files/rh_documentos/${d.id}/${a}`, {
+        headers: { Authorization: pb.authStore.token },
+      })
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      const blob = await resp.blob()
+      const url = URL.createObjectURL(blob)
+      window.open(url, '_blank')
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch (err: any) {
+      toast({
+        title: 'Não abriu o arquivo',
+        description: err?.message || 'Falha ao baixar o PDF.',
+        variant: 'destructive',
+      })
+    }
+  }
 
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-4xl mx-auto">
@@ -621,15 +652,13 @@ export default function RHRecibosPage() {
                       </div>
                       {arqs.length > 0 && (
                         <div className="flex gap-1.5 shrink-0 flex-wrap">
-                          <a
-                            href={urlArquivo(d, arqs[0])}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            onClick={() => abrirArquivo(d, arqs[0])}
                             className="inline-flex items-center h-8 px-2.5 rounded-md border border-slate-300 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                           >
                             <Printer className="w-3.5 h-3.5 mr-1" />
                             Imprimir
-                          </a>
+                          </button>
                           <Button
                             size="sm"
                             onClick={() =>
@@ -664,14 +693,12 @@ export default function RHRecibosPage() {
                               {nomeLegivel(arquivo, idx)}
                             </span>
                             <div className="flex gap-1 shrink-0">
-                              <a
-                                href={urlArquivo(d, arquivo)}
-                                target="_blank"
-                                rel="noreferrer"
+                              <button
+                                onClick={() => abrirArquivo(d, arquivo)}
                                 className="text-emerald-700 font-semibold hover:underline"
                               >
                                 abrir
-                              </a>
+                              </button>
                               <button
                                 onClick={() =>
                                   enviarWhatsapp(
