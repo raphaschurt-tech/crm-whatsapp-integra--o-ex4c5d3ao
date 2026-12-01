@@ -67,15 +67,6 @@ export function AccountsPayableList() {
   const categoriasSoltas = categories.filter((c) => !(c as any).parent)
   const subgruposDe = (grupoId: string) => categories.filter((c) => (c as any).parent === grupoId)
 
-  // ids que o filtro deve considerar (grupo = ele + filhos)
-  const idsDoFiltro = (() => {
-    if (categoryFilter === 'todos') return []
-    if (categoryFilter.indexOf('grupo:') === 0) {
-      const gid = categoryFilter.replace('grupo:', '')
-      return [gid, ...subgruposDe(gid).map((s) => s.id)]
-    }
-    return [categoryFilter]
-  })()
   const [suppliers, setSuppliers] = useState<Customer[]>([])
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([])
   const [loading, setLoading] = useState(true)
@@ -86,6 +77,18 @@ export function AccountsPayableList() {
   const [categoryFilter, setCategoryFilter] = useState('todos')
   const [supplierFilter, setSupplierFilter] = useState('todos')
   const [originFilter, setOriginFilter] = useState('todos')
+
+  // ids que o filtro deve considerar (grupo = ele + filhos).
+  // ⚠️ Tem de vir DEPOIS de `categoryFilter`: ficou antes e derrubou a tela
+  // inteira com "Cannot access 'x' before initialization" (01/12).
+  const idsDoFiltro = (() => {
+    if (categoryFilter === 'todos') return []
+    if (categoryFilter.indexOf('grupo:') === 0) {
+      const gid = categoryFilter.replace('grupo:', '')
+      return [gid, ...subgruposDe(gid).map((s) => s.id)]
+    }
+    return [categoryFilter]
+  })()
 
   // Modal de Lançamento Manual / Edição
   const [isFormOpen, setIsFormOpen] = useState(false)
