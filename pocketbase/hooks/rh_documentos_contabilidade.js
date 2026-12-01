@@ -248,7 +248,23 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
                   try {
                     const arquivoBin = $filesystem.fileFromURL(urlBaixar, 60)
                     if (arquivoBin && arquivoBin.size > 1000) {
-                      anexos.push({ file: arquivoBin, nome: nome || 'documento.pdf' })
+                      // NOME: o `fileFromURL` batiza o arquivo com a URL inteira
+                      // (o nome salvo virou "6_x_amz_content_sha256_...").
+                      // Aqui o arquivo é reembrulhado com o nome ORIGINAL do
+                      // anexo, que é o que ele vê e entende.
+                      let arquivoComNome = arquivoBin
+                      try {
+                        const bytesBin = arquivoBin.read()
+                        if (bytesBin && bytesBin.length > 1000) {
+                          arquivoComNome = $filesystem.fileFromBytes(
+                            bytesBin,
+                            nome || 'documento.pdf',
+                          )
+                        }
+                      } catch (eNome) {
+                        console.log('[RH-DOC-NOME-ERR]', String(eNome).slice(0, 120))
+                      }
+                      anexos.push({ file: arquivoComNome, nome: nome || 'documento.pdf' })
                       console.log(
                         '[RH-DOC-BAIXADO-OK]',
                         JSON.stringify({
