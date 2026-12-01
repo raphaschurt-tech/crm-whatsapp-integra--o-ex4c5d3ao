@@ -42,7 +42,14 @@ import {
 export default function CustomerForm() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { markDirty, closeTab } = useTabState()
+  // PEDIDO (01/12, por voz): "quando eu saísse da tela e voltasse, ou trocasse
+  // de aba, o que eu estava fazendo não se perca... acontece em outras abas
+  // também". Este formulário é desmontado ao trocar de aba e o que estava
+  // digitado (cliente novo) se perdia. O rascunho vive no estado da aba
+  // (TabsContext, já persistido em sessionStorage) e volta ao reabrir.
+  const { markDirty, closeTab, setTabState, tabState } = useTabState<{
+    customerDraft?: Record<string, any>
+  }>()
   const { toast } = useToast()
 
   const [customerType, setCustomerType] = useState<'Cliente' | 'Fornecedor' | 'Ambos'>('Cliente')
@@ -85,6 +92,107 @@ export default function CustomerForm() {
       .then((fams) => setAllFamilies(fams))
       .catch(console.error)
   }, [])
+
+  // ---------- Rascunho do cadastro novo ----------
+  // Só cadastro NOVO: em edição os dados vêm do banco. Restaura ao montar e
+  // regrava a cada mudança. `draftLoaded` evita que o primeiro render (campos
+  // vazios) apague o rascunho guardado.
+  const [draftLoaded, setDraftLoaded] = useState(false)
+  useEffect(() => {
+    if (id) return
+    const d = tabState.customerDraft
+    if (d && (d.name || d.phone || d.documentInput || d.email)) {
+      if (d.customerType) setCustomerType(d.customerType)
+      if (d.type) setType(d.type)
+      if (d.name) setName(d.name)
+      if (d.contactName) setContactName(d.contactName)
+      if (d.phone) setPhone(d.phone)
+      if (d.email) setEmail(d.email)
+      if (d.company) setCompany(d.company)
+      if (d.addressStreet) setAddressStreet(d.addressStreet)
+      if (d.addressNumber) setAddressNumber(d.addressNumber)
+      if (d.addressComplement) setAddressComplement(d.addressComplement)
+      if (d.addressNeighborhood) setAddressNeighborhood(d.addressNeighborhood)
+      if (d.addressCity) setAddressCity(d.addressCity)
+      if (d.addressState) setAddressState(d.addressState)
+      if (d.addressZip) setAddressZip(d.addressZip)
+      if (d.birthDay) setBirthDay(d.birthDay)
+      if (d.birthMonth) setBirthMonth(d.birthMonth)
+      if (d.souisCode) setSouisCode(d.souisCode)
+      if (d.souisIe) setSouisIe(d.souisIe)
+      if (d.documentInput) setDocumentInput(d.documentInput)
+      if (d.detectedDocType) setDetectedDocType(d.detectedDocType)
+      if (d.leadSource) setLeadSource(d.leadSource)
+      if (d.notes) setNotes(d.notes)
+      if (Array.isArray(d.selectedFamilyIds)) setSelectedFamilyIds(d.selectedFamilyIds)
+      markDirty(true)
+      toast({ title: 'Retomei o cadastro que você estava preenchendo.' })
+    }
+    setDraftLoaded(true)
+  }, [id])
+
+  useEffect(() => {
+    if (id) return
+    if (!draftLoaded) return
+    const temConteudo = Boolean(name || phone || documentInput || email)
+    if (!temConteudo) {
+      if (tabState.customerDraft) setTabState({ customerDraft: undefined })
+      return
+    }
+    setTabState({
+      customerDraft: {
+        customerType,
+        type,
+        name,
+        contactName,
+        phone,
+        email,
+        company,
+        addressStreet,
+        addressNumber,
+        addressComplement,
+        addressNeighborhood,
+        addressCity,
+        addressState,
+        addressZip,
+        birthDay,
+        birthMonth,
+        souisCode,
+        souisIe,
+        documentInput,
+        detectedDocType,
+        leadSource,
+        selectedFamilyIds,
+        notes,
+      },
+    })
+  }, [
+    draftLoaded,
+    id,
+    customerType,
+    type,
+    name,
+    contactName,
+    phone,
+    email,
+    company,
+    addressStreet,
+    addressNumber,
+    addressComplement,
+    addressNeighborhood,
+    addressCity,
+    addressState,
+    addressZip,
+    birthDay,
+    birthMonth,
+    souisCode,
+    souisIe,
+    documentInput,
+    detectedDocType,
+    leadSource,
+    selectedFamilyIds,
+    notes,
+  ])
 
   useEffect(() => {
     if (id) {
@@ -376,6 +484,7 @@ export default function CustomerForm() {
       }
 
       markDirty(false)
+      if (!id) setTabState({ customerDraft: undefined })
       toast({
         title:
           customerType === 'Fornecedor'

@@ -78,7 +78,19 @@ export default function QuoteForm() {
   const { id } = useParams()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const { markDirty } = useTabState()
+  // PEDIDO (01/12, por voz): "quando eu saísse da tela e voltasse, o que eu
+  // estava fazendo não se perca". Ao trocar de aba o formulário é desmontado e
+  // os itens lançados voltavam vazios (o carregamento sempre dava setItems de
+  // uma linha em branco). O rascunho vive agora no estado da própria aba
+  // (TabsContext, que já persiste em sessionStorage) e é restaurado ao voltar.
+  const { markDirty, setTabState, tabState } = useTabState<{
+    quoteDraft?: {
+      customer?: string
+      items?: ItemRow[]
+      discount?: number
+      notes?: string
+    }
+  }>()
 
   const [customers, setCustomers] = useState<Customer[]>([])
   const [products, setProducts] = useState<Product[]>([])
@@ -111,6 +123,10 @@ export default function QuoteForm() {
   const isEditing = Boolean(id)
 
   const [loadError, setLoadError] = useState<string | null>(null)
+
+  // Marca que os itens vieram do rascunho (evita que a gravação automática
+  // apague o rascunho antes de a lista de produtos terminar de carregar).
+  const [isDraftRestored, setIsDraftRestored] = useState(false)
 
   const loadData = async () => {
     setLoading(true)
@@ -158,7 +174,19 @@ export default function QuoteForm() {
           })),
         )
       } else {
-        setItems([itemProduto()])
+        // Restaura o rascunho da aba, se houver. Sem isso, trocar de aba e
+        // voltar apagava os produtos já lançados (01/12).
+        const d = tabState.quoteDraft
+        if (d && Array.isArray(d.items) && d.items.length > 0) {
+          setSelectedCustomer(d.customer || searchParams.get('customerId') || '')
+          setItems(d.items)
+          setDiscount(Number(d.discount) || 0)
+          setNotes(d.notes || '')
+          setIsDraftRestored(true)
+          toast({ title: 'Retomei o orçamento que você estava montando.' })
+        } else {
+          setItems([itemProduto()])
+        }
       }
     } catch (e: any) {
       console.error(e)
@@ -172,6 +200,33 @@ export default function QuoteForm() {
   useEffect(() => {
     loadData()
   }, [id])
+
+  // ---------- Rascunho na aba (não perder o que já foi lançado) ----------
+  // PEDIDO (01/12, por voz): "quando eu saísse da tela e voltasse, ou trocasse
+  // de aba, o que eu estava fazendo não se perca". Trocou de aba? O formulário
+  // é desmontado e, ao voltar, os produtos sumiam. Agora cada mudança vai para
+  // o estado da aba (TabsContext, já persistido em sessionStorage) e é
+  // restaurada ao montar. Só orçamento NOVO: em edição os dados vêm do banco.
+  useEffect(() => {
+    if (id) return
+    if (loading) return
+    const temConteudo =
+      items.length > 1 ||
+      Boolean(items[0]?.product) ||
+      Boolean(items[0]?.service_description) ||
+      Boolean(selectedCustomer) ||
+      Boolean(notes) ||
+      Number(discount) > 0
+    if (!temConteudo) return
+    setTabState({
+      quoteDraft: {
+        customer: selectedCustomer,
+        items,
+        discount,
+        notes,
+      },
+    })
+  }, [items, selectedCustomer, discount, notes, loading, id, setTabState])
 
   const handleCustomerChange = (val: string) => {
     setSelectedCustomer(val)
@@ -357,6 +412,9 @@ export default function QuoteForm() {
 
       toast({ title: 'Orçamento salvo com sucesso!' })
       markDirty(false)
+      // Salvou: o rascunho da aba não serve mais (senão ele reaparece vazio na
+      // próxima vez que abrir o formulário).
+      if (!id) setTabState({ quoteDraft: undefined })
 
       if (andSendWhatsApp) {
         const cust = customers.find((c) => c.id === clienteId)
