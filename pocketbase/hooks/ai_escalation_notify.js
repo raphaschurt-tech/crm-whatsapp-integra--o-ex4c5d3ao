@@ -763,7 +763,23 @@ onRecordAfterUpdateSuccess((e) => {
       conversa = linhasConversa.join('\n')
       console.log(
         '[ESCALATION-CONVERSA-DEBUG]',
-        JSON.stringify({ precisa: digitosCliente, lidos: recentes.length, achados: hist.length }),
+        JSON.stringify({
+          precisa: digitosCliente,
+          lidos: recentes.length,
+          achados: hist.length,
+          linhas: linhasConversa.length,
+          tamanho: conversa.length,
+          textoAmostra: hist.length
+            ? (() => {
+                try {
+                  const t = hist[0].get('text')
+                  return 'tipo=' + typeof t + ' val=' + JSON.stringify(t).slice(0, 120)
+                } catch (e) {
+                  return 'ERR ' + String(e).slice(0, 60)
+                }
+              })()
+            : '',
+        }),
       )
     } catch (eConv) {
       console.log('[ESCALATION-CONVERSA-ERR]', String(eConv).slice(0, 300))
