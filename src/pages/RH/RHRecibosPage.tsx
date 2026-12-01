@@ -355,6 +355,9 @@ export default function RHRecibosPage() {
     return a && m ? `${m}/${a}` : ''
   }
 
+  // ⚠️ PRECISA vir ANTES de `arquivosTodos`, que o usa na lista. Ficou declarado
+  // depois e derrubou a tela com "Cannot access 'F' before initialization" (01/12).
+
   const arquivosTodos = useMemo(() => {
     const lista: {
       chave: string
