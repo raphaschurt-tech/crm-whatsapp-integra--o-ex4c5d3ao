@@ -221,6 +221,42 @@ onRecordAfterCreateSuccess((e) => {
           enviaEm: quando,
         }),
       )
+
+      // ---------- cópia para o dono (pedido 30/11) ----------
+      // Ele confere o que está indo para quem paga antes de o pagamento subir.
+      let copiaTel = ''
+      let copiaNome = ''
+      try {
+        const cfg = $app.findRecordsByFilter('settings', '', '-created', 1, 0)
+        if (cfg && cfg.length > 0) {
+          copiaTel = String(cfg[0].getString('vale_payer_copy_phone') || '')
+          copiaNome = String(cfg[0].getString('vale_payer_copy_name') || '')
+        }
+      } catch (_) {}
+
+      if (copiaTel) {
+        try {
+          const cp = new Record(col)
+          cp.set('phone', copiaTel)
+          cp.set('recipient_name', copiaNome)
+          cp.set(
+            'message',
+            '🔔 *CÓPIA* — esta é a mensagem que vai para ' +
+              (nomeDestino || 'quem paga') +
+              ':\n\n' +
+              texto,
+          )
+          cp.set('send_at', quando)
+          cp.set('status', 'pendente')
+          cp.set('kind', marcador + ':copia')
+          cp.set('attempts', 0)
+          cp.set('notes', 'Cópia do aviso do vale transporte para o dono.')
+          $app.save(cp)
+          console.log('[VALE-AVISO-COPIA] ' + JSON.stringify({ para: copiaNome, em: quando }))
+        } catch (eCopia) {
+          console.log('[VALE-AVISO-ERR-COPIA] ' + String(eCopia).slice(0, 150))
+        }
+      }
     } catch (errSched) {
       console.log('[VALE-AVISO-ERR-AGENDAR] ' + String(errSched).slice(0, 200))
     }
