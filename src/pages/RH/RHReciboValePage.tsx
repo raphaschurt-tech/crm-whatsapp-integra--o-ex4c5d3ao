@@ -647,11 +647,16 @@ function valorPorExtenso(v: number): string {
     const resto = n % 100
     let s = centenas[c]
     if (resto > 0) {
-      if (resto < 20) s += ' e ' + unidades[resto]
-      else {
+      if (resto < 20) {
+        s += ' e ' + unidades[resto]
+      } else {
         const d = Math.floor(resto / 10)
         const u = resto % 10
-        s += ' e ' + dezenas[d] + (u > 0 ? ' e ' + unidades[u] : '')
+        // Bug pego no PDF de exemplo: somar ' e ' nas duas partes gerava
+        // "trezentos e e noventa". Agora a parte das dezenas é montada inteira
+        // e ligada uma vez só.
+        const parte = dezenas[d] + (u > 0 ? ' e ' + unidades[u] : '')
+        s = s ? s + ' e ' + parte : parte
       }
     }
     return s
