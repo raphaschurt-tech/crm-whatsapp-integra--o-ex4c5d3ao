@@ -318,7 +318,9 @@ onRecordAfterUpdateSuccess((e) => {
           )
           ret.set('send_at', new Date(Date.now() + 2 * 60 * 1000).toISOString())
           ret.set('status', 'pendente')
-          ret.set('kind', marcador + ':retificacao')
+          // `kind` tem limite de 40 caracteres no banco: 'vale_transporte:2027-07:ret'
+          // dá 29 e cabe. Usar abreviação, não o nome por extenso.
+          ret.set('kind', marcador + ':ret')
           ret.set('attempts', 0)
           ret.set('notes', 'Retificação automática: o valor do vale mudou depois do envio.')
           $app.save(ret)
@@ -345,7 +347,7 @@ onRecordAfterUpdateSuccess((e) => {
             )
             cp.set('send_at', ret.getString('send_at'))
             cp.set('status', 'pendente')
-            cp.set('kind', marcador + ':retificacao:copia')
+            cp.set('kind', marcador + ':ret:cp')
             cp.set('attempts', 0)
             cp.set('notes', 'Cópia da retificação para o dono.')
             $app.save(cp)
