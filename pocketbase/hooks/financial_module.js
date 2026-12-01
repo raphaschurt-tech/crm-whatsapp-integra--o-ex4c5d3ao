@@ -56,6 +56,58 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
     const fixedAmount = tmpl.getFloat('fixed_amount') || 0
     const valueType = tmpl.getString('value_type') || 'fixo'
 
+    // FONTE DO VALE (adicionado 30/11): a tela RH → Vale Transporte grava o valor
+    // no CADASTRO DA PESSOA (campos vale_* em customers), mas a rotina continuava
+    // lendo o modelo antigo em financial_recurring_templates. Resultado: ele
+    // editava na tela, a tela mostrava o valor novo, e o lançamento saía com o
+    // valor velho — sem nenhum erro aparecer. Aqui a rotina passa a preferir a
+    // pessoa: procura o funcionário pelo nome que está no modelo e, achando com
+    // vale ativo, usa os valores dele. Sem a pessoa, cai no modelo de antes.
+    let origemVale = 'modelo'
+    let valePessoa = null
+    try {
+      const soNome = String(desc || '')
+        .replace(/^vale transporte\s*-\s*/i, '')
+        .trim()
+      if (soNome) {
+        const achadas = $app.findRecordsByFilter(
+          'customers',
+          'vale_active = true',
+          '-updated',
+          300,
+          0,
+        )
+        const alvo = soNome.toLowerCase()
+        for (let p = 0; p < achadas.length; p++) {
+          const nomeP = String(achadas[p].getString('name') || '').toLowerCase()
+          if (nomeP.indexOf(alvo) === 0 || nomeP === alvo) {
+            valePessoa = achadas[p]
+            break
+          }
+        }
+      }
+    } catch (ePessoa) {
+      console.log('[FIN-VALE-PESSOA-ERR]', String(ePessoa).slice(0, 120))
+    }
+    if (valePessoa) origemVale = 'cadastro'
+
+    // valores efetivos: cadastro da pessoa quando existir, senão o modelo
+    const effDailyRate = valePessoa
+      ? valePessoa.getFloat('vale_daily_rate') || 0
+      : tmpl.getFloat('daily_rate') || 0
+    const effFixedAmount = valePessoa ? valePessoa.getFloat('vale_fixed_amount') || 0 : fixedAmount
+    const effStartDay = valePessoa
+      ? valePessoa.getInt('vale_start_day') || 1
+      : tmpl.getInt('start_day') || 1
+    const effEndDay = valePessoa
+      ? valePessoa.getInt('vale_end_day') || 0
+      : tmpl.getInt('end_day') || 0
+    const effHolidays = valePessoa
+      ? String(valePessoa.getString('vale_holidays') || '')
+      : String(tmpl.getString('holidays') || '')
+    const effPorDia = valePessoa ? effDailyRate > 0 : Boolean(tmpl.getBool('business_days_only'))
+    const effFixo = valePessoa ? effFixedAmount : fixedAmount
+
     // VALE TRANSPORTE (adicionado 22/11): quando o modelo é por dia útil, o valor
     // do mês é "valor diário × dias úteis do mês de competência", descontando
     // sábados, domingos e os feriados cadastrados no próprio modelo.
@@ -64,8 +116,10 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
     let vencimentoCalculado = ''
     let diasUteisDoMes = 0
     try {
-      const porDiaUtil = Boolean(tmpl.getBool('business_days_only'))
+      const porDiaUtil = effPorDia
       if (porDiaUtil) {
+        // valor diário efetivo (cadastro da pessoa quando existir)
+        const rateEfetivo = effDailyRate
         // FERIADOS (corrigido 30/11): antes o cálculo só olhava o campo
         // `holidays` digitado à mão em cada modelo — então "dia útil" era só
         // "não é sábado nem domingo", e todo feriado tinha de ser lembrado por
@@ -105,8 +159,8 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
             console.log('[FIN-VALE-CALENDARIO-ERR]', String(eCal).slice(0, 150))
           }
 
-          // 2) exceções digitadas no próprio modelo (vêm por cima)
-          const raw = String(tmpl.getString('holidays') || '')
+          // 2) exceções digitadas no modelo OU no cadastro da pessoa (por cima)
+          const raw = effHolidays
           const partes = raw.split(';')
           for (let h = 0; h < partes.length; h++) {
             const p = partes[h].trim()
@@ -130,8 +184,8 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
 
         // limites opcionais: quando o mês não é trabalhado do dia 1 ao último.
         // Ex.: janeiro começa no dia 4 (volta das férias).
-        const inicioDia = tmpl.getInt('start_day') || 1
-        const fimDiaDoModelo = tmpl.getInt('end_day') || 0
+        const inicioDia = effStartDay
+        const fimDiaDoModelo = effEndDay
 
         // dias no mês alvo
         const diasNoMes = new Date(Date.UTC(alvoAno, alvoMes, 0)).getUTCDate()
@@ -145,8 +199,10 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
           uteis++
         }
         diasUteisDoMes = uteis
-        valorCalculado = Math.round(uteis * (tmpl.getFloat('daily_rate') || 0) * 100) / 100
-        // vencimento: último dia do mês corrente (o pagamento acontece no fim do mês)
+        valorCalculado = Math.round(uteis * rateEfetivo * 100) / 100
+        // VENCIMENTO (revisado 30/11): o pagamento acontece no ÚLTIMO DIA DO MÊS em
+        // que o vale é gerado — e o valor é do mês seguinte. Nascia um mês depois
+        // do combinado. Mantido aqui o mês corrente, que é o certo.
         const ultimoDia = new Date(Date.UTC(year, brDate.getUTCMonth() + 1, 0)).getUTCDate()
         vencimentoCalculado = ymd(year, brDate.getUTCMonth() + 1, ultimoDia)
 
@@ -177,6 +233,26 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
     } catch (eVT) {
       console.log('[FIN-VALE-TRANSPORTE-ERR]', String(eVT).slice(0, 150))
       valorCalculado = fixedAmount
+    }
+
+    // valor fixo também vem da pessoa quando ela existe (ex.: Flávio R$ 300)
+    if (valePessoa && effFixo > 0) {
+      valorCalculado = effFixo
+      diasUteisDoMes = 0
+      vencimentoCalculado = vencimentoCalculado || ''
+    }
+    if (origemVale === 'cadastro') {
+      console.log(
+        '[FIN-VALE-FONTE]',
+        JSON.stringify({
+          modelo: desc,
+          pessoa: valePessoa.getString('name'),
+          diario: effDailyRate,
+          fixo: effFixo,
+          inicio: effStartDay,
+          fim: effEndDay,
+        }),
+      )
     }
 
     // Bloco D: Respeitar periodicidade mensal/anual.
@@ -252,7 +328,24 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
 
     try {
       const rec = new Record(payablesCol)
-      rec.set('description', `${desc} - ${competence}${isVariable ? ' [A CONFERIR]' : ''}`)
+      // RÓTULO DA COMPETÊNCIA (corrigido 30/11): no modo por dia útil, o valor
+      // gerado é do MÊS SEGUINTE ao pagamento, mas a descrição usava o mês do
+      // pagamento. Em 31/12 saía "Vale transporte - Kennedy - 2026-12" com o
+      // dinheiro de JANEIRO dentro — número certo, nome errado, e ele confere
+      // pelo nome. Aqui a descrição passa a dizer a que mês o dinheiro se refere.
+      // `recurring_competence` continua sendo o mês do PAGAMENTO, porque é ele
+      // que impede gerar duas vezes no mesmo fechamento.
+      let mesDoDinheiro = competence
+      if (vencimentoCalculado) {
+        let anoD = year
+        let mesD = brDate.getUTCMonth() + 2
+        if (mesD > 12) {
+          mesD = mesD - 12
+          anoD = anoD + 1
+        }
+        mesDoDinheiro = anoD + '-' + String(mesD).padStart(2, '0')
+      }
+      rec.set('description', `${desc} - ${mesDoDinheiro}${isVariable ? ' [A CONFERIR]' : ''}`)
       if (catId) rec.set('category', catId)
       if (suppId) rec.set('supplier', suppId)
       if (suppName) rec.set('supplier_name', suppName)
