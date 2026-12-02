@@ -37,6 +37,9 @@ const LARGURA_PADRAO = 1180
 const LARGURA_MIN = 720
 const LARGURA_MAX = 1800
 
+// Famílias que são INSUMO, não peça de venda. Fora do orçamento (pedido 02/12).
+const FAMILIAS_INSUMO = ['MATERIA PRIMA / INSUMOS', 'MATERIAL DE USO E CONSUMO', 'MATERIA PRIMA']
+
 export function ProductSearchCombobox({
   products,
   value,
@@ -153,7 +156,32 @@ export function ProductSearchCombobox({
       ? allowedFamilies.map((f) => f.trim().toLowerCase())
       : []
 
+    // ⭐ INSUMO NÃO ENTRA NO ORÇAMENTO (pedido 02/12, por voz): "no orçamento
+    // não poderia estar aparecendo os insumos". São matéria-prima e material de
+    // consumo (gás, estopa, borracha, insumo de usinagem): não é peça de venda.
+    // Ficam visíveis no Estoque & Produção e no modo 'compra'.
+    const ehInsumo = (p: Product) => {
+      const fam = String(p.sou_family || '')
+        .trim()
+        .toUpperCase()
+      if (FAMILIAS_INSUMO.indexOf(fam) !== -1) return true
+      // Alguns insumos vêm com família de montadora (ex.: PRETO CADILAC). O
+      // nome é a única pista: tinta, gás, estopa, carga, argônio.
+      const nome = String(p.name || '').toUpperCase()
+      return /\b(TINTA|GAS |GÁS |ARGONIO|ARGÔNIO|ESTOPA|BORRACHA SA|SOLVENTE|THINNER|CARGA DE GAS)/.test(
+        nome,
+      )
+    }
+
     return products.filter((p) => {
+      // 0. Insumo fora da busca de venda (mas o já escolhido continua aparecendo)
+      if (ehInsumo(p)) {
+        const ehOSelecionado =
+          Boolean(value) &&
+          (p.id === value || p.name.trim().toLowerCase() === value.trim().toLowerCase())
+        if (!ehOSelecionado) return false
+      }
+
       // 1. Filtrar inativos
       if (p.is_active === false) {
         // Se o produto já estiver selecionado no item atual, permite continuar exibindo para não sumir o texto selecionado
@@ -259,11 +287,10 @@ export function ProductSearchCombobox({
   }, [selectedProduct, displayValue, value])
 
   // Estoque: mostrar SEMPRE a quantidade, inclusive ZERO.
-  // PEDIDO (02/12): "trazer a quantidade de estoque, mesmo que tiver sem
-  // estoque, sem estoque zero". Antes zero virava "Sem estoque" (sem número) e
-  // fração virava "menos de 1 un." — ele quer o número na tela.
-  // O banco guarda fração em alguns itens (0.02, 0.504409): mostra com até 2
-  // casas e vírgula, sem inventar arredondamento que esconda o valor.
+  // PEDIDO (02/12): "mesmo que tiver sem estoque, sem estoque zero". Antes zero
+  // virava "Sem estoque" sem número e fração virava "menos de 1 un.".
+  // Os únicos fracionados do catálogo são 4 insumos (0,02 / 0,10), que agora
+  // nem aparecem no orçamento — mas o formatador fica correto de qualquer forma.
   const estoqueTexto = (q: number) => {
     const n = Number(q) || 0
     if (Number.isInteger(n)) return `${n} un.`
@@ -453,15 +480,17 @@ export function ProductSearchCombobox({
                 <div className="px-4 py-2 text-sm text-slate-600 font-medium flex items-center justify-between sticky top-0 bg-slate-50/95 backdrop-blur z-[1] border-b border-slate-100">
                   <span>
                     {matchingProducts.length}
-                    {matchingProducts.length !== products.length
-                      ? ` de ${products.length}`
+                    {matchingProducts.length !== scopedProducts.length
+                      ? ` de ${scopedProducts.length}`
                       : ''}{' '}
                     produto(s)
                   </span>
                   <span className="text-xs text-slate-500">Clique no cartão para escolher</span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 p-4">
+                {/* 4 produtos por linha (pedido 02/12): com a tela do mesmo
+                    tamanho, o cartão era grande demais em 3 colunas. */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 p-4">
                   {filteredProducts.map((p) => {
                     const isSelected =
                       p.id === value || p.name.trim().toLowerCase() === value.trim().toLowerCase()
@@ -486,7 +515,7 @@ export function ProductSearchCombobox({
                             : 'border-slate-200',
                         )}
                       >
-                        {/* Bloco 1: FOTO GRANDE */}
+                        {/* Bloco 1: FOTO GRANDE (sem selo por cima — pedido 02/12) */}
                         <div className="relative w-full aspect-[4/3] bg-white border-b border-slate-100 p-2">
                           {foto ? (
                             <img
@@ -501,16 +530,6 @@ export function ProductSearchCombobox({
                               <span className="text-[10px]">sem foto</span>
                             </span>
                           )}
-                          <span
-                            className={cn(
-                              'absolute top-1.5 right-1.5 rounded-full px-2 py-0.5 text-xs font-bold',
-                              isOutOfStock
-                                ? 'bg-rose-100 text-rose-700'
-                                : 'bg-emerald-100 text-emerald-700',
-                            )}
-                          >
-                            {estoqueTexto(p.stock_quantity)}
-                          </span>
                           {isSelected && (
                             <span className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white">
                               <Check className="h-3 w-3 stroke-[3]" />
