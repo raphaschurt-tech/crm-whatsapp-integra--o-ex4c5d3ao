@@ -123,14 +123,6 @@ export function ProductSearchCombobox({
   // -----------------------------------------------------------------
   const [searchTerm, setSearchTerm] = useState('')
   const [visibleCount, setVisibleCount] = useState(60)
-  // Painel largo (wide): fica fixo e sempre centralizado na horizontal da tela.
-  // Na vertical: logo abaixo do campo quando cabe; senão, centralizado na tela.
-  const [widePos, setWidePos] = useState<{
-    left: number
-    width: number
-    top?: number
-    centered: boolean
-  } | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -203,45 +195,22 @@ export function ProductSearchCombobox({
     return matchingProducts.slice(0, visibleCount)
   }, [matchingProducts, visibleCount])
 
-  // Mantém o painel largo preso ao campo (rolagem, resize) e centralizado na tela
+  // Trava a rolagem da página por trás do painel e fecha no ESC.
+  // Antes o painel era preso ao campo: abria para baixo ou para cima conforme
+  // coubesse, e ficava deslocado quando o campo estava no fim da tela.
   useEffect(() => {
     if (!wide || !isOpen) return
-    const calcula = () => {
-      const campo = containerRef.current
-      if (!campo) return
-      const r = campo.getBoundingClientRect()
-      // A largura vem da ALÇA (larguraPainel), limitada ao que cabe na janela.
-      const largura = Math.max(320, Math.min(larguraPainel, window.innerWidth - 24))
-      // Altura máxima reservada para o painel (92% da janela: tela cheia)
-      const alturaMax = Math.round(window.innerHeight * 0.92)
-      const abaixo = r.bottom + 8
-      const cabeAbaixo = abaixo + 120 < window.innerHeight
-      const cabeAcima = r.top - 8 - alturaMax > 0
-      // Sempre centralizado na horizontal da TELA (não do campo nem da página)
-      const esquerda = Math.max(0, Math.round((window.innerWidth - largura) / 2))
-      if (cabeAbaixo) {
-        setWidePos({ left: esquerda, width: largura, top: abaixo, centered: false })
-      } else if (cabeAcima) {
-        setWidePos({
-          left: esquerda,
-          width: largura,
-          top: Math.max(12, r.top - 8 - alturaMax),
-          centered: false,
-        })
-      } else {
-        // Não cabe dos lados do campo: centraliza também na vertical
-        const topo = Math.max(12, Math.round((window.innerHeight - alturaMax) / 2))
-        setWidePos({ left: esquerda, width: largura, top: topo, centered: true })
-      }
+    const overflowAntes = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const aoTeclar = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsOpen(false)
     }
-    calcula()
-    window.addEventListener('resize', calcula)
-    window.addEventListener('scroll', calcula, true)
+    window.addEventListener('keydown', aoTeclar)
     return () => {
-      window.removeEventListener('resize', calcula)
-      window.removeEventListener('scroll', calcula, true)
+      document.body.style.overflow = overflowAntes
+      window.removeEventListener('keydown', aoTeclar)
     }
-  }, [wide, isOpen, larguraPainel])
+  }, [wide, isOpen])
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -358,19 +327,14 @@ export function ProductSearchCombobox({
         <div
           ref={dropdownRef}
           className={cn(
-            'z-50 bg-white border border-slate-200 rounded-xl shadow-2xl animate-in fade-in-50 zoom-in-95 flex flex-col overflow-hidden',
-            wide ? 'fixed' : 'absolute left-0 top-full mt-1.5 w-full',
+            'z-50 bg-white border border-slate-200 shadow-2xl animate-in fade-in-50 zoom-in-95 flex flex-col overflow-hidden',
+            // TELA INTEIRA quando `wide` (pedido 02/12): ocupa a janela toda,
+            // sem seguir o campo de busca. Antes o painel se ancorava no campo
+            // e ficava deslocado quando ele estava no fim da tela.
+            wide
+              ? 'fixed inset-3 md:inset-5 rounded-xl'
+              : 'absolute left-0 top-full mt-1.5 w-full rounded-xl',
           )}
-          style={
-            wide && widePos
-              ? {
-                  left: widePos.left,
-                  top: widePos.top,
-                  width: widePos.width,
-                  maxHeight: '92vh',
-                }
-              : undefined
-          }
         >
           {/* ============ ALÇA: arraste para ajustar a LARGURA ============
               PEDIDO (01/12, por voz): a alça é VERTICAL e muda a LARGURA da tela,
@@ -403,9 +367,9 @@ export function ProductSearchCombobox({
 
           {/* Cabeçalho da tela cheia: título + largura + fechar */}
           <div className="flex items-center justify-between gap-3 pl-4 pr-2 py-1.5 border-b border-slate-200 bg-slate-50 shrink-0">
-            <div className="flex items-center gap-2 text-[11px] text-slate-500">
-              <Package className="h-3.5 w-3.5 text-emerald-600" />
-              <span className="font-semibold text-slate-700">Escolher produto</span>
+            <div className="flex items-center gap-2 text-sm text-slate-600">
+              <Package className="h-4 w-4 text-emerald-600" />
+              <span className="text-base font-bold text-slate-800">Escolher produto</span>
               {wide && (
                 <span className="hidden sm:inline text-slate-400">
                   · arraste a borda esquerda para alargar ({Math.round(larguraPainel)}px)
@@ -417,9 +381,9 @@ export function ProductSearchCombobox({
               variant="ghost"
               size="sm"
               onClick={() => setIsOpen(false)}
-              className="h-7 px-2 text-xs text-slate-500 hover:text-slate-800"
+              className="h-8 px-3 text-sm text-slate-600 hover:text-slate-900"
             >
-              <X className="h-3.5 w-3.5 mr-1" /> Fechar
+              <X className="h-4 w-4 mr-1" /> Fechar
             </Button>
           </div>
 
@@ -427,22 +391,22 @@ export function ProductSearchCombobox({
               busca ali perto daquele layout") */}
           <div className="px-3 py-2 border-b border-slate-100 bg-white shrink-0">
             <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Search className="absolute left-3 top-3 h-5 w-5 text-slate-400" />
               <Input
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Buscar por nome, SKU, marca ou código..."
-                className="pl-9 h-9 text-sm"
+                className="pl-10 h-12 text-base"
                 autoFocus
               />
               {searchTerm && (
                 <button
                   type="button"
                   onClick={() => setSearchTerm('')}
-                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+                  className="absolute right-3 top-3.5 text-slate-400 hover:text-slate-600"
                   title="Limpar busca"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-5 w-5" />
                 </button>
               )}
             </div>
@@ -462,7 +426,7 @@ export function ProductSearchCombobox({
               </div>
             ) : (
               <>
-                <div className="px-3 py-1.5 text-[11px] text-slate-500 font-medium flex items-center justify-between sticky top-0 bg-slate-50/95 backdrop-blur z-[1] border-b border-slate-100">
+                <div className="px-4 py-2 text-sm text-slate-600 font-medium flex items-center justify-between sticky top-0 bg-slate-50/95 backdrop-blur z-[1] border-b border-slate-100">
                   <span>
                     {matchingProducts.length}
                     {matchingProducts.length !== products.length
@@ -470,10 +434,10 @@ export function ProductSearchCombobox({
                       : ''}{' '}
                     produto(s)
                   </span>
-                  <span className="text-[10px] text-slate-400">Clique no cartão para escolher</span>
+                  <span className="text-xs text-slate-500">Clique no cartão para escolher</span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 p-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4 p-4">
                   {filteredProducts.map((p) => {
                     const isSelected =
                       p.id === value || p.name.trim().toLowerCase() === value.trim().toLowerCase()
@@ -515,7 +479,7 @@ export function ProductSearchCombobox({
                           )}
                           <span
                             className={cn(
-                              'absolute top-1.5 right-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold',
+                              'absolute top-1.5 right-1.5 rounded-full px-2 py-0.5 text-xs font-bold',
                               isOutOfStock
                                 ? 'bg-rose-100 text-rose-700'
                                 : 'bg-emerald-100 text-emerald-700',
@@ -530,39 +494,51 @@ export function ProductSearchCombobox({
                           )}
                         </div>
 
-                        {/* Bloco 2: código */}
-                        <div className="px-2.5 pt-2 flex items-center gap-1.5 text-[11px] font-mono">
-                          <span className="font-bold text-slate-700">SKU {p.sku}</span>
+                        {/* Bloco 2: código (letra maior — pedido 02/12) */}
+                        <div className="px-3 pt-2.5 flex items-center gap-2 text-sm font-mono">
+                          <span className="font-bold text-slate-800">SKU {p.sku}</span>
                           {p.reduced_code && (
-                            <span className="text-slate-400">· Red {p.reduced_code}</span>
+                            <span className="text-slate-500">· Red {p.reduced_code}</span>
                           )}
                         </div>
 
                         {/* Bloco 3: descrição */}
-                        <p className="px-2.5 mt-0.5 text-[13px] font-bold leading-snug text-slate-900 line-clamp-3">
+                        <p className="px-3 mt-1 text-base font-bold leading-snug text-slate-900 line-clamp-3">
                           {p.name}
                         </p>
 
-                        {/* Bloco 4: marca e localização */}
-                        <div className="px-2.5 mt-1 flex items-center justify-between gap-2 text-[10px]">
-                          <span className="font-semibold uppercase tracking-wide text-slate-400">
+                        {/* Bloco 4: marca, localização e ESTOQUE
+                            PEDIDO (02/12): "aumentasse o tamanho da letra, dos
+                            números e da localização, e também trouxesse o estoque". */}
+                        <div className="px-3 mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                             {p.brand || ''}
                           </span>
                           {locationDisplay && (
-                            <span className="text-slate-500 truncate">📍 {locationDisplay}</span>
+                            <span className="text-sm font-semibold text-slate-600">
+                              📍 {locationDisplay}
+                            </span>
                           )}
+                          <span
+                            className={cn(
+                              'text-sm font-bold',
+                              isOutOfStock ? 'text-rose-600' : 'text-emerald-700',
+                            )}
+                          >
+                            {isOutOfStock ? 'Sem estoque' : `Estoque: ${p.stock_quantity} un.`}
+                          </span>
                         </div>
 
                         {/* Bloco 5: PREÇO, o número maior */}
-                        <div className="mt-auto px-2.5 py-2">
-                          <div className="border-t border-slate-100 pt-1.5">
-                            <p className="text-[9px] uppercase tracking-wide text-slate-400">
+                        <div className="mt-auto px-3 py-2.5">
+                          <div className="border-t border-slate-100 pt-2">
+                            <p className="text-[11px] uppercase tracking-wide text-slate-400">
                               Preço
                             </p>
                             {isPriceZeroOrNull ? (
-                              <p className="text-sm font-bold text-amber-600">Sob consulta</p>
+                              <p className="text-lg font-bold text-amber-600">Sob consulta</p>
                             ) : (
-                              <p className="text-base font-extrabold text-slate-900 leading-tight">
+                              <p className="text-2xl font-extrabold text-slate-900 leading-tight">
                                 {formatCurrency(p.price)}
                               </p>
                             )}
