@@ -528,14 +528,15 @@ export function ProductSearchCombobox({
                         </p>
 
                         {/* Bloco 4: marca, localização e ESTOQUE
-                            PEDIDO (02/12): "aumentasse o tamanho da letra, dos
-                            números e da localização, e também trouxesse o estoque". */}
+                            PEDIDO (02/12): aumentar SÓ a letra da localização e
+                            trazer SEMPRE a quantidade de estoque, inclusive zero
+                            ("mesmo que tiver sem estoque, sem estoque zero"). */}
                         <div className="px-3 mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                           <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                             {p.brand || ''}
                           </span>
                           {locationDisplay && (
-                            <span className="text-sm font-semibold text-slate-600">
+                            <span className="text-lg font-bold leading-tight text-slate-700">
                               📍 {locationDisplay}
                             </span>
                           )}
@@ -545,9 +546,7 @@ export function ProductSearchCombobox({
                               isOutOfStock ? 'text-rose-600' : 'text-emerald-700',
                             )}
                           >
-                            {isOutOfStock
-                              ? 'Sem estoque'
-                              : `Estoque: ${estoqueTexto(p.stock_quantity)}`}
+                            Estoque: {estoqueTexto(p.stock_quantity)}
                           </span>
                         </div>
 
