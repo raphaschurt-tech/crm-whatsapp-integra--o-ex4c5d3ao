@@ -1962,10 +1962,18 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
   // ==========================================
   // Ponto exato de interceptação: APÓS a resolução de LID/destino (normalizedPhone do cliente resolvido)
   // e ANTES da validação de enfileiramento e do descarte ignored_from_me.
-  if (isFromMe) {
-    const rawCmdText = (incomingText || '').trim()
-    const lowerCmdText = rawCmdText.toLowerCase()
+  const rawCmdText = (incomingText || '').trim()
+  const lowerCmdText = rawCmdText.toLowerCase()
 
+  // PEDIDO (02/12, por voz): "quando respondo a mensagem la na notificacao, nao
+  // esta enviando pro cliente". Causa provada no banco: o aviso de escalada sai
+  // do numero da empresa e cai no celular dele; quando ele responde ali, a Z-API
+  // entrega como RECEBIDA no numero da empresa (fromMe=false), e o bloco do /r
+  // so rodava dentro de `if (isFromMe)`. Agora ele tambem abre para mensagem
+  // recebida no numero do dono. Todo o resto do fluxo continua igual.
+  const ehRespostaDoDono = !isFromMe && normalizedPhone === OWNER_PHONE && rawCmdText.length > 0
+
+  if (isFromMe || ehRespostaDoDono) {
     if (
       lowerCmdText === '/atendente' ||
       lowerCmdText.startsWith('/atendente ') ||
@@ -2323,9 +2331,10 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
                 ).getTime()
               : 0
             const idadeMin = criadoEm > 0 ? (Date.now() - criadoEm) / 60000 : 99999
-            // Sem referência, só aceita se o aviso acabou de sair (5 min): é a janela
+            // Sem referência, só aceita se o aviso saiu há pouco (30 min): é a janela
             // real de alguém ler o aviso e responder. Fora dela, é conversa interna.
-            if (vinculo && idadeMin <= 5) {
+            // 02/12: era 5 min e não dava tempo de ler o aviso e responder.
+            if (vinculo && idadeMin <= 30) {
               destino = vinculo
               console.log(
                 '[R-JANELA-RECENTE]',
@@ -2685,6 +2694,16 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
           console.log('[IA-PAUSADA-ERR]', String(pauseErr).slice(0, 200))
         }
       }
+    }
+
+    // Se a mensagem veio RECEBIDA no numero do dono (resposta ao aviso) e o /r
+    // nao a tratou, ela para aqui: o dono nao pode ser atendido pela IA.
+    if (ehRespostaDoDono) {
+      console.log(
+        '[OWNER-INBOUND-NAO-TRATADO]',
+        JSON.stringify({ messageId: messageId, textSample: rawCmdText.slice(0, 60) }),
+      )
+      return e.json(200, { status: 'ignored_owner_inbound' })
     }
 
     return e.json(200, { status: 'ignored_from_me' })
