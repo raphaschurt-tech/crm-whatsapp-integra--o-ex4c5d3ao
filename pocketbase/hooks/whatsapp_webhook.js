@@ -2278,10 +2278,13 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
           if (refId) {
             // O texto do dono RESPONDE à mensagem do aviso? Compara o ID citado com o
             // `notice_message_id` que o ai_escalation_notify gravou ao enviar o aviso.
+            // ORDENACAO: `escalation_outbox` foi criada por migracao e NAO tem a
+            // coluna `updated` (so `created`). Ordenar por `-updated` estoura e o
+            // catch abaixo engolia o erro em silencio: o /r nunca chegava a logar.
             const outs = $app.findRecordsByFilter(
               'escalation_outbox',
               'owner_phone = {:o} && status = {:s}',
-              '-updated',
+              '-created',
               10,
               0,
               { o: OWNER_PHONE, s: 'aguardando' },
@@ -2319,7 +2322,7 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
             const outs = $app.findRecordsByFilter(
               'escalation_outbox',
               'owner_phone = {:o} && status = {:s}',
-              '-updated',
+              '-created',
               1,
               0,
               { o: OWNER_PHONE, s: 'aguardando' },
@@ -2352,7 +2355,18 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
               return e.json(200, { status: 'r_blocked_not_a_reply' })
             }
           }
-        } catch (_) {}
+        } catch (refErr) {
+          // NUNCA engolir: se a busca do vinculo falhar, o /r nao envia e ele
+          // fica sem saber. Loga o motivo para diagnostico.
+          console.log('[R-LOOKUP-ERR]', String(refErr).slice(0, 200))
+        }
+
+        if (!destino) {
+          console.log(
+            '[R-SEM-VINCULO]',
+            JSON.stringify({ textSample: rawCmdText.slice(0, 70), refId: refId }),
+          )
+        }
 
         if (destino) {
           const clientePhone = String(destino.getString('client_phone') || '').trim()
