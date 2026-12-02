@@ -258,12 +258,16 @@ export function ProductSearchCombobox({
     return ''
   }, [selectedProduct, displayValue, value])
 
-  // Estoque legível: o banco tem fração (0.02, 0.1, 0.504409) e a tela mostrava
-  // "0.1 un." e "0.02 un." (visto 02/12). Abaixo de 1 unidade vira "menos de 1".
+  // Estoque: mostrar SEMPRE a quantidade, inclusive ZERO.
+  // PEDIDO (02/12): "trazer a quantidade de estoque, mesmo que tiver sem
+  // estoque, sem estoque zero". Antes zero virava "Sem estoque" (sem número) e
+  // fração virava "menos de 1 un." — ele quer o número na tela.
+  // O banco guarda fração em alguns itens (0.02, 0.504409): mostra com até 2
+  // casas e vírgula, sem inventar arredondamento que esconda o valor.
   const estoqueTexto = (q: number) => {
     const n = Number(q) || 0
-    if (n > 0 && n < 1) return 'menos de 1 un.'
-    return `${Math.round(n)} un.`
+    if (Number.isInteger(n)) return `${n} un.`
+    return `${n.toFixed(2).replace('.', ',')} un.`
   }
 
   const hasSelectionOrText = Boolean(value || displayValue || searchTerm)
@@ -505,7 +509,7 @@ export function ProductSearchCombobox({
                                 : 'bg-emerald-100 text-emerald-700',
                             )}
                           >
-                            {isOutOfStock ? 'sem estoque' : estoqueTexto(p.stock_quantity)}
+                            {estoqueTexto(p.stock_quantity)}
                           </span>
                           {isSelected && (
                             <span className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white">
