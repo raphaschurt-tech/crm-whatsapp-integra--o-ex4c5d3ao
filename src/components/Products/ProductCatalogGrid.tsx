@@ -94,16 +94,6 @@ export function ProductCatalogGrid({ products, selectedIds, onToggleSelect }: Pr
                   className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                 />
               </label>
-
-              {/* Selo de estoque */}
-              <span
-                className={cn(
-                  'absolute top-2 right-2 rounded-full px-2 py-0.5 text-[10px] font-bold',
-                  semEstoque ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700',
-                )}
-              >
-                {semEstoque ? 'sem estoque' : `${p.stock_quantity} un`}
-              </span>
             </div>
 
             {/* ---------- IDENTIFICAÇÃO (bloco 2) ---------- */}
@@ -129,6 +119,20 @@ export function ProductCatalogGrid({ products, selectedIds, onToggleSelect }: Pr
                   {p.brand}
                 </p>
               )}
+
+              {/* ---------- ESTOQUE (embaixo da marca) ----------
+                  PEDIDO (02/12, por voz): "a quantidade de estoque embaixo da
+                  marca. Mesmo que tiver zero, escreve sem estoque." Antes o selo
+                  ficava por cima da foto; agora é uma linha de leitura, no
+                  mesmo lugar da marca, com o número sempre visível. */}
+              <p
+                className={cn(
+                  'mt-0.5 text-[11px] font-semibold',
+                  semEstoque ? 'text-rose-600' : 'text-emerald-700',
+                )}
+              >
+                {semEstoque ? 'sem estoque' : `Estoque: ${p.stock_quantity} un.`}
+              </p>
             </div>
 
             {/* ---------- PREÇO (bloco 4, o número maior) ---------- */}
