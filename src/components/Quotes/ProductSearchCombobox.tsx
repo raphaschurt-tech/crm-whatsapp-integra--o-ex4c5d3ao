@@ -327,14 +327,26 @@ export function ProductSearchCombobox({
         <div
           ref={dropdownRef}
           className={cn(
+            // `fixed`/`inset-*` montados dinamicamente NÃO são gerados pelo
+            // Tailwind (a classe não existe no código final) e o painel ficava
+            // com 20x20px. Posição vai por style inline abaixo.
             'z-50 bg-white border border-slate-200 shadow-2xl animate-in fade-in-50 zoom-in-95 flex flex-col overflow-hidden',
             // TELA INTEIRA quando `wide` (pedido 02/12): ocupa a janela toda,
             // sem seguir o campo de busca. Antes o painel se ancorava no campo
             // e ficava deslocado quando ele estava no fim da tela.
-            wide
-              ? 'fixed inset-3 md:inset-5 rounded-xl'
-              : 'absolute left-0 top-full mt-1.5 w-full rounded-xl',
+            wide ? 'rounded-xl' : 'absolute left-0 top-full mt-1.5 w-full rounded-xl',
           )}
+          style={
+            wide
+              ? {
+                  position: 'fixed',
+                  top: 16,
+                  left: 16,
+                  right: 16,
+                  bottom: 16,
+                }
+              : undefined
+          }
         >
           {/* ============ ALÇA: arraste para ajustar a LARGURA ============
               PEDIDO (01/12, por voz): a alça é VERTICAL e muda a LARGURA da tela,
