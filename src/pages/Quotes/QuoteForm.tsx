@@ -102,6 +102,9 @@ export default function QuoteForm() {
   const [notes, setNotes] = useState<string>('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  // Erro visível na tela (pedido 02/12: "cliquei em enviar e não dá erro nenhum").
+  // O toast pode passar despercebido, então o motivo fica escrito acima dos botões.
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   // New Customer Modal
   const [newCustomerModal, setNewCustomerModal] = useState(false)
@@ -118,6 +121,7 @@ export default function QuoteForm() {
   const [duplicateWarningQuote, setDuplicateWarningQuote] = useState<{
     quote: Quote
     andSendWhatsApp: boolean
+    customerId: string
   } | null>(null)
 
   const isEditing = Boolean(id)
@@ -392,9 +396,12 @@ export default function QuoteForm() {
     }
   }
 
-  const executeSave = async (andSendWhatsApp: boolean) => {
+  // O cliente precisa vir por parâmetro: `handleSave` pode ter acabado de
+  // criar o cadastro pelo telefone, e a variável local dele não existe aqui.
+  const executeSave = async (andSendWhatsApp: boolean, clienteId: string) => {
     const validItems = items.filter(isItemValido)
     setSaving(true)
+    setSaveError(null)
     try {
       let savedQuote
       const statusToSet = andSendWhatsApp ? 'enviado' : isEditing ? undefined : 'rascunho'
@@ -473,8 +480,17 @@ export default function QuoteForm() {
       }
 
       navigate(`/orcamentos/${savedQuote.id}`)
-    } catch (e) {
-      toast({ title: 'Erro ao salvar orçamento', variant: 'destructive' })
+    } catch (e: any) {
+      // Antes o catch engolia o motivo: o botão não fazia nada e a tela ficava
+      // muda. Agora o erro real aparece escrito para ele e no console.
+      const msg = e?.message || e?.data?.message || 'Não foi possível salvar o orçamento.'
+      console.error('[QUOTE-SAVE-ERRO]', e)
+      setSaveError(msg)
+      toast({
+        title: 'Erro ao salvar orçamento',
+        description: msg,
+        variant: 'destructive',
+      })
     } finally {
       setSaving(false)
     }
@@ -557,6 +573,7 @@ export default function QuoteForm() {
         setDuplicateWarningQuote({
           quote: duplicate,
           andSendWhatsApp,
+          customerId: clienteId,
         })
         return
       }
@@ -564,7 +581,7 @@ export default function QuoteForm() {
       console.warn('Erro na checagem de duplicidade preventiva:', checkErr)
     }
 
-    await executeSave(andSendWhatsApp)
+    await executeSave(andSendWhatsApp, clienteId)
   }
 
   if (loading) return <div className="p-8 text-center text-slate-500">Carregando formulário...</div>
@@ -875,6 +892,15 @@ export default function QuoteForm() {
           </div>
         </div>
 
+        {saveError && (
+          <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-800 flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+            <span>
+              <strong className="font-semibold">Não foi possível salvar:</strong> {saveError}
+            </span>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row justify-end gap-3 border-t pt-4">
           <Button
             variant="outline"
@@ -995,8 +1021,9 @@ export default function QuoteForm() {
               className="bg-amber-600 hover:bg-amber-700 text-white"
               onClick={() => {
                 const sendWa = duplicateWarningQuote?.andSendWhatsApp || false
+                const custId = duplicateWarningQuote?.customerId || selectedCustomer
                 setDuplicateWarningQuote(null)
-                executeSave(sendWa)
+                executeSave(sendWa, custId)
               }}
             >
               Criar Outro Mesmo Assim
