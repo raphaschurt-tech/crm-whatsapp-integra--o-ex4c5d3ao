@@ -348,9 +348,10 @@ async function main() {
   let ultNsu = process.argv[2] || null
   if (!ultNsu) {
     let lido = false
-    if (fs.existsSync(statePath)) {
+    const statePath2 = path.join(CWD, 'state.json')
+    if (fs.existsSync(statePath2)) {
       try {
-        const st = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+        const st = JSON.parse(fs.readFileSync(statePath2, 'utf8'))
         ultNsu = (st.pointer && st.pointer.ult_nsu) || st.ult_nsu
         if (ultNsu) {
           console.log(' ultNSU do state.json : ' + ultNsu)
