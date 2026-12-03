@@ -549,6 +549,70 @@ class DfeAdapter {
   }
 
   /**
+   * Liga a captura do XML CRU devolvido pela SEFAZ.
+   *
+   * POR QUE ISSO EXISTE (02/12): a NT 2014.002 v1.14 diz que, na rejeicao 656, a
+   * SEFAZ devolve no XML o numero da ULTIMA consulta feita para aquele CNPJ — ou
+   * seja, ela conta onde o OUTRO programa parou. A biblioteca NFeWizard transforma
+   * essa rejeicao num Error de texto e joga o XML fora; o adaptador antigo, por
+   * isso, repetia o NOSSO numero como se fosse a resposta da SEFAZ. Resultado: o
+   * worker nunca descobria que estava fora de sequencia e batia no 656 para sempre.
+   *
+   * Aqui a gente instala um interceptador no cliente HTTP que a propria lib usa
+   * (o mesmo `env.client` que o initWizard ja ajusta para TLS) e guarda o corpo da
+   * resposta, com sucesso ou erro. Nao muda o comportamento da lib: so le.
+   */
+  _instalarCapturaXml() {
+    try {
+      const env = this.wizardInstance && this.wizardInstance.environment
+      const client = env && env.client
+      if (!client || !client.interceptors || !client.interceptors.response) return false
+      if (this._capturaInstalada) return true
+
+      const guardar = (dados) => {
+        try {
+          if (dados === null || dados === undefined) return
+          const texto =
+            typeof dados === 'string'
+              ? dados
+              : Buffer.isBuffer(dados)
+                ? dados.toString('utf8')
+                : JSON.stringify(dados)
+          if (texto && texto.indexOf('cStat') !== -1) {
+            // Guarda sempre o maior: o XML completo, nao um resumo
+            if (!this._xmlSefaz || texto.length > this._xmlSefaz.length) this._xmlSefaz = texto
+          }
+        } catch (_) {}
+      }
+
+      client.interceptors.response.use(
+        (resp) => {
+          guardar(resp && resp.data)
+          return resp
+        },
+        (erro) => {
+          if (erro && erro.response) guardar(erro.response.data)
+          return Promise.reject(erro)
+        },
+      )
+      this._capturaInstalada = true
+      return true
+    } catch (_) {
+      return false
+    }
+  }
+
+  /** Extrai uma tag do bloco de retorno da SEFAZ (evita pegar tag do pedido). */
+  _tagDoRetorno(xml, tag) {
+    const texto = String(xml || '')
+    let alvo = texto
+    const bloco = texto.match(/<retDistDFeInt[\s\S]*?<\/retDistDFeInt>/)
+    if (bloco) alvo = bloco[0]
+    const m = alvo.match(new RegExp('<' + tag + '>([\\s\\S]*?)</' + tag + '>'))
+    return m ? m[1].trim() : ''
+  }
+
+  /**
    * Executa a consulta NFeDistribuicaoDFe por ultNSU (NT 2014.002)
    */
   async consultarPorUltNsu(ultNsu) {
@@ -556,6 +620,10 @@ class DfeAdapter {
 
     // Tentar inicializar NFeWizard oficial
     await this.initWizard()
+
+    // Zera a captura a cada consulta: o XML guardado tem que ser o DESTA consulta
+    this._xmlSefaz = null
+    this._instalarCapturaXml()
 
     // Log OBRIGATÓRIO alto e visível em TODO ciclo
     if (this.mode === 'real') {
@@ -603,13 +671,61 @@ class DfeAdapter {
             errMsg.includes('496')
 
           if (isRateLimitErr) {
+            // ==========================================================
+            // 656: LER O XML QUE A SEFAZ DEVOLVEU (NT 2014.002 v1.14)
+            // ----------------------------------------------------------
+            // Antes esta resposta repetia `formattedNsu` (o NOSSO numero) como se
+            // fosse da SEFAZ. Nao era: era eco do que enviamos. Foi essa mentira que
+            // escondeu por dias que o ponteiro estava fora de sequencia, e que me fez
+            // dizer a ele em 27/11 que "a SEFAZ respondeu que nao ha mais documentos".
+            //
+            // O que a SEFAZ devolve de verdade vem no XML da rejeicao:
+            //   <ultNSU> = numero da ULTIMA consulta feita por QUALQUER aplicacao
+            //              deste CNPJ (ou seja: onde o contador parou)
+            //   <maxNSU> = maior NSU existente
+            // Leitura avulsa, sem quebrar o fluxo: se nao conseguir ler, cai no
+            // comportamento antigo e continua funcionando.
+            let nsuSefaz = ''
+            let maxSefaz = ''
+            let motivoSefaz = ''
+            try {
+              if (this._xmlSefaz) {
+                nsuSefaz = this._tagDoRetorno(this._xmlSefaz, 'ultNSU')
+                maxSefaz = this._tagDoRetorno(this._xmlSefaz, 'maxNSU')
+                motivoSefaz = this._tagDoRetorno(this._xmlSefaz, 'xMotivo')
+              }
+            } catch (_) {}
+
+            const achouSefaz = Boolean(nsuSefaz) && String(nsuSefaz) !== String(formattedNsu)
+
+            if (achouSefaz) {
+              console.log(
+                '[DFE-656-XML] A SEFAZ informou o ponteiro dela: ultNSU=' +
+                  nsuSefaz +
+                  ' maxNSU=' +
+                  (maxSefaz || '?') +
+                  ' (enviamos ' +
+                  formattedNsu +
+                  ')',
+              )
+            } else {
+              console.log(
+                '[DFE-656-XML] XML da rejeicao sem ultNSU legivel (biblioteca pode ter descartado). Enviado: ' +
+                  formattedNsu,
+              )
+            }
+
             // Retorna objeto estruturado cStat 656 para tratamento uniforme com backoff (não quebra o fluxo)
             return {
               cStat: '656',
               xMotivo:
+                motivoSefaz ||
                 'Rejeicao: Consumo Indevido (Deve ser utilizado o ultNSU nas solicitacoes subsequentes. Tente apos 1 hora)',
-              ultNSU: formattedNsu,
-              maxNSU: formattedNsu,
+              // NUNCA mais devolver o nosso numero como se fosse resposta da SEFAZ
+              ultNSU: achouSefaz ? String(nsuSefaz) : formattedNsu,
+              maxNSU: maxSefaz ? String(maxSefaz) : formattedNsu,
+              nsuSefaz: achouSefaz ? String(nsuSefaz) : '',
+              nsuEnviado: formattedNsu,
               docs: [],
             }
           }

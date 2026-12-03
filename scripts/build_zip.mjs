@@ -226,6 +226,7 @@ const allowedFiles = [
   'package.json',
   'README.md',
   'sefaz-ssl-ca.pem',
+  'sonda-656.js',
   'stateStore.js',
   'test-oom-restart.js',
   'test-simulation.js',
