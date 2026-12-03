@@ -422,6 +422,7 @@ async function main() {
 
   console.log('[SONDA] capturas: ' + capturas.length + ' (axios/https)')
   if (resultado) {
+    const qtdDocs = Array.isArray(resultado.docs) ? resultado.docs.length : 0
     console.log(
       '[SONDA] adaptador devolveu: cStat=' +
         resultado.cStat +
@@ -432,6 +433,24 @@ async function main() {
         ' nsuSefaz=' +
         (resultado.nsuSefaz || '(vazio)'),
     )
+    console.log('[SONDA] DOCUMENTOS LIDOS: ' + qtdDocs)
+    // Prova por tipo: e isto que diz se a leitura local funcionou
+    if (qtdDocs > 0) {
+      for (const d of resultado.docs.slice(0, 12)) {
+        console.log(
+          '   - NSU ' +
+            (d.nsu || '?') +
+            ' | ' +
+            (d.isFullNfe ? 'NFE COMPLETA' : d.isSummary ? 'resumo' : d.isEvent ? 'evento' : '?') +
+            ' | ' +
+            (d.accessKey || '').slice(0, 24) +
+            ' | ' +
+            String(d.emitterName || '').slice(0, 26) +
+            ' | R$ ' +
+            (d.totalAmount || 0),
+        )
+      }
+    }
   }
   linha()
 
