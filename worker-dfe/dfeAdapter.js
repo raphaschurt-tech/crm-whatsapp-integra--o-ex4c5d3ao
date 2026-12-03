@@ -662,6 +662,46 @@ class DfeAdapter {
             throw new Error('Nenhum método compatível de Distribuição DFe encontrado no NFeWizard.')
           }
         } catch (callErr) {
+          // ==========================================================
+          // RESPOSTA 138 QUE A BIBLIOTECA NAO CONSEGUE LER (03/12)
+          // ----------------------------------------------------------
+          // Provado na maquina dele (03/12 19:02): a SEFAZ respondeu 138 com
+          // 16 documentos, o POST levou 180ms e o corpo chegou inteiro. Quem
+          // quebrou foi a leitura do retorno, dentro da lib:
+          //   TypeError: The "list[0]" argument must be an instance of Buffer
+          //   or Uint8Array. Received type string ('<?xml version="1.0"...')
+          // Ou seja: a lib recebeu o texto e tentou descompactar como se fosse
+          // binario. NADA foi capturado por causa disso — e antes esse erro era
+          // tratado como bloqueio da SEFAZ, com espera de 1 hora por engano.
+          //
+          // Aqui: se o corpo que chegou tem cStat, lemos NOS MESMOS. O XML do
+          // lote ja vem com cada docZip em gzip+base64, no mesmo formato que o
+          // parseWizardResponse entende.
+          let erroDeLeituraDoRetorno = false
+          try {
+            const txt = String((callErr && callErr.message) || '')
+            erroDeLeituraDoRetorno =
+              txt.indexOf('list[0]') !== -1 ||
+              txt.toLowerCase().indexOf('uint8array') !== -1 ||
+              txt.toLowerCase().indexOf('buffer') !== -1
+          } catch (_) {}
+
+          if (erroDeLeituraDoRetorno && this._xmlSefaz) {
+            let cstatLido = ''
+            try {
+              cstatLido = this._tagDoRetorno(this._xmlSefaz, 'cStat')
+            } catch (_) {}
+            if (cstatLido && cstatLido !== '656' && cstatLido !== '496') {
+              console.log(
+                '[DFE-RESPOSTA-LIDA-LOCAL] A lib nao leu o retorno (' +
+                  String((callErr && callErr.message) || '').slice(0, 80) +
+                  '). Lendo o XML nos mesmos: cStat=' +
+                  cstatLido,
+              )
+              return this.parseWizardResponse(this._xmlSefaz, formattedNsu)
+            }
+          }
+
           // Requisito 2: NÃO disparar retry/fallback quando a resposta for Consumo Indevido ou cStat 656/496.
           // 1 única consulta por ciclo: a 2ª chamada no mesmo segundo nunca passa e só estende o bloqueio.
           const errMsg = String((callErr && callErr.message) || '')
@@ -791,15 +831,63 @@ class DfeAdapter {
       }
     }
 
-    const retDist = rawResponse.retDistDFeInt || rawResponse.distDFeInt || rawResponse
+    // PODE CHEGAR COMO TEXTO (03/12): quando a lib falha ao ler o retorno, quem
+    // passa adiante e o corpo cru que capturamos — o envelope SOAP inteiro. Nesse
+    // caso o que interessa esta dentro de <retDistDFeInt>, entao recortamos antes
+    // de qualquer leitura. Sem esse recorte, cStat/ultNSU/docZip nao aparecem.
+    let base = rawResponse
+    if (typeof rawResponse === 'string') {
+      const bruto = rawResponse
+      const bloco = bruto.match(/<retDistDFeInt[\s\S]*?<\/retDistDFeInt>/)
+      const texto = bloco ? bloco[0] : bruto
+      try {
+        const Parser = this.parser && this.parser.constructor
+        const parserTxt = Parser
+          ? new Parser({ ignoreAttributes: false, attributeNamePrefix: '@_' })
+          : null
+        base = parserTxt ? parserTxt.parse(texto) : { retDistDFeInt: {} }
+      } catch (_) {
+        base = { retDistDFeInt: {} }
+      }
+      if (!base || !base.retDistDFeInt) {
+        // Sem parser: extrai os campos por expressao regular, o que basta para
+        // decidir o proximo passo (nao perde o ponteiro nem o lote).
+        const pega = (tag) => {
+          const m = texto.match(new RegExp('<' + tag + '>([\\s\\S]*?)</' + tag + '>'))
+          return m ? m[1].trim() : ''
+        }
+        const cStatTxt = pega('cStat')
+        const loteTxt = texto.match(/<loteDistDFeInt[\s\S]*?<\/loteDistDFeInt>/)
+        const docZips = []
+        if (loteTxt) {
+          const re = /<docZip\s+NSU="([^"]*)"\s+schema="([^"]*)"[^>]*>([\s\S]*?)<\/docZip>/g
+          let m2 = re.exec(loteTxt[0])
+          while (m2) {
+            docZips.push({ '@_NSU': m2[1], '@_schema': m2[2], '#text': m2[3] })
+            m2 = re.exec(loteTxt[0])
+          }
+        }
+        base = {
+          retDistDFeInt: {
+            cStat: cStatTxt,
+            xMotivo: pega('xMotivo'),
+            ultNSU: pega('ultNSU'),
+            maxNSU: pega('maxNSU'),
+            loteDistDFeInt: docZips.length ? { docZip: docZips } : undefined,
+          },
+        }
+      }
+    }
 
-    const cStat = String(retDist.cStat || rawResponse.cStat || '137')
-    const xMotivo = String(retDist.xMotivo || rawResponse.xMotivo || '')
-    const ultNSU = String(retDist.ultNSU || rawResponse.ultNSU || fallbackNsu)
-    const maxNSU = String(retDist.maxNSU || rawResponse.maxNSU || ultNSU)
+    const retDist = base.retDistDFeInt || base.distDFeInt || base
+
+    const cStat = String(retDist.cStat || base.cStat || '137')
+    const xMotivo = String(retDist.xMotivo || base.xMotivo || '')
+    const ultNSU = String(retDist.ultNSU || base.ultNSU || fallbackNsu)
+    const maxNSU = String(retDist.maxNSU || base.maxNSU || ultNSU)
 
     const docs = []
-    const lote = retDist.loteDistDFeInt || rawResponse.loteDistDFeInt
+    const lote = retDist.loteDistDFeInt || base.loteDistDFeInt
 
     if (lote && lote.docZip) {
       const docZipArray = Array.isArray(lote.docZip) ? lote.docZip : [lote.docZip]
