@@ -1,21 +1,27 @@
-import { Order, OrderItem, Customer } from '@/types/crm'
-import logoPngUrl from '@/assets/logo-4855f.png'
+import { Order, OrderItem } from '@/types/crm'
+import logoPngUrl from '@/assets/logo-rpa-auto-parts-01-definitivo-correto-1d75c.png'
 
 // ============================================================
 // FOLHA DA OS — VIA PRODUÇÃO
 //
-// Pedido dele (voz 04/12 19:49): "a gente usava uma via do cliente, uma via
-// administração, uma via produção, só que a gente nunca entrega essas, não toma
-// conta delas. Então eu queria deixar só a via produção."
+// REESCRITA EM 04/12 20:30, depois de ele abrir o PDF e me dizer:
+//   "ela não pode ter valor nem qual cliente é. Então ela tem que vir sem
+//    valores e sem o cliente. E eu quero colocar o logo da RPA na folha. …
+//    apaga RPA autopeças, o endereço, o CNPJ, apaga tudo isso. Aí só deixar
+//    ordem de serviço, número tal e o logo. … dá uma olhada na formatação que
+//    ficou uma letra em cima da outra, não ficou legal."
 //
-// Decisão (03/12): NÃO escrever a palavra "cortesia" na folha. Ele mesmo
-// escreve a observação à mão. A folha tem, nesta ordem:
-//   1. Produtos que vão ser substituídos
-//   2. Serviços (mão de obra)
-//   3. Observação livre
+// Esta folha vai com as peças para o mecânico. Quem lê já sabe de quem é o
+// serviço, então cliente, preço e dados da empresa SOBRAM — e atrapalham.
 //
-// Mesmo papel A4 do orçamento, mesma logo — só que gerado pelo CRM, e vai junto
-// com as peças para o funcionário.
+// O que fica: logo, ORDEM DE SERVICO + número, veículo, produtos substituídos,
+// serviços e observação com linhas para escrever à mão.
+//
+// O QUE EU FIZ ERRADO ANTES (e a causa da letra em cima da outra): eu reduzia
+// o `y` de 13 em 13 pontos para caber mais linha, mas o texto de 9 pt ocupa
+// ~12,7 pt de altura de linha — o 8 pt ficava quase colado e a descrição em
+// duas linhas montava em cima do SKU seguinte. Agora uso 17 pt entre linhas de
+// tabela e 15 pt entre linhas de texto, e cada bloco sabe onde está.
 // ============================================================
 
 interface ImagePayload {
@@ -50,21 +56,66 @@ export async function preloadOrderPdfLogo(): Promise<ImagePayload | null> {
       img.onload = () => {
         try {
           const canvas = document.createElement('canvas')
-          const w = img.naturalWidth || 600
-          const h = img.naturalHeight || 300
-          canvas.width = w
-          canvas.height = h
-          const ctx = canvas.getContext('2d')
-          if (!ctx) {
+          // recorta a margem branca da arte antes de embutir: a imagem original
+          // é quadrada com muito branco em volta, e sem o recorte a logo sai
+          // pequena e fora de centro no papel.
+          const w0 = img.naturalWidth || 600
+          const h0 = img.naturalHeight || 300
+          canvas.width = w0
+          canvas.height = h0
+          const ctx0 = canvas.getContext('2d')
+          if (!ctx0) {
             resolve(null)
             return
           }
-          // fundo branco, para o JPEG não virar preto
-          ctx.fillStyle = '#ffffff'
-          ctx.fillRect(0, 0, w, h)
-          ctx.drawImage(img, 0, 0, w, h)
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.92)
-          cachedLogo = { jpegBytes: dataUrlToBytes(dataUrl), width: w, height: h }
+          ctx0.fillStyle = '#ffffff'
+          ctx0.fillRect(0, 0, w0, h0)
+          ctx0.drawImage(img, 0, 0, w0, h0)
+          const dados = ctx0.getImageData(0, 0, w0, h0).data
+
+          let minX = w0
+          let minY = h0
+          let maxX = -1
+          let maxY = -1
+          for (let yy = 0; yy < h0; yy++) {
+            for (let xx = 0; xx < w0; xx++) {
+              const i = (yy * w0 + xx) * 4
+              const r = dados[i]
+              const g = dados[i + 1]
+              const b = dados[i + 2]
+              if (r < 245 || g < 245 || b < 245) {
+                if (xx < minX) minX = xx
+                if (xx > maxX) maxX = xx
+                if (yy < minY) minY = yy
+                if (yy > maxY) maxY = yy
+              }
+            }
+          }
+          if (maxX <= minX || maxY <= minY) {
+            minX = 0
+            minY = 0
+            maxX = w0 - 1
+            maxY = h0 - 1
+          }
+
+          const larguraArte = maxX - minX + 1
+          const alturaArte = maxY - minY + 1
+          const alvoW = 760
+          const alvoH = Math.round((alturaArte * alvoW) / larguraArte)
+
+          const c2 = document.createElement('canvas')
+          c2.width = alvoW
+          c2.height = alvoH
+          const ctx2 = c2.getContext('2d')
+          if (!ctx2) {
+            resolve(null)
+            return
+          }
+          ctx2.fillStyle = '#ffffff'
+          ctx2.fillRect(0, 0, alvoW, alvoH)
+          ctx2.drawImage(canvas, minX, minY, larguraArte, alturaArte, 0, 0, alvoW, alvoH)
+          const jpg = c2.toDataURL('image/jpeg', 0.94)
+          cachedLogo = { jpegBytes: dataUrlToBytes(jpg), width: alvoW, height: alvoH }
           resolve(cachedLogo)
         } catch (_) {
           resolve(null)
@@ -79,7 +130,6 @@ export async function preloadOrderPdfLogo(): Promise<ImagePayload | null> {
   return logoPromise
 }
 
-/** Remove acentos e caracteres fora do ASCII imprimível */
 function clean(text: string | null | undefined): string {
   if (!text) return ''
   return String(text)
@@ -119,245 +169,213 @@ function wrap(text: string, max = 78): string[] {
   return out
 }
 
-function money(v: number | null | undefined): string {
-  const n = Number(v) || 0
-  return (
-    'R$ ' +
-    n
-      .toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-      .replace(/\s+/g, ' ')
-  )
-}
-
 export interface OrderPdfData {
   order: Order
   items: OrderItem[]
-  customer?: Customer | null
+  /** ignorado: a via de produção não mostra cliente. Mantido para não quebrar chamadas. */
+  customer?: unknown
 }
 
 /**
  * Gera os bytes do PDF da FOLHA DA OS (via produção).
+ *
+ * SEM cliente, SEM preço, SEM dados da empresa. Só o que o mecânico precisa.
  */
 export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | null): Uint8Array {
-  const { order, items, customer } = data
+  const { order, items } = data
   const encoder = new TextEncoder()
-
   const temLogo = Boolean(logo && logo.jpegBytes && logo.jpegBytes.length > 0)
 
-  const marginX = 36
+  const marginX = 40
   const pageWidth = 595
+  const pageHeight = 842
+  const rightX = pageWidth - marginX
+
   let s = ''
 
-  // barra do topo
-  s += '0.04 0.48 0.32 rg\n'
-  s += `0 834 ${pageWidth} 8 re f\n`
-
-  // logo
+  // ---------------------------------------------------------------- cabeçalho
+  // A logo à esquerda (proporção preservada), o título à direita.
+  const logoW = 190
+  const logoH = temLogo && logo ? (logo.height * logoW) / logo.width : 0
+  const logoY = pageHeight - 46 - logoH
   if (temLogo && logo) {
     s += 'q\n'
-    s += `114 0 0 57 ${marginX} 762 cm\n`
+    s += `${logoW} 0 0 ${logoH} ${marginX} ${logoY} cm\n`
     s += '/ImLogo Do\n'
     s += 'Q\n'
   }
 
-  // título à direita
+  // título alinhado à direita
   const titulo = 'ORDEM DE SERVICO'
+  const tituloW = titulo.length * 9.4 // Helvetica-Bold 16pt, medida aproximada
   s += '0.06 0.09 0.16 rg\n'
-  s += 'BT /F2 17 Tf 1 0 0 1 360 800 Tm (' + esc(titulo) + ') Tj ET\n'
-  s += 'BT /F2 11 Tf 1 0 0 1 360 783 Tm (' + esc(clean(order.code || 'OS')) + ') Tj ET\n'
+  s += `BT /F2 16 Tf 1 0 0 1 ${rightX - tituloW} ${pageHeight - 58} Tm (${esc(titulo)}) Tj ET\n`
 
-  // empresa
-  s += 'BT /F2 9 Tf 1 0 0 1 205 815 Tm (RPA AUTO PECAS) Tj ET\n'
-  s += 'BT /F1 8 Tf 1 0 0 1 205 803 Tm (R. Dinieper 159 - Vila Ipojuca - Lapa) Tj ET\n'
-  s += 'BT /F1 8 Tf 1 0 0 1 205 792 Tm (Sao Paulo - SP  -  CNPJ 00.496.593/0001-29) Tj ET\n'
+  // número em destaque, logo abaixo
+  const numero = clean(order.code || 'OS')
+  const numeroW = numero.length * 9.4
+  s += `BT /F2 16 Tf 1 0 0 1 ${rightX - numeroW} ${pageHeight - 80} Tm (${esc(numero)}) Tj ET\n`
 
-  // linha
-  s += '0.85 0.88 0.92 RG 0.8 w\n'
-  s += '36 752 m 559 752 l S\n'
-
-  // dados do cliente / OS
-  let y = 733
-  const nomeCliente = clean(customer?.name || order.client_name || 'Cliente')
-  const fone = clean(customer?.phone || '')
-  const dataAbertura = new Date(order.created || Date.now()).toLocaleDateString('pt-BR')
-  const dataEntrega = order.promised_delivery_date
-    ? new Date(order.promised_delivery_date).toLocaleDateString('pt-BR')
-    : ''
-
-  const linha = (rotulo: string, valor: string) => {
-    s += 'BT /F2 9 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc(rotulo) + ') Tj ET\n'
-    s += 'BT /F1 9 Tf 1 0 0 1 110 ' + y + ' Tm (' + esc(valor) + ') Tj ET\n'
-    y -= 14
+  // veículo (o mecânico precisa saber em que carro é)
+  if (order.vehicle) {
+    const v = 'VEICULO: ' + clean(order.vehicle)
+    const vW = v.length * 4.9 // Helvetica 10pt
+    s +=
+      'BT /F1 10 Tf 1 0 0 1 ' +
+      (rightX - vW) +
+      ' ' +
+      (pageHeight - 98) +
+      ' Tm (' +
+      esc(v) +
+      ') Tj ET\n'
   }
 
-  linha('CLIENTE:', nomeCliente)
-  if (fone) linha('TELEFONE:', fone)
-  if (order.vehicle) linha('VEICULO:', clean(order.vehicle))
-  linha('ABERTURA:', dataAbertura)
-  if (dataEntrega) linha('PREVISAO:', dataEntrega)
+  // régua sob o cabeçalho
+  const yTopo = Math.min(logoY, pageHeight - 112) - 16
+  s += '0.80 0.84 0.89 RG 1 w\n'
+  s += `${marginX} ${yTopo} m ${rightX} ${yTopo} l S\n`
 
-  // nota / sem nota e pagamento
-  const modoNota =
-    order.invoice_mode === 'sem_nota' ? 'SEM NOTA' : order.invoice_mode === 'nota' ? 'COM NOTA' : ''
-  if (modoNota) {
-    s += 'BT /F2 9 Tf 1 0 0 1 300 ' + 733 + ' Tm (' + esc('DOCUMENTO:') + ') Tj ET\n'
-    s += 'BT /F1 9 Tf 1 0 0 1 375 733 Tm (' + esc(modoNota) + ') Tj ET\n'
-  }
-  const rotuloPg: Record<string, string> = {
-    pix: 'Pix',
-    dinheiro: 'Dinheiro',
-    debito: 'Cartao debito',
-    credito: 'Cartao credito',
-    credito_parcelado: 'Credito parcelado',
-    boleto: 'Boleto',
-    transferencia: 'Transferencia',
-    outros: 'Outros',
-  }
-  if (order.payment_method) {
-    let pg = rotuloPg[order.payment_method] || order.payment_method
-    if (order.payment_method === 'credito_parcelado' && order.installments) {
-      pg += ' ' + order.installments + 'x'
-    }
-    s += 'BT /F2 9 Tf 1 0 0 1 300 ' + 719 + ' Tm (' + esc('PAGAMENTO:') + ') Tj ET\n'
-    s += 'BT /F1 9 Tf 1 0 0 1 375 719 Tm (' + esc(pg) + ') Tj ET\n'
-  }
+  let y = yTopo - 30
 
-  y -= 10
-  s += '0.85 0.88 0.92 RG 0.8 w\n'
-  s += `36 ${y} m 559 ${y} l S\n`
-  y -= 20
+  // ------------------------------------------------- PRODUTOS SUBSTITUÍDOS
+  s += '0.06 0.09 0.16 rg\n'
+  s +=
+    'BT /F2 12 Tf 1 0 0 1 ' +
+    marginX +
+    ' ' +
+    y +
+    ' Tm (' +
+    esc('PRODUTOS SUBSTITUIDOS') +
+    ') Tj ET\n'
+  y -= 8
+  s += '0.04 0.48 0.32 RG 2 w\n'
+  s += `${marginX} ${y} m ${marginX + 150} ${y} l S\n`
+  y -= 22
 
-  // ------------------------------------------------------------
-  // 1. PRODUTOS QUE VÃO SER SUBSTITUÍDOS
-  // ------------------------------------------------------------
+  // Linha de texto com espaçamento folgado: 9 pt de fonte, 17 pt entre linhas.
+  // Este é o número que conserta a "letra em cima da outra".
+  const LINHA = 17
+
   const produtos = items.filter((it) => (it.item_type || 'produto') === 'produto')
-  const servicos = items.filter((it) => it.item_type === 'servico')
-
-  s += 'BT /F2 11 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc('PRODUTOS SUBSTITUIDOS') + ') Tj ET\n'
-  y -= 16
-
-  // cabeçalho da tabela
-  s += 'BT /F2 8 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc('SKU') + ') Tj ET\n'
-  s += 'BT /F2 8 Tf 1 0 0 1 90 ' + y + ' Tm (' + esc('DESCRICAO') + ') Tj ET\n'
-  s += 'BT /F2 8 Tf 1 0 0 1 430 ' + y + ' Tm (' + esc('QTD') + ') Tj ET\n'
-  s += 'BT /F2 8 Tf 1 0 0 1 480 ' + y + ' Tm (' + esc('VALOR') + ') Tj ET\n'
-  y -= 4
-  s += '0.85 0.88 0.92 RG 0.5 w\n'
-  s += `36 ${y} m 559 ${y} l S\n`
-  y -= 13
 
   if (produtos.length === 0) {
-    s += 'BT /F1 9 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc('(nenhum produto)') + ') Tj ET\n'
-    y -= 14
+    s += '0.45 0.48 0.55 rg\n'
+    s +=
+      'BT /F1 10 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc('(nenhum produto)') + ') Tj ET\n'
+    s += '0 0 0 rg\n'
+    y -= LINHA
   }
 
   for (const p of produtos) {
-    // o descritivo do produto substituído vem primeiro: é o que o mecânico lê
-    const desc = clean(p.replaced_part || p.name || '')
-    const linhasDesc = wrap(desc, 52)
-    const primeira = linhasDesc[0] || ''
-    const valorLinha = p.is_courtesy ? 'cortesia' : money(p.line_total)
+    // SKU numa linha própria, em negrito — é o que o mecânico procura primeiro
+    const sku = clean(p.sku || '')
+    const qtd = Number(p.quantity_ordered) || 1
+    if (sku) {
+      s += 'BT /F2 9 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc(sku) + ') Tj ET\n'
+    }
+    // quantidade à direita da mesma linha
+    const txtQtd = String(qtd) + ' un.'
+    const qtdW = txtQtd.length * 4.9
+    s += 'BT /F1 9 Tf 1 0 0 1 ' + (rightX - qtdW) + ' ' + y + ' Tm (' + esc(txtQtd) + ') Tj ET\n'
+    y -= LINHA
 
-    s += 'BT /F1 9 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc(clean(p.sku || '')) + ') Tj ET\n'
-    s += 'BT /F1 9 Tf 1 0 0 1 90 ' + y + ' Tm (' + esc(primeira) + ') Tj ET\n'
-    s +=
-      'BT /F1 9 Tf 1 0 0 1 430 ' + y + ' Tm (' + esc(String(p.quantity_ordered || 1)) + ') Tj ET\n'
-    s += 'BT /F1 9 Tf 1 0 0 1 480 ' + y + ' Tm (' + esc(valorLinha) + ') Tj ET\n'
-    y -= 13
-    for (let i = 1; i < linhasDesc.length; i++) {
-      s += 'BT /F1 9 Tf 1 0 0 1 90 ' + y + ' Tm (' + esc(linhasDesc[i]) + ') Tj ET\n'
-      y -= 13
+    // descrição do que vai ser substituído, indentada e quebrada com folga
+    const desc = clean(p.replaced_part || p.name || '')
+    const linhas = wrap(desc, 74)
+    for (const l of linhas) {
+      s += 'BT /F1 10 Tf 1 0 0 1 ' + (marginX + 14) + ' ' + y + ' Tm (' + esc(l) + ') Tj ET\n'
+      y -= LINHA
     }
-    // linha extra: nome do produto quando há descritivo diferente
-    if (p.replaced_part && p.name) {
-      s +=
-        'BT /F1 8 Tf 0.35 0.38 0.45 rg 1 0 0 1 90 ' + y + ' Tm (' + esc(clean(p.name)) + ') Tj ET\n'
+    // nome do catálogo só quando acrescenta algo diferente do descritivo
+    if (p.replaced_part && p.name && clean(p.name) !== clean(p.replaced_part)) {
+      const sub = wrap(clean(p.name), 80)
+      s += '0.42 0.45 0.52 rg\n'
+      for (const l of sub) {
+        s += 'BT /F1 8 Tf 1 0 0 1 ' + (marginX + 14) + ' ' + y + ' Tm (' + esc(l) + ') Tj ET\n'
+        y -= 14
+      }
       s += '0 0 0 rg\n'
-      y -= 12
     }
+    y -= 6 // respiro entre produtos
   }
 
+  // ------------------------------------------------------------- SERVIÇOS
   y -= 12
-  s += '0.85 0.88 0.92 RG 0.8 w\n'
-  s += `36 ${y} m 559 ${y} l S\n`
-  y -= 20
+  s += '0.06 0.09 0.16 rg\n'
+  s += 'BT /F2 12 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc('SERVICOS') + ') Tj ET\n'
+  y -= 8
+  s += '0.04 0.48 0.32 RG 2 w\n'
+  s += `${marginX} ${y} m ${marginX + 90} ${y} l S\n`
+  y -= 22
 
-  // ------------------------------------------------------------
-  // 2. SERVIÇOS
-  // ------------------------------------------------------------
-  s += 'BT /F2 11 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc('SERVICOS') + ') Tj ET\n'
-  y -= 16
-
+  const servicos = items.filter((it) => it.item_type === 'servico')
   if (servicos.length === 0) {
-    s += 'BT /F1 9 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc('(nenhum servico)') + ') Tj ET\n'
-    y -= 14
+    s += '0.45 0.48 0.55 rg\n'
+    s +=
+      'BT /F1 10 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc('(nenhum servico)') + ') Tj ET\n'
+    s += '0 0 0 rg\n'
+    y -= LINHA
   }
   for (const sv of servicos) {
     const nome = clean(sv.service_description || sv.name || 'Servico')
-    const linhas = wrap(nome, 58)
-    s += 'BT /F1 9 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc(linhas[0] || '') + ') Tj ET\n'
-    s +=
-      'BT /F1 9 Tf 1 0 0 1 430 ' +
-      y +
-      ' Tm (x' +
-      esc(String(sv.quantity_ordered || 1)) +
-      ') Tj ET\n'
-    s +=
-      'BT /F1 9 Tf 1 0 0 1 480 ' +
-      y +
-      ' Tm (' +
-      esc(sv.is_courtesy ? 'cortesia' : money(sv.line_total)) +
-      ') Tj ET\n'
-    y -= 13
-    for (let i = 1; i < linhas.length; i++) {
-      s += 'BT /F1 9 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc(linhas[i]) + ') Tj ET\n'
-      y -= 13
+    for (const l of wrap(nome, 74)) {
+      // marcador quadrado, como lista
+      s += '0.04 0.48 0.32 rg\n'
+      s += `${marginX} ${y + 2} 4 4 re f\n`
+      s += '0 0 0 rg\n'
+      s += 'BT /F1 10 Tf 1 0 0 1 ' + (marginX + 14) + ' ' + y + ' Tm (' + esc(l) + ') Tj ET\n'
+      y -= LINHA
     }
+    y -= 4
   }
 
+  // ----------------------------------------------------------- OBSERVAÇÃO
   y -= 12
-  s += '0.85 0.88 0.92 RG 0.8 w\n'
-  s += `36 ${y} m 559 ${y} l S\n`
-  y -= 20
-
-  // ------------------------------------------------------------
-  // 3. OBSERVAÇÃO (escrita à mão)
-  // ------------------------------------------------------------
-  s += 'BT /F2 11 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc('OBSERVACAO') + ') Tj ET\n'
-  y -= 14
+  s += '0.06 0.09 0.16 rg\n'
+  s += 'BT /F2 12 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc('OBSERVACAO') + ') Tj ET\n'
+  y -= 8
+  s += '0.04 0.48 0.32 RG 2 w\n'
+  s += `${marginX} ${y} m ${marginX + 120} ${y} l S\n`
+  y -= 24
 
   const obs = clean(order.notes || '')
   if (obs) {
-    for (const l of wrap(obs, 92)) {
-      s += 'BT /F1 9 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc(l) + ') Tj ET\n'
-      y -= 13
+    for (const l of wrap(obs, 86)) {
+      s += 'BT /F1 10 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc(l) + ') Tj ET\n'
+      y -= LINHA
     }
+    y -= 8
   }
 
-  // espaço em branco para ele escrever à mão (é o que ele faz)
-  const fimObs = Math.max(y - 30, 200)
-  for (let ly = y - 12; ly > fimObs; ly -= 19) {
-    s += '0.8 0.83 0.88 RG 0.4 w\n'
-    s += `36 ${ly} m 559 ${ly} l S\n`
+  // linhas para ele escrever à mão — o que ele faz de verdade na bancada
+  const rodapeY = 132
+  while (y > rodapeY + 10) {
+    s += '0.84 0.86 0.90 RG 0.5 w\n'
+    s += `${marginX} ${y} m ${rightX} ${y} l S\n`
+    y -= 24
   }
 
-  // rodapé com a assinatura de quem executou
-  s += '0.85 0.88 0.92 RG 0.8 w\n'
-  s += '36 150 m 559 150 l S\n'
+  // assinaturas
+  s += '0.80 0.84 0.89 RG 1 w\n'
+  s += `${marginX} ${rodapeY} m ${rightX} ${rodapeY} l S\n`
   s +=
-    'BT /F1 9 Tf 1 0 0 1 36 128 Tm (' +
-    esc('Executado por: ______________________________') +
+    'BT /F1 9 Tf 1 0 0 1 ' +
+    marginX +
+    ' ' +
+    (rodapeY - 20) +
+    ' Tm (' +
+    esc('Executado por') +
     ') Tj ET\n'
-  s += 'BT /F1 9 Tf 1 0 0 1 330 128 Tm (' + esc('Data: ____/____/______') + ') Tj ET\n'
   s +=
-    'BT /F1 7 Tf 0.45 0.48 0.55 rg 1 0 0 1 36 60 Tm (' +
-    esc('VIA PRODUCAO - ' + (order.code || 'OS') + ' - gerada pelo CRM') +
+    'BT /F1 9 Tf 1 0 0 1 ' +
+    (rightX - 96) +
+    ' ' +
+    (rodapeY - 20) +
+    ' Tm (' +
+    esc('Data: ___/___/_____') +
     ') Tj ET\n'
-  s += '0 0 0 rg\n'
 
-  // ------------------------------------------------------------
-  // montagem do PDF
-  // ------------------------------------------------------------
+  // --------------------------------------------------------------- PDF
   const contentBytes = encoder.encode(s)
   const numObjects = temLogo ? 7 : 6
   const resourcesStr = temLogo
@@ -379,7 +397,6 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
       `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources ${resourcesStr} >>\nendobj\n`,
     ),
   })
-
   const h4 = encoder.encode(`4 0 obj\n<< /Length ${contentBytes.length} >>\nstream\n`)
   const f4 = encoder.encode('\nendstream\nendobj\n')
   const o4 = new Uint8Array(h4.length + contentBytes.length + f4.length)
@@ -387,7 +404,6 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
   o4.set(contentBytes, h4.length)
   o4.set(f4, h4.length + contentBytes.length)
   chunks.push({ id: 4, data: o4 })
-
   chunks.push({
     id: 5,
     data: encoder.encode(
@@ -400,7 +416,6 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
       '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
     ),
   })
-
   if (temLogo && logo) {
     const h7 = encoder.encode(
       `7 0 obj\n<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logo.jpegBytes.length} >>\nstream\n`,
@@ -441,7 +456,6 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
   return finalPdf
 }
 
-/** Abre a folha da OS para impressão (o navegador pede a confirmação de quem imprime) */
 export async function printOrderPdf(data: OrderPdfData): Promise<void> {
   const logo = await preloadOrderPdfLogo()
   const bytes = generateOrderPdfBytes(data, logo)
@@ -463,7 +477,6 @@ export async function printOrderPdf(data: OrderPdfData): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 
-/** Baixa a folha da OS */
 export async function downloadOrderPdf(data: OrderPdfData): Promise<void> {
   const logo = await preloadOrderPdfLogo()
   const bytes = generateOrderPdfBytes(data, logo)
