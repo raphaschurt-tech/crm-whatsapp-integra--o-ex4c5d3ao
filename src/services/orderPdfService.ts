@@ -55,35 +55,39 @@ export async function preloadOrderPdfLogo(): Promise<ImagePayload | null> {
       img.crossOrigin = 'anonymous'
       img.onload = () => {
         try {
-          const canvas = document.createElement('canvas')
-          // recorta a margem branca da arte antes de embutir: a imagem original
-          // é quadrada com muito branco em volta, e sem o recorte a logo sai
-          // pequena e fora de centro no papel.
+          // A arte original é um PNG de 4500x4500 com MUITO branco em volta.
+          // ⚠️ MEDIDO (04/12): varrer os 20 milhões de pixels procurando a
+          // margem travava a aba por segundos — ele clicava em "Imprimir" e
+          // achava que não funcionava.
+          // Agora: REDUZO primeiro para 760 px e só então procuro a margem.
+          const ALVO = 760
           const w0 = img.naturalWidth || 600
           const h0 = img.naturalHeight || 300
-          canvas.width = w0
-          canvas.height = h0
+          const redW = Math.min(ALVO, w0)
+          const redH = Math.max(1, Math.round((h0 * redW) / w0))
+
+          const canvas = document.createElement('canvas')
+          canvas.width = redW
+          canvas.height = redH
           const ctx0 = canvas.getContext('2d')
           if (!ctx0) {
             resolve(null)
             return
           }
           ctx0.fillStyle = '#ffffff'
-          ctx0.fillRect(0, 0, w0, h0)
-          ctx0.drawImage(img, 0, 0, w0, h0)
-          const dados = ctx0.getImageData(0, 0, w0, h0).data
+          ctx0.fillRect(0, 0, redW, redH)
+          ctx0.drawImage(img, 0, 0, redW, redH)
+          const dados = ctx0.getImageData(0, 0, redW, redH).data
 
-          let minX = w0
-          let minY = h0
+          let minX = redW
+          let minY = redH
           let maxX = -1
           let maxY = -1
-          for (let yy = 0; yy < h0; yy++) {
-            for (let xx = 0; xx < w0; xx++) {
-              const i = (yy * w0 + xx) * 4
-              const r = dados[i]
-              const g = dados[i + 1]
-              const b = dados[i + 2]
-              if (r < 245 || g < 245 || b < 245) {
+          for (let yy = 0; yy < redH; yy++) {
+            const base = yy * redW * 4
+            for (let xx = 0; xx < redW; xx++) {
+              const i = base + xx * 4
+              if (dados[i] < 245 || dados[i + 1] < 245 || dados[i + 2] < 245) {
                 if (xx < minX) minX = xx
                 if (xx > maxX) maxX = xx
                 if (yy < minY) minY = yy
@@ -94,14 +98,14 @@ export async function preloadOrderPdfLogo(): Promise<ImagePayload | null> {
           if (maxX <= minX || maxY <= minY) {
             minX = 0
             minY = 0
-            maxX = w0 - 1
-            maxY = h0 - 1
+            maxX = redW - 1
+            maxY = redH - 1
           }
 
           const larguraArte = maxX - minX + 1
           const alturaArte = maxY - minY + 1
-          const alvoW = 760
-          const alvoH = Math.round((alturaArte * alvoW) / larguraArte)
+          const alvoW = larguraArte
+          const alvoH = alturaArte
 
           const c2 = document.createElement('canvas')
           c2.width = alvoW
