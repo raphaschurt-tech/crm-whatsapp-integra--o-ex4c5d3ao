@@ -146,6 +146,52 @@ function clean(text: string | null | undefined): string {
     .trim()
 }
 
+// Larguras oficiais (milésimos de em) da Helvetica e da Helvetica-Bold: servem
+// para MEDIR o texto em vez de estimar "9,4 por letra" — era dessa estimativa
+// que vinha o desalinhamento entre o título e o número da OS.
+const W_HELV = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+  556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+  611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+  667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+  222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+  761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761,
+  761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 278, 333, 556, 556, 556, 556,
+  260, 556, 333, 737, 370, 556, 584, 333, 737, 333, 400, 584, 333, 333, 333, 556, 537, 278, 333,
+  333, 365, 556, 834, 834, 834, 611, 667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667,
+  278, 278, 278, 278, 722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667,
+  611, 556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278, 556, 556,
+  556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
+]
+const W_HELV_B = [
+  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+  556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667,
+  611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+  667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556,
+  278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+  761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761,
+  761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 761, 278, 333, 556, 556, 556, 556,
+  280, 556, 333, 737, 370, 556, 584, 333, 737, 333, 400, 584, 333, 333, 333, 611, 556, 278, 333,
+  333, 365, 556, 834, 834, 834, 611, 722, 722, 722, 722, 722, 722, 1000, 722, 667, 667, 667, 667,
+  278, 278, 278, 278, 722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667,
+  611, 556, 556, 556, 556, 556, 556, 889, 556, 556, 556, 556, 556, 278, 278, 278, 278, 611, 611,
+  611, 611, 611, 611, 611, 584, 611, 611, 611, 611, 611, 556, 611, 556,
+]
+
+function larguraTexto(texto: string, tamanho: number, negrito: boolean): number {
+  const tab = negrito ? W_HELV_B : W_HELV
+  let total = 0
+  for (let i = 0; i < texto.length; i++) {
+    const code = texto.charCodeAt(i)
+    if (code < 32 || code > 255) {
+      total += 500
+      continue
+    }
+    total += tab[code - 32] || 500
+  }
+  return (total * tamanho) / 1000
+}
+
 function esc(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
 }
@@ -209,33 +255,41 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
     s += 'Q\n'
   }
 
-  // título alinhado à direita
-  const titulo = 'ORDEM DE SERVICO'
-  const tituloW = titulo.length * 9.4 // Helvetica-Bold 16pt, medida aproximada
-  s += '0.06 0.09 0.16 rg\n'
-  s += `BT /F2 16 Tf 1 0 0 1 ${rightX - tituloW} ${pageHeight - 58} Tm (${esc(titulo)}) Tj ET\n`
-
-  // número em destaque, logo abaixo
-  const numero = clean(order.code || 'OS')
-  const numeroW = numero.length * 9.4
-  s += `BT /F2 16 Tf 1 0 0 1 ${rightX - numeroW} ${pageHeight - 80} Tm (${esc(numero)}) Tj ET\n`
-
-  // veículo (o mecânico precisa saber em que carro é)
-  if (order.vehicle) {
-    const v = 'VEICULO: ' + clean(order.vehicle)
-    const vW = v.length * 4.9 // Helvetica 10pt
-    s +=
-      'BT /F1 10 Tf 1 0 0 1 ' +
-      (rightX - vW) +
+  // ---- COLUNA DIREITA: título, número e veículo ----
+  // Medido com a tabela oficial de largura (larguraTexto), não com "9,4 por
+  // letra": era dessa estimativa aproximada que vinha o desalinhamento.
+  const direita = (texto: string, tamanho: number, negrito: boolean, topoY: number) => {
+    const lw = larguraTexto(texto, tamanho, negrito)
+    const fonte = negrito ? '/F2' : '/F1'
+    return (
+      'BT ' +
+      fonte +
       ' ' +
-      (pageHeight - 98) +
+      tamanho +
+      ' Tf 1 0 0 1 ' +
+      (rightX - lw) +
+      ' ' +
+      topoY +
       ' Tm (' +
-      esc(v) +
+      esc(texto) +
       ') Tj ET\n'
+    )
+  }
+
+  s += '0.06 0.09 0.16 rg\n'
+  const topoTitulo = pageHeight - 66
+  s += direita('ORDEM DE SERVICO', 18, true, topoTitulo)
+  s += direita(clean(order.code || 'OS'), 18, true, topoTitulo - 30)
+  let topoVeiculo = topoTitulo - 30
+  if (order.vehicle) {
+    topoVeiculo = topoTitulo - 56
+    s += '0.20 0.24 0.30 rg\n'
+    s += direita('VEICULO: ' + clean(order.vehicle), 10, false, topoVeiculo)
+    s += '0 0 0 rg\n'
   }
 
   // régua sob o cabeçalho
-  const yTopo = Math.min(logoY, pageHeight - 112) - 16
+  const yTopo = Math.min(logoY, topoVeiculo) - 26
   s += '0.80 0.84 0.89 RG 1 w\n'
   s += `${marginX} ${yTopo} m ${rightX} ${yTopo} l S\n`
 
@@ -258,7 +312,7 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
 
   // Linha de texto com espaçamento folgado: 9 pt de fonte, 17 pt entre linhas.
   // Este é o número que conserta a "letra em cima da outra".
-  const LINHA = 17
+  const LINHA = 22
 
   const produtos = items.filter((it) => (it.item_type || 'produto') === 'produto')
 
@@ -285,18 +339,18 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
 
     // descrição do que vai ser substituído, indentada e quebrada com folga
     const desc = clean(p.replaced_part || p.name || '')
-    const linhas = wrap(desc, 74)
+    const linhas = wrap(desc, 66)
     for (const l of linhas) {
       s += 'BT /F1 10 Tf 1 0 0 1 ' + (marginX + 14) + ' ' + y + ' Tm (' + esc(l) + ') Tj ET\n'
       y -= LINHA
     }
     // nome do catálogo só quando acrescenta algo diferente do descritivo
     if (p.replaced_part && p.name && clean(p.name) !== clean(p.replaced_part)) {
-      const sub = wrap(clean(p.name), 80)
+      const sub = wrap(clean(p.name), 70)
       s += '0.42 0.45 0.52 rg\n'
       for (const l of sub) {
         s += 'BT /F1 8 Tf 1 0 0 1 ' + (marginX + 14) + ' ' + y + ' Tm (' + esc(l) + ') Tj ET\n'
-        y -= 14
+        y -= 19
       }
       s += '0 0 0 rg\n'
     }
@@ -322,7 +376,7 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
   }
   for (const sv of servicos) {
     const nome = clean(sv.service_description || sv.name || 'Servico')
-    for (const l of wrap(nome, 74)) {
+    for (const l of wrap(nome, 66)) {
       // marcador quadrado, como lista
       s += '0.04 0.48 0.32 rg\n'
       s += `${marginX} ${y + 2} 4 4 re f\n`
@@ -344,7 +398,7 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
 
   const obs = clean(order.notes || '')
   if (obs) {
-    for (const l of wrap(obs, 86)) {
+    for (const l of wrap(obs, 78)) {
       s += 'BT /F1 10 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc(l) + ') Tj ET\n'
       y -= LINHA
     }
