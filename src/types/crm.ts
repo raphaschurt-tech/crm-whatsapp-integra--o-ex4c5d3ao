@@ -170,6 +170,9 @@ export interface Quote extends RecordModel {
   notes?: string
   payment_link?: string
   payment_token?: string
+  invoice_mode?: InvoiceMode
+  payment_method?: OrderPaymentMethod
+  installments?: number
 }
 
 export interface QuoteItem extends RecordModel {
@@ -300,32 +303,62 @@ export interface PurchaseRequest extends RecordModel {
 }
 
 export type OrderFinancialStatus = 'pendente' | 'pago'
-export type OrderCommercialStatus = 'aberto' | 'cancelado'
+export type OrderCommercialStatus =
+  | 'aberto'
+  | 'em_andamento'
+  | 'pronto'
+  | 'faturado'
+  | 'entregue'
+  | 'cancelado'
+
+export type InvoiceMode = 'nota' | 'sem_nota'
+export type OrderPaymentMethod =
+  | 'pix'
+  | 'dinheiro'
+  | 'debito'
+  | 'credito'
+  | 'credito_parcelado'
+  | 'boleto'
+  | 'transferencia'
+  | 'outros'
 
 export interface OrderItem extends RecordModel {
   order_id: string
-  product_id: string
+  product_id?: string
   sku?: string
   name: string
+  item_type?: 'produto' | 'servico'
+  service?: string
+  service_description?: string
+  replaced_part?: string
+  is_courtesy?: boolean
   unit_price: number
   quantity_ordered: number
   quantity_reserved: number
   line_total: number
   expand?: {
     product_id?: Product
+    service?: Service
     [key: string]: any
   }
 }
 
 export interface Order extends RecordModel {
   code: string
-  quote_id: string
+  quote_id?: string
+  customer_id?: string
   client_name: string
   total: number
   financial_status: OrderFinancialStatus
   commercial_status: OrderCommercialStatus
   promised_delivery_date?: string
   responsible?: string
+  notes?: string
+  vehicle?: string
+  invoice_mode?: InvoiceMode
+  payment_method?: OrderPaymentMethod
+  installments?: number
+  print_token?: string
   expand?: {
     quote_id?: Quote
     responsible?: User
