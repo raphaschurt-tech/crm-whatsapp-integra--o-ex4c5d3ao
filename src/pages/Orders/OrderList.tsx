@@ -15,6 +15,7 @@ import {
   Calendar,
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
+import { printOrderPdf } from '@/services/orderPdfService'
 import { Order, OrderItem, OrderCommercialStatus, OrderFinancialStatus } from '@/types/crm'
 import { formatCurrency } from '@/lib/whatsapp'
 import { useRealtime } from '@/hooks/use-realtime'
@@ -544,6 +545,25 @@ export default function OrderList() {
                 <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar Pedido
               </Button>
             )}
+
+            {selectedOrder && (
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                onClick={() =>
+                  printOrderPdf({
+                    order: selectedOrder,
+                    items: orderItems,
+                    customer: (selectedOrder as any).expand?.customer_id || null,
+                  })
+                }
+                className="bg-emerald-600 hover:bg-emerald-700 text-xs"
+              >
+                Imprimir OS (via producao)
+              </Button>
+            )}
+
             <Button
               type="button"
               variant="outline"
