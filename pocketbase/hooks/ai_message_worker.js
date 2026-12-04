@@ -2794,6 +2794,68 @@ onRecordAfterCreateSuccess((e) => {
     let zapiSuccess = false
     let zapiErrorDetail = ''
     console.log('[WORKER-STEP] 6. Z-API send reply START to=' + maskedPhone)
+
+    // ANTI-REPETIÇÃO (04/12): a Z-API às vezes reentrega o mesmo evento e a IA
+    // respondia duas vezes a mesma coisa (caso do Alex, 20:49:22 e 20:49:25).
+    // Medido: 12 duplicatas em 383 envios (3,1%). Antes de enviar, confere se
+    // JÁ saiu exatamente este texto para este telefone nos últimos 90 segundos.
+    // Só vale para resposta automática da IA — mensagem que o dono digita nunca
+    // passa por aqui.
+    let replyJaEnviada = null
+    try {
+      const _janela = new Date(Date.now() - 90 * 1000)
+        .toISOString()
+        .replace('T', ' ')
+        .replace('Z', 'Z')
+      const _anteriores = $app.findRecordsByFilter(
+        'webhook_received',
+        'fromMe = true && created >= {:desde}',
+        '-created',
+        40,
+        0,
+        { desde: _janela },
+      )
+      const _alvo = String(cleanAiReply || '').trim()
+      for (let i = 0; i < _anteriores.length; i++) {
+        const reg = _anteriores[i]
+        let mesmoTelefone = false
+        try {
+          const ch = reg.get('chat')
+          const tel = ch && (ch.phone || (ch.length !== undefined ? ch[0] : ''))
+          mesmoTelefone =
+            String(tel || '').replace(/\D/g, '') === String(phone || '').replace(/\D/g, '')
+        } catch (_) {}
+        if (!mesmoTelefone) continue
+        let textoAnterior = ''
+        try {
+          const t = reg.get('text')
+          textoAnterior = String((t && (t.message || t)) || '').trim()
+        } catch (_) {}
+        if (textoAnterior && textoAnterior === _alvo) {
+          replyJaEnviada = reg.id
+          break
+        }
+      }
+    } catch (_) {}
+
+    if (replyJaEnviada) {
+      console.log(
+        '[AI-REPLY-DEDUPLICATED]',
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          phone: maskedPhone,
+          registroAnterior: replyJaEnviada,
+          motivo: 'mesma resposta ja enviada nos ultimos 90s',
+        }),
+      )
+      try {
+        procRecord.set('status', 'completed')
+        procRecord.set('notes', 'Resposta suprimida: identica a enviada nos ultimos 90s')
+        $app.save(procRecord)
+      } catch (_) {}
+      return
+    }
+
     try {
       const zapiSendUrl =
         'https://api.z-api.io/instances/' +

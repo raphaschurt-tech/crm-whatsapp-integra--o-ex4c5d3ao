@@ -576,6 +576,94 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
   }
 
   // ==========================================
+  // DETECÇÃO DE CONTATO COMPARTILHADO (vCard)
+  // ==========================================
+  // PEDIDO (04/12): o Raphael mandou o contato do guincho ao Alex e o sistema
+  // não guardou NADA — texto vazio, sem anexo. A IA então perguntou de novo se
+  // ele precisava do guincho. O WhatsApp manda contato como cartão (vCard) e o
+  // webhook não tinha nenhum tratamento para isso.
+  // Aqui o contato é extraído e guardado como texto legível, para a IA ver.
+  let lookedLikeContact = false
+  let contactNameOut = ''
+  let contactPhoneOut = ''
+  let contactCountOut = 0
+
+  const _extraiContatos = (fonte, profundidade) => {
+    if (!fonte || typeof fonte !== 'object' || profundidade > 3) return
+    const arr = fonte.contactsArrayMessage || fonte.contacts || fonte.vcard
+    if (Array.isArray(arr)) {
+      for (let i = 0; i < arr.length && i < 20; i++) {
+        const um = arr[i] || {}
+        const nome = String(um.displayName || um.name || um.fullName || '').trim()
+        const vcard = String(um.vcard || um.vCard || '')
+        let fone = String(um.phone || um.phoneNumber || '').replace(/\D/g, '')
+        if (!fone && vcard) {
+          // procura TEL;...:5511... no vCard
+          const mTel = vcard.match(/TEL[^:\n]*:\s*([+\d\s().-]{8,})/i)
+          if (mTel) fone = String(mTel[1]).replace(/\D/g, '')
+        }
+        if (fone && fone.length >= 10) {
+          contactCountOut++
+          if (nome) contactNameOut = contactNameOut ? contactNameOut + ', ' + nome : nome
+          if (!contactPhoneOut) contactPhoneOut = fone
+        }
+      }
+      if (contactCountOut > 0) lookedLikeContact = true
+      return
+    }
+    if (typeof arr === 'string' && arr.indexOf('BEGIN:VCARD') !== -1) {
+      const blocos = arr.split('BEGIN:VCARD')
+      for (let b = 1; b < blocos.length; b++) {
+        const bloco = blocos[b]
+        const mNome = bloco.match(/\nFN[^:\n]*:\s*([^\r\n]+)/i)
+        const mTel = bloco.match(/TEL[^:\n]*:\s*([+\d\s().-]{8,})/i)
+        const nome = mNome ? String(mNome[1]).trim() : ''
+        const fone = mTel ? String(mTel[1]).replace(/\D/g, '') : ''
+        if (fone && fone.length >= 10) {
+          contactCountOut++
+          if (nome) contactNameOut = contactNameOut ? contactNameOut + ', ' + nome : nome
+          if (!contactPhoneOut) contactPhoneOut = fone
+        }
+      }
+      if (contactCountOut > 0) lookedLikeContact = true
+      return
+    }
+    // desce um nível nos padrões conhecidos
+    const filhos = ['message', 'data', 'contactMessage', 'contact', 'messageBody']
+    for (let f = 0; f < filhos.length; f++) {
+      if (fonte[filhos[f]]) _extraiContatos(fonte[filhos[f]], profundidade + 1)
+    }
+  }
+
+  try {
+    _extraiContatos(body, 0)
+  } catch (_) {}
+
+  if (!lookedLikeContact) {
+    const tipoBruto = String(body.type || body.messageType || body.mediaType || '').toLowerCase()
+    if (
+      tipoBruto === 'contact' ||
+      tipoBruto === 'contacts' ||
+      tipoBruto === 'vcard' ||
+      tipoBruto === 'contactmessage'
+    ) {
+      lookedLikeContact = true
+    }
+  }
+
+  if (lookedLikeContact) {
+    console.log(
+      '[WEBHOOK-CONTATO-RECEBIDO]',
+      JSON.stringify({
+        telefoneDaConversa: maskedSenderPhone,
+        contatos: contactCountOut,
+        nomes: contactNameOut,
+        primeiroTelefone: contactPhoneOut,
+      }),
+    )
+  }
+
+  // ==========================================
   // DETECÇÃO DE MÍDIA (IMAGEM, VÍDEO, DOCUMENTO)
   // ==========================================
   let attachmentUrl = ''
@@ -1764,7 +1852,25 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       rec.set('type', eventType || 'ReceivedCallback')
       rec.set('phone', { phone: normalizedPhone })
       rec.set('fromMe', isFromMe)
-      rec.set('text', body.text || { message: incomingText })
+      // CONTATO COMPARTILHADO (vCard): o WhatsApp manda como cartão e não vem
+      // texto nenhum. Sem isto o registro fica vazio e a IA não vê que o contato
+      // foi enviado (caso do guincho do Alex, 03/12).
+      let textoFinal = String(incomingText || '')
+      if (lookedLikeContact) {
+        const quantos = contactCountOut > 1 ? contactCountOut + ' contatos' : '1 contato'
+        const descricao =
+          '[CONTATO ENVIADO] ' +
+          quantos +
+          (contactNameOut ? ': ' + contactNameOut : '') +
+          (contactPhoneOut ? ' — telefone ' + contactPhoneOut : '')
+        textoFinal = textoFinal ? descricao + ' | ' + textoFinal : descricao
+      } else if (!textoFinal && isAudio) {
+        // ÁUDIO: registrar que existe, para a IA não fingir que entendeu
+        textoFinal = '[ÁUDIO RECEBIDO] mensagem de voz — conteúdo não transcrito'
+      }
+      // O texto FINAL já resolve contato/áudio; body.text vem vazio nesses casos.
+      const _temTextoNoBody = String((body.text && (body.text.message || body.text)) || '').trim()
+      rec.set('text', _temTextoNoBody ? body.text : { message: textoFinal })
       rec.set('chat', { phone: normalizedPhone })
       // Se for fromMe vindo do celular do atendente, marcar explicitamente role: 'agent'
       if (isFromMe) {

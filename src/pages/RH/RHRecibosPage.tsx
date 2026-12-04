@@ -80,7 +80,25 @@ const MESES = [
 ]
 
 // O número do dono, como ele mesmo pediu: termina em 8805.
+// PEDIDO (04/12): "hoje é só no 8805, que é o meu número. Porém, futuramente,
+// eu quero que seja possível alterar." O campo já era editável, mas voltava ao
+// 8805 a cada recarga da página. Agora a escolha fica guardada no navegador —
+// quem usa no celular ou em outra máquina mantém o número que escolheu.
 const MEU_NUMERO = '5511947518805'
+const CHAVE_NUMERO_RH = 'rpa_rh_numero_envio'
+
+function numeroInicial(): string {
+  try {
+    const salvo = localStorage.getItem(CHAVE_NUMERO_RH)
+    if (salvo && salvo.replace(/\D/g, '').length >= 10) return salvo
+  } catch (_) {}
+  return MEU_NUMERO
+}
+
+function numeroValido(v: string): boolean {
+  const d = String(v || '').replace(/\D/g, '')
+  return d.length === 10 || d.length === 11 || (d.length >= 12 && d.length <= 13)
+}
 
 const TIPOS: Record<string, string> = {
   adiantamento: 'Adiantamento',
@@ -300,8 +318,16 @@ export default function RHRecibosPage() {
   const [loading, setLoading] = useState(true)
   const [competencia, setCompetencia] = useState('')
   const [enviando, setEnviando] = useState('')
-  const [numero, setNumero] = useState(MEU_NUMERO)
+  const [numero, setNumero] = useState(numeroInicial)
   const [statusEnvio, setStatusEnvio] = useState<Record<string, string>>({})
+
+  // guarda o número escolhido para não voltar ao 8805 a cada recarga (pedido 04/12)
+  const trocarNumero = (v: string) => {
+    setNumero(v)
+    try {
+      localStorage.setItem(CHAVE_NUMERO_RH, v)
+    } catch (_) {}
+  }
 
   // Filtros da aba de contabilidade (pedido dele, 01/12): um filtro só, por tipo
   // e por mês referente, em vez de duas abas e vários recibos iguais.
@@ -677,11 +703,13 @@ export default function RHRecibosPage() {
         <Label className="text-xs font-semibold text-slate-700">Enviar para o número</Label>
         <Input
           value={numero}
-          onChange={(e) => setNumero(e.target.value)}
+          onChange={(e) => trocarNumero(e.target.value)}
           className="h-8 w-44 text-sm font-mono"
           placeholder="5511947518805"
         />
-        <span className="text-[10px] text-slate-500">termina em 8805</span>
+        <span className="text-[10px] text-slate-500">
+          {numeroValido(numero) ? 'gravado neste navegador' : 'número inválido'}
+        </span>
       </div>
       {/* UMA LISTA SÓ (pedido 01/12, por voz): antes eram duas abas e ele tinha de
           lembrar em qual estava o que. Agora "Vale transporte" é um TIPO no
