@@ -297,7 +297,7 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
     const linhas = wrap(nome, 58)
     s += 'BT /F1 9 Tf 1 0 0 1 36 ' + y + ' Tm (' + esc(linhas[0] || '') + ') Tj ET\n'
     s +=
-      'BT /F1 1 9 Tf 1 0 0 1 430 ' +
+      'BT /F1 9 Tf 1 0 0 1 430 ' +
       y +
       ' Tm (x' +
       esc(String(sv.quantity_ordered || 1)) +
@@ -348,7 +348,7 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
     'BT /F1 9 Tf 1 0 0 1 36 128 Tm (' +
     esc('Executado por: ______________________________') +
     ') Tj ET\n'
-  s += 'BT /F1 1 9 Tf 1 0 0 1 330 128 Tm (' + esc('Data: ____/____/______') + ') Tj ET\n'
+  s += 'BT /F1 9 Tf 1 0 0 1 330 128 Tm (' + esc('Data: ____/____/______') + ') Tj ET\n'
   s +=
     'BT /F1 7 Tf 0.45 0.48 0.55 rg 1 0 0 1 36 60 Tm (' +
     esc('VIA PRODUCAO - ' + (order.code || 'OS') + ' - gerada pelo CRM') +
