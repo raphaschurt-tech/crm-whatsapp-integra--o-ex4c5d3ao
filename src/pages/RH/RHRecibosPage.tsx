@@ -91,7 +91,9 @@ function numeroInicial(): string {
   try {
     const salvo = localStorage.getItem(CHAVE_NUMERO_RH)
     if (salvo && salvo.replace(/\D/g, '').length >= 10) return salvo
-  } catch (_) {}
+  } catch (_) {
+    /* navegador sem localStorage: cai no número padrão */
+  }
   return MEU_NUMERO
 }
 
@@ -326,7 +328,9 @@ export default function RHRecibosPage() {
     setNumero(v)
     try {
       localStorage.setItem(CHAVE_NUMERO_RH, v)
-    } catch (_) {}
+    } catch (_) {
+      /* sem localStorage: vale só nesta sessão */
+    }
   }
 
   // Filtros da aba de contabilidade (pedido dele, 01/12): um filtro só, por tipo
