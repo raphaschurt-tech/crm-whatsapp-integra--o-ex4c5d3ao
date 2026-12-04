@@ -30,13 +30,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { CustomerSearchCombobox } from '@/components/Quotes/CustomerSearchCombobox'
 import { ProductSearchCombobox } from '@/components/Quotes/ProductSearchCombobox'
 import pb from '@/lib/pocketbase/client'
@@ -107,11 +100,6 @@ export default function QuoteForm() {
   const [items, setItems] = useState<ItemRow[]>([])
   const [discount, setDiscount] = useState<number>(0)
   const [notes, setNotes] = useState<string>('')
-  // NOTA/SEM NOTA e FORMA DE PAGAMENTO (pedido 03/12 e 04/12): marcados no
-  // orçamento e herdados pela OS. A forma de pagamento pode mudar na retirada.
-  const [invoiceMode, setInvoiceMode] = useState<'nota' | 'sem_nota' | ''>('')
-  const [paymentMethod, setPaymentMethod] = useState<string>('')
-  const [installments, setInstallments] = useState<number>(0)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   // Erro visível na tela (pedido 02/12: "cliquei em enviar e não dá erro nenhum").
@@ -185,13 +173,6 @@ export default function QuoteForm() {
         setSelectedCustomer(q.customer)
         setDiscount(q.discount || 0)
         setNotes(q.notes || '')
-        setInvoiceMode(
-          (q as any).invoice_mode === 'nota' || (q as any).invoice_mode === 'sem_nota'
-            ? (q as any).invoice_mode
-            : '',
-        )
-        setPaymentMethod((q as any).payment_method || '')
-        setInstallments(Number((q as any).installments) || 0)
 
         const qItems = await getQuoteItems(id)
         setItems(
@@ -434,9 +415,6 @@ export default function QuoteForm() {
             discount,
             total,
             notes,
-            invoice_mode: invoiceMode || undefined,
-            payment_method: paymentMethod || undefined,
-            installments: installments || undefined,
             ...(statusToSet ? { status: statusToSet } : {}),
           } as any,
           validItems,
@@ -449,15 +427,13 @@ export default function QuoteForm() {
             discount,
             total,
             notes,
-            invoice_mode: invoiceMode || undefined,
-            payment_method: paymentMethod || undefined,
-            installments: installments || undefined,
             status: statusToSet || 'rascunho',
           } as any,
           validItems,
         )
       }
 
+      // Se o orçamento foi salvo com status 'enviado', garantir que o lead vá para a coluna 'orcamento_enviado' no Pipeline
       if (statusToSet === 'enviado' && clienteId) {
         try {
           await updateCustomer(clienteId, {
@@ -875,7 +851,7 @@ export default function QuoteForm() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 border-t pt-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t pt-4">
           <div className="space-y-2">
             <Label>Observações do Orçamento</Label>
             <Textarea
@@ -885,87 +861,8 @@ export default function QuoteForm() {
                 setNotes(e.target.value)
                 markDirty(true)
               }}
-              rows={3}
+              rows={4}
             />
-            <p className="text-xs text-slate-500">
-              Vai junto na OS impressa e pode ser editada lá.
-            </p>
-          </div>
-
-          {/* NOTA E FORMA DE PAGAMENTO (03/12 e 04/12): marcadas aqui no
-              orçamento; a OS nasce sabendo e pode trocar na retirada. */}
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label>Nota fiscal</Label>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant={invoiceMode === 'nota' ? 'default' : 'outline'}
-                  onClick={() => {
-                    setInvoiceMode('nota')
-                    markDirty(true)
-                  }}
-                  className="flex-1"
-                >
-                  Com nota
-                </Button>
-                <Button
-                  type="button"
-                  variant={invoiceMode === 'sem_nota' ? 'default' : 'outline'}
-                  onClick={() => {
-                    setInvoiceMode('sem_nota')
-                    markDirty(true)
-                  }}
-                  className="flex-1"
-                >
-                  Sem nota
-                </Button>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label>Forma de pagamento</Label>
-              <Select
-                value={paymentMethod || 'nao_informado'}
-                onValueChange={(v) => {
-                  setPaymentMethod(v === 'nao_informado' ? '' : v)
-                  if (v !== 'credito_parcelado') setInstallments(0)
-                  markDirty(true)
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Escolher..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="nao_informado">Não informado</SelectItem>
-                  <SelectItem value="pix">Pix</SelectItem>
-                  <SelectItem value="dinheiro">Dinheiro</SelectItem>
-                  <SelectItem value="debito">Cartão de débito</SelectItem>
-                  <SelectItem value="credito">Cartão de crédito</SelectItem>
-                  <SelectItem value="credito_parcelado">Crédito parcelado</SelectItem>
-                  <SelectItem value="boleto">Boleto</SelectItem>
-                  <SelectItem value="transferencia">Transferência</SelectItem>
-                  <SelectItem value="outros">Outros</SelectItem>
-                </SelectContent>
-              </Select>
-              {paymentMethod === 'credito_parcelado' && (
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-sm text-slate-600">Parcelas:</span>
-                  <Input
-                    type="number"
-                    min={2}
-                    max={4}
-                    value={installments || ''}
-                    onChange={(e) => {
-                      setInstallments(parseInt(e.target.value, 10) || 0)
-                      markDirty(true)
-                    }}
-                    className="w-20"
-                  />
-                  <span className="text-xs text-slate-500">até 4x sem juros</span>
-                </div>
-              )}
-            </div>
           </div>
 
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
