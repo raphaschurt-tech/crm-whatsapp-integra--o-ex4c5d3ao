@@ -345,6 +345,48 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
 
       if (msg.payload) procurar(msg.payload.parts)
 
+      // PAPEL DO DOCUMENTO (04/12) — a classificação recibo/guia/arquivo era
+      // feita SÓ pela migração 0202, uma vez. E-mail que chega DEPOIS entra
+      // sem papel nenhum, e a tela de RH mostra só `document_role=´recibo´`.
+      // Resultado: a folha de pagamento de 11/2026 chegou em 04/12 e ficou
+      // invisível para ele, mesmo estando arquivada com os PDFs certos.
+      // Aqui a MESMA regra da 0202 roda em todo e-mail novo.
+      const classificarPapel = (nomesArquivos) => {
+        let temRecibo = false
+        let temGuia = false
+        for (let p = 0; p < nomesArquivos.length; p++) {
+          const n = String(nomesArquivos[p] || '').toLowerCase()
+          if (
+            n.indexOf('recibo') === 0 ||
+            n.indexOf('recibos') === 0 ||
+            n.indexOf('aviso_de_f') !== -1 ||
+            n.indexOf('aviso de f') !== -1 ||
+            n.indexOf('termo_de_rescis') !== -1 ||
+            n.indexOf('termo de rescis') !== -1 ||
+            n.indexOf('termo_de_quita') !== -1 ||
+            n.indexOf('termo de quita') !== -1 ||
+            n.indexOf('folha de pagamento') !== -1 ||
+            n.indexOf('folha_de_pagamento') !== -1 ||
+            n.indexOf('folha de adiantamento') !== -1 ||
+            n.indexOf('folha_de_adiantamento') !== -1
+          ) {
+            temRecibo = true
+          } else if (
+            n.indexOf('guia') === 0 ||
+            n.indexOf('pgdasd') !== -1 ||
+            n.indexOf('dare') !== -1 ||
+            n.indexOf('guia_iss') !== -1 ||
+            n.indexOf('_das_') !== -1 ||
+            n.indexOf('guia ') === 0
+          ) {
+            temGuia = true
+          }
+        }
+        if (temRecibo) return 'recibo'
+        if (temGuia) return 'guia'
+        return 'arquivo'
+      }
+
       const info = classificar(subject)
 
       // grava o registro, com ou sem anexo (sem anexo também é informação:
@@ -363,6 +405,17 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
         rec.set('subject', String(subject || '').slice(0, 500))
         rec.set('email_date', emailDate)
         rec.set('status', anexos.length > 0 ? 'arquivado' : 'sem_anexo')
+
+        // papel do documento: recibo (o funcionário assina), guia (paga) ou arquivo
+        try {
+          const nomesParaPapel = []
+          for (let q = 0; q < anexos.length; q++) {
+            nomesParaPapel.push(anexos[q].nome)
+          }
+          rec.set('document_role', classificarPapel(nomesParaPapel))
+        } catch (ePapel) {
+          console.log('[RH-DOC-PAPEL-ERR]', String(ePapel).slice(0, 120))
+        }
 
         if (anexos.length > 0) {
           const arquivos = []
