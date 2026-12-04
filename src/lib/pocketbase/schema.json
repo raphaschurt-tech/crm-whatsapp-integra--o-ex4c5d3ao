@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T23:05:15.572Z",
+  "generatedAt": "2026-12-04T23:06:23.297Z",
   "collections": [
     {
       "name": "users",
@@ -2206,9 +2206,10 @@
         }
       ],
       "indexes": [
-        "CREATE UNIQUE INDEX idx_order_items_order_product ON order_items (order_id, product_id)",
+        "CREATE INDEX idx_order_items_order_product ON order_items (order_id, product_id)",
         "CREATE INDEX idx_order_items_order ON order_items (order_id)",
-        "CREATE INDEX idx_order_items_product ON order_items (product_id)"
+        "CREATE INDEX idx_order_items_product ON order_items (product_id)",
+        "CREATE INDEX idx_order_items_type ON order_items (order_id, item_type)"
       ]
     },
     {

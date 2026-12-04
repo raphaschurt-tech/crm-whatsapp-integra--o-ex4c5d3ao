@@ -1,16 +1,27 @@
-// Hook para converter orçamento em pedido (Slice 1A - PCP)
+// Converter orçamento aprovado em ORDEM DE SERVIÇO
 // Rota: POST /backend/v1/orders/convert
-// Requisitos atendidos:
-// - Apenas para orçamentos com status 'aprovado' ou 'pago'
-// - Idempotente: duplo clique não cria pedido duplicado
-// - ADIÇÃO C Camada 1: Guard antes de criar — verificar se já existe order NÃO cancelada com mesmo quote_id
-// - ADIÇÃO F: Transação atômica via $app.runInTransaction (leitura de disponibilidade + gravação de quantity_reserved + atualização de products.reserved_quantity)
-// - Numeração PED-XXXX sequencial e segura em transação
-// - Snapshots de SKU, nome, preço unitário, total do orçamento e line_total preservados
-// - ADIÇÃO D: financial_status do pedido: aprovado -> pendente; pago -> pago
-// - commercial_status: aberto
-// - order_items com quantity_ordered, quantity_reserved (0..quantity_ordered conforme disponível)
-
+//
+// REESCRITO EM 04/12 (versão 0.0.556). O que mudou, e por quê:
+//
+// 1. SERVIÇO PASSA A ENTRAR. Antes o hook criava order_items só a partir de
+//    `quote_items.product`, exigindo produto em toda linha. Orçamento com
+//    serviço (mão de obra) era recusado ou perdia a linha. Agora o item leva
+//    `item_type`, `service`, `service_description` e `replaced_part` (o
+//    descritivo dos produtos substituídos, pedido dele em 04/12).
+//
+// 2. A OS HERDA DO ORÇAMENTO: nota/sem-nota e forma de pagamento. Ele decidiu
+//    (03/12 e 04/12) que essas duas coisas são marcadas no orçamento e podem
+//    ser ALTERADAS depois, na hora da retirada.
+//
+// 3. `customer_id` é gravado como ligação (o `client_name` continua sendo o
+//    retrato do momento, para a OS impressa não mudar se o cadastro mudar).
+//
+// 4. `print_token`: código curto para o link público da folha de produção.
+//
+// 5. RESERVA DE ESTOQUE só para linha de PRODUTO (serviço não reserva nada).
+//
+// O que NÃO mudou: idempotência por quote_id, numeração PED-XXXX, transação
+// atômica, e o rastro de reserva em products.reserved_quantity.
 routerAdd(
   'POST',
   '/backend/v1/orders/convert',
@@ -30,13 +41,12 @@ routerAdd(
       return e.json(400, { success: false, error: 'quote_id é obrigatório' })
     }
 
-    // Se responsibleUserId não veio, usar o usuário autenticado na requisição
     const authRecord = e.get('authRecord')
     if (!responsibleUserId && authRecord) {
       responsibleUserId = authRecord.id
     }
 
-    // 1. Obter e validar o orçamento fora da transação
+    // 1. orçamento
     let quote = null
     try {
       quote = $app.findRecordById('quotes', quoteId)
@@ -50,12 +60,12 @@ routerAdd(
     if (quoteStatus !== 'aprovado' && quoteStatus !== 'pago') {
       return e.json(400, {
         success: false,
-        error: "Apenas orçamentos com status 'aprovado' ou 'pago' podem ser convertidos em pedido.",
+        error: "Apenas orçamentos com status 'aprovado' ou 'pago' podem abrir OS.",
         current_status: quoteStatus,
       })
     }
 
-    // ADIÇÃO C Camada 1: Verificar se já existe pedido NÃO cancelado para este orçamento
+    // idempotência: já existe OS viva para este orçamento?
     try {
       const existingActiveOrders = $app.findRecordsByFilter(
         'orders',
@@ -71,15 +81,14 @@ routerAdd(
           success: true,
           order: existingOrder,
           idempotent: true,
-          message:
-            'Pedido já existente para este orçamento (' + existingOrder.getString('code') + ').',
+          message: 'OS já existente para este orçamento (' + existingOrder.getString('code') + ').',
         })
       }
     } catch (findErr) {
       console.log('[ORDERS-CONVERT-FIND-EXISTING-ERR]', String(findErr))
     }
 
-    // Obter dados do cliente snapshot
+    // 2. cliente (ligação + retrato do nome)
     let clientName = 'Cliente'
     const customerId = quote.getString('customer')
     if (customerId) {
@@ -89,7 +98,7 @@ routerAdd(
       } catch (_) {}
     }
 
-    // Obter itens do orçamento
+    // 3. itens do orçamento
     let quoteItems = []
     try {
       quoteItems = $app.findRecordsByFilter('quote_items', 'quote = {:qid}', 'created', 200, 0, {
@@ -105,21 +114,25 @@ routerAdd(
     if (!quoteItems || quoteItems.length === 0) {
       return e.json(400, {
         success: false,
-        error: 'O orçamento não possui itens para converter em pedido.',
+        error: 'O orçamento não possui itens para abrir OS.',
       })
     }
 
-    // ADIÇÃO D: Mapear status financeiro: aprovado -> pendente; pago -> pago
     const orderFinancialStatus = quoteStatus === 'pago' ? 'pago' : 'pendente'
     const orderTotal = Number(quote.get('total') || 0)
 
+    // herdado do orçamento (pode ser trocado depois na retirada)
+    const herdadoNota = String(quote.getString('invoice_mode') || '')
+    const herdadoPagamento = String(quote.getString('payment_method') || '')
+    const herdadoParcelas = Number(quote.get('installments') || 0)
+
+    // token de impressão: curto e sem colisão (timestamp em base36 + sufixo)
+    const printToken = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+
     let createdOrder = null
 
-    // TRANSAÇÃO ATÔMICA via $app.runInTransaction (ADIÇÃO F)
-    // Garante que a leitura de disponibilidade + reserva + criação de pedido ocorram sem colisão
     try {
       $app.runInTransaction((txApp) => {
-        // Double check dentro da transação para idempotência estrita
         const checkInside = txApp.findRecordsByFilter(
           'orders',
           "quote_id = {:qid} && commercial_status != 'cancelado'",
@@ -133,12 +146,12 @@ routerAdd(
           return
         }
 
-        // Gerar código PED-XXXX sequencial sem colisão
+        // numeração PED-XXXX
         let nextNumber = 1
         try {
           const lastOrderList = txApp.findRecordsByFilter('orders', "code != ''", '-created', 1, 0)
           if (lastOrderList && lastOrderList.length > 0) {
-            const lastCode = lastOrderList[0].getString('code') // ex: PED-0005
+            const lastCode = lastOrderList[0].getString('code')
             const match = lastCode.match(/PED-(\d+)/i)
             if (match && match[1]) {
               nextNumber = parseInt(match[1], 10) + 1
@@ -146,11 +159,9 @@ routerAdd(
           }
         } catch (_) {}
 
-        // Formatar com 4 dígitos (ex: PED-0001)
         const paddedNum = ('0000' + nextNumber).slice(-4)
         const orderCode = 'PED-' + paddedNum
 
-        // Criar registro da order
         const ordersCol = txApp.findCollectionByNameOrId('orders')
         const orderRec = new Record(ordersCol)
         orderRec.set('code', orderCode)
@@ -159,24 +170,65 @@ routerAdd(
         orderRec.set('total', orderTotal)
         orderRec.set('financial_status', orderFinancialStatus)
         orderRec.set('commercial_status', 'aberto')
+        orderRec.set('print_token', printToken)
+        if (customerId) orderRec.set('customer_id', customerId)
         if (promisedDeliveryDate) {
           orderRec.set('promised_delivery_date', promisedDeliveryDate)
         }
         if (responsibleUserId) {
           orderRec.set('responsible', responsibleUserId)
         }
+        if (herdadoNota === 'nota' || herdadoNota === 'sem_nota') {
+          orderRec.set('invoice_mode', herdadoNota)
+        }
+        if (herdadoPagamento) {
+          orderRec.set('payment_method', herdadoPagamento)
+        }
+        if (herdadoParcelas > 0) {
+          orderRec.set('installments', herdadoParcelas)
+        }
+        // observação: o que ele escreveu no orçamento vem junto, e ele edita na OS
+        const obsOrcamento = String(quote.getString('notes') || '')
+        if (obsOrcamento) orderRec.set('notes', obsOrcamento)
         txApp.save(orderRec)
 
-        // Criar itens do pedido e realizar a reserva de estoque de forma atômica
         const orderItemsCol = txApp.findCollectionByNameOrId('order_items')
 
         for (let i = 0; i < quoteItems.length; i++) {
           const qi = quoteItems[i]
+          const tipoItem = String(qi.getString('item_type') || 'produto') || 'produto'
           const productId = qi.getString('product')
+          const serviceId = qi.getString('service')
           const qtyOrdered = Number(qi.get('quantity') || 1)
           const unitPrice = Number(qi.get('unit_price') || 0)
           const lineTotal = Number(qi.get('total') || qtyOrdered * unitPrice)
 
+          // ---- linha de SERVIÇO: não reserva estoque, não precisa de produto
+          if (tipoItem === 'servico') {
+            let nomeServico = String(qi.getString('service_description') || '')
+            if (!nomeServico && serviceId) {
+              try {
+                const srvRec = txApp.findRecordById('services', serviceId)
+                nomeServico = srvRec.getString('name') || 'Serviço'
+              } catch (_) {}
+            }
+            if (!nomeServico) nomeServico = 'Serviço'
+
+            const oiServ = new Record(orderItemsCol)
+            oiServ.set('order_id', orderRec.id)
+            oiServ.set('item_type', 'servico')
+            oiServ.set('name', nomeServico)
+            oiServ.set('service_description', nomeServico)
+            oiServ.set('unit_price', unitPrice)
+            oiServ.set('quantity_ordered', qtyOrdered)
+            oiServ.set('quantity_reserved', 0)
+            oiServ.set('line_total', lineTotal)
+            if (serviceId) oiServ.set('service', serviceId)
+            txApp.save(oiServ)
+            continue
+          }
+
+          // ---- linha de PRODUTO (com reserva de estoque)
           let sku = ''
           let name = 'Produto'
           let qtyReserved = 0
@@ -189,16 +241,11 @@ routerAdd(
 
               const stockQuantity = Number(prodRec.get('stock_quantity') || 0)
               const reservedQuantity = Number(prodRec.get('reserved_quantity') || 0)
-
-              // Cálculo de disponibilidade: disponível = stock_quantity - reserved_quantity
               const available = Math.max(0, stockQuantity - reservedQuantity)
-
-              // Reserva até o disponível (integral, parcial ou 0)
               qtyReserved = Math.min(qtyOrdered, available)
 
               if (qtyReserved > 0) {
-                const newReserved = reservedQuantity + qtyReserved
-                prodRec.set('reserved_quantity', newReserved)
+                prodRec.set('reserved_quantity', reservedQuantity + qtyReserved)
                 txApp.save(prodRec)
               }
             } catch (pErr) {
@@ -206,16 +253,16 @@ routerAdd(
             }
           }
 
-          // Criar order_item com snapshots
           const oiRec = new Record(orderItemsCol)
           oiRec.set('order_id', orderRec.id)
-          oiRec.set('product_id', productId)
+          oiRec.set('item_type', 'produto')
           oiRec.set('sku', sku)
           oiRec.set('name', name)
           oiRec.set('unit_price', unitPrice)
           oiRec.set('quantity_ordered', qtyOrdered)
           oiRec.set('quantity_reserved', qtyReserved)
           oiRec.set('line_total', lineTotal)
+          if (productId) oiRec.set('product_id', productId)
           txApp.save(oiRec)
         }
 
@@ -225,7 +272,7 @@ routerAdd(
       console.log('[ORDERS-CONVERT-TX-ERROR]', String(txErr))
       return e.json(500, {
         success: false,
-        error: 'Erro na transação de conversão do pedido: ' + (txErr.message || String(txErr)),
+        error: 'Erro na transação de conversão da OS: ' + (txErr.message || String(txErr)),
       })
     }
 
@@ -233,7 +280,7 @@ routerAdd(
       success: true,
       order: createdOrder,
       message:
-        'Orçamento convertido em pedido com sucesso (' +
+        'Orçamento convertido em OS (' +
         (createdOrder ? createdOrder.getString('code') : '') +
         ').',
     })
