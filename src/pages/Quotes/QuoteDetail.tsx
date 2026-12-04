@@ -54,6 +54,8 @@ import {
 import { SendQuoteDialog } from '@/components/Quotes/SendQuoteDialog'
 import { SendPaymentLinkDialog } from '@/components/Quotes/SendPaymentLinkDialog'
 import { downloadQuotePdf, downloadQuotePdfAsync } from '@/services/quotePdfService'
+import { getOrderItems } from '@/services/ordersService'
+import { printOrderPdf } from '@/services/orderPdfService'
 import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -332,10 +334,30 @@ export default function QuoteDetail() {
 
       if (res.success && res.order) {
         toast({
-          title: res.idempotent ? 'Pedido já existente' : 'Pedido gerado com sucesso!',
-          description: `Código do pedido: ${res.order.code}`,
+          title: res.idempotent ? 'OS já existente' : 'OS aberta com sucesso!',
+          description: `Código da OS: ${res.order.code}`,
         })
         setConvertModalOpen(false)
+
+        // PEDIDO DELE (04/12): ao aprovar, a OS já abre E IMPRIME na hora.
+        // Só a VIA PRODUÇÃO — as 4 vias antigas não são mais entregues.
+        try {
+          const ord = res.order
+          const itens = await getOrderItems(ord.id)
+          await printOrderPdf({
+            order: ord,
+            items: itens,
+            customer: quote.expand?.customer || null,
+          })
+        } catch (printErr) {
+          console.error('Falha ao imprimir a OS:', printErr)
+          toast({
+            title: 'OS aberta, mas a impressão não abriu',
+            description: 'Use o botão "Imprimir OS" na tela da OS.',
+            variant: 'destructive',
+          })
+        }
+
         await loadData()
         navigate('/pedidos')
       } else {
