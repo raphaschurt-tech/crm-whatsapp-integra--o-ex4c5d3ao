@@ -66,6 +66,12 @@ function carregarConfig() {
     serie: String(get('FISCAL_SERIE', '1')),
     ctribNac: String(get('FISCAL_CTRIB_NAC', '')),
     nbs: String(get('FISCAL_NBS', '')),
+    // Codigos da reforma tributaria, informados pela contabilidade em 05/12:
+    // cIndOp 050101 (IBS no municipio do estabelecimento do prestador),
+    // cClassTrib 000001 e CST 000 (tributacao integral pelo IBS e CBS).
+    cIndOp: String(get('FISCAL_CIND_OP', '050101')),
+    cClassTrib: String(get('FISCAL_CCLASS_TRIB', '000001')),
+    cst: String(get('FISCAL_CST', '000')),
     opSimplesNacional: Number(get('FISCAL_OP_SIMPLES', 3)), // 3 = ME/EPP
   }
 }
@@ -220,6 +226,28 @@ function montarDps(cfg, trabalho) {
     esc(p.tomador_nome || '') +
     '</xNome>' +
     '</toma>' +
+    // ---- GRUPO IBS/CBS (Reforma Tributaria) ----
+    // Layout da NT 009 / Anexo VI: o grupo fica dentro de infDPS, depois do
+    // tomador. CST e cClassTrib vem ANTES do gIBSCBS. Com CST 000, as aliquotas
+    // de 2026 sao simbolicas (CBS 0,9% e IBS 0,1%).
+    '<IBSCBS>' +
+    '<finNFSe>0</finNFSe>' +
+    '<indFinal>0</indFinal>' +
+    '<cIndOp>' +
+    esc(cfg.cIndOp) +
+    '</cIndOp>' +
+    '<indDest>0</indDest>' +
+    '<valores>' +
+    '<trib>' +
+    '<CST>' +
+    esc(cfg.cst) +
+    '</CST>' +
+    '<cClassTrib>' +
+    esc(cfg.cClassTrib) +
+    '</cClassTrib>' +
+    '</trib>' +
+    '</valores>' +
+    '</IBSCBS>' +
     '<serv>' +
     '<locPrest><cLocPrestacao>' +
     esc(cfg.municipio) +
