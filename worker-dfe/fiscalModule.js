@@ -455,17 +455,44 @@ async function ciclo(cfg) {
     return 'erro'
   }
 
-  if (trabalho.document_type !== 'nfse') {
-    console.log('[FISCAL-NAO-SUPORTADO]', trabalho.document_type, '- este modulo trata NFS-e')
+  // NF-e (produto) e NFS-e (servico) tem caminhos proprios: a NFS-e vai pela
+  // Sefin Nacional (DPS), a NF-e pela SEFAZ-SP via nfewizard-io.
+  let resultado = null
+  if (trabalho.document_type === 'nfe') {
+    let moduloNfe = null
+    try {
+      moduloNfe = require('./nfeModule.js')
+    } catch (e) {
+      await crmPost(cfg, '/backend/v1/fiscal/resultado', {
+        id: trabalho.id,
+        status: 'rejeitada',
+        error_message: 'nfeModule.js ausente no worker: ' + e.message,
+      }).catch(function () {})
+      return 'erro'
+    }
+    try {
+      resultado = await moduloNfe.emitirNfe(cfg, trabalho)
+    } catch (e) {
+      await crmPost(cfg, '/backend/v1/fiscal/resultado', {
+        id: trabalho.id,
+        status: 'rejeitada',
+        error_message: (e && e.message ? e.message : String(e)).slice(0, 900),
+      }).catch(function () {})
+      console.log('[NFE-SAIDA-FALHA]', String(e && e.message ? e.message : e))
+      return 'erro'
+    }
+    if (resultado.dry) return 'dry'
     await crmPost(cfg, '/backend/v1/fiscal/resultado', {
       id: trabalho.id,
-      status: 'rejeitada',
-      error_message: 'document_type ' + trabalho.document_type + ' ainda nao suportado pelo worker',
-    }).catch(function () {})
-    return 'nao_suportado'
+      status: resultado.autorizada ? 'autorizada' : 'rejeitada',
+      access_key: resultado.chave,
+      protocol: resultado.protocolo,
+      error_message: resultado.erro,
+      response: resultado.resposta,
+    })
+    return resultado.autorizada ? 'autorizada' : 'rejeitada'
   }
 
-  let resultado = null
   try {
     resultado = await emitir(cfg, trabalho)
   } catch (e) {

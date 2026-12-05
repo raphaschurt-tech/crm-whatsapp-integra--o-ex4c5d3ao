@@ -165,6 +165,32 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
       const totalItemReal = vProdItem + vFrete + vOutro + vIPI - vDesc
       const unitCostReal = qCom > 0 ? totalItemReal / qCom : vUnCom
 
+      // ---- Codigo tributario do item (CSOSN do Simples / CST do regime normal)
+      // Regra do Raphael (05/12): o CSOSN da nossa SAIDA acompanha o que o
+      // fornecedor mandou na ENTRADA. Item com ICMS ja recolhido por ST
+      // (CST 10/60/70 ou CSOSN 201/202/203/500) => saida 500, senao 102.
+      // Nada aqui e chutado: se o XML nao traz o grupo, fica desconhecido.
+      let taxCode = ''
+      let taxOrigin = 'ausente'
+      let temSt = null
+      const blocoIcms = extractXmlTag(det, 'ICMS')
+      if (blocoIcms) {
+        const mCsosn = blocoIcms.match(/<CSOSN>\s*(\d{3})\s*<\/CSOSN>/)
+        const mCst = blocoIcms.match(/<CST>\s*(\d{2,3})\s*<\/CST>/)
+        if (mCsosn) {
+          taxCode = mCsosn[1]
+          taxOrigin = 'csosn'
+          temSt = ['201', '202', '203', '500'].indexOf(taxCode) >= 0
+        } else if (mCst) {
+          taxCode = mCst[1]
+          taxOrigin = 'cst'
+          temSt = ['10', '60', '70'].indexOf(taxCode) >= 0
+        }
+      }
+      const cestItem = String(extractXmlTag(det, 'CEST') || '')
+        .replace(/\D/g, '')
+        .slice(0, 7)
+
       rawItems.push({
         item_number: d + 1,
         cProd: cProd,
@@ -176,6 +202,10 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
         vProd: vProdItem,
         total_item: totalItemReal,
         unit_cost: unitCostReal,
+        tax_code: taxCode,
+        tax_origin: taxOrigin,
+        has_st: temSt,
+        cest: cestItem,
       })
     }
 
@@ -214,6 +244,10 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
           total_item: item.total_item,
           unit_cost: item.unit_cost,
           vProd: item.vProd,
+          tax_code: item.tax_code || '',
+          tax_origin: item.tax_origin || 'ausente',
+          has_st: item.has_st,
+          cest: item.cest || '',
           occurrences: 1,
         }
       } else {
@@ -1080,6 +1114,66 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
         )
       }
 
+      // [TAX-FROM-NFE] Codigo tributario que veio na nota, gravado no produto.
+      // Regra do Raphael (05/12): a ultima nota real MANDA e sobrescreve — nao e
+      // alerta para ele decidir, e correcao para a saida nao pagar duas vezes.
+      // Guarda no campo a chave da nota que provou, para auditar depois.
+      if (item.tax_code && matchedProduct.get('tax_code') !== item.tax_code) {
+        const anterior = String(matchedProduct.getString('tax_code') || '(vazio)')
+        matchedProduct.set('tax_code', item.tax_code)
+        matchedProduct.set('has_st', item.has_st === true)
+        matchedProduct.set('tax_source', 'nfe:' + accessKey)
+        $app.save(matchedProduct)
+        console.log(
+          '[TAX-FROM-NFE]',
+          JSON.stringify({
+            sku: sku,
+            codigoAnterior: anterior,
+            codigoNovo: item.tax_code,
+            origemCodigo: item.tax_origin,
+            temSt: item.has_st,
+            csosnSaida: item.has_st === true ? '500' : '102',
+            nfAccessKey: accessKey,
+            fornecedorCnpj: parsed.emitCnpj,
+          }),
+        )
+      }
+
+      // O vinculo fornecedor+codigo tambem guarda a tributacao: o mesmo SKU
+      // comprado de outro fornecedor pode vir diferente, e ai quem manda e a
+      // nota daquele fornecedor.
+      if (item.tax_code && parsed.emitCnpj && supplierCode) {
+        try {
+          const vinc = $app.findRecordsByFilter(
+            'nfe_product_mappings',
+            'supplier_cnpj = {:cnpj} && supplier_code = {:code}',
+            '-created',
+            1,
+            0,
+            { cnpj: parsed.emitCnpj, code: supplierCode },
+          )
+          if (vinc && vinc.length > 0) {
+            const m = vinc[0]
+            if (m.getString('tax_code') !== item.tax_code) {
+              m.set('tax_code', item.tax_code)
+              m.set('has_st', item.has_st === true)
+              m.set('tax_origin', item.tax_origin || '')
+              m.set('tax_updated_at', getBrasiliaIsoDate())
+              $app.save(m)
+              console.log(
+                '[TAX-FROM-NFE-VINCULO]',
+                JSON.stringify({
+                  fornecedorCnpj: parsed.emitCnpj,
+                  codigoFornecedor: supplierCode,
+                  codigoTributario: item.tax_code,
+                  temSt: item.has_st,
+                }),
+              )
+            }
+          }
+        } catch (_) {}
+      }
+
       // ⑥ Preço de Venda — S4-FINAL / S4-h / S4-i
       const marginFactor = Number(familyMargins[familyName] || familyMargins['default'] || 0)
       let suggestedPrice = 0
@@ -1153,6 +1247,49 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
       )
     }
   }
+
+  // [TAX-SUMMARY] O que a nota disse, item a item — fica gravado na nota para
+  // o relatorio do DAS e para auditar de onde saiu cada codigo.
+  let comSt = 0
+  let semSt = 0
+  let semCodigo = 0
+  const detalheTax = []
+  for (let i = 0; i < aggregatedItems.length; i++) {
+    const it = aggregatedItems[i]
+    if (it.has_st === true) comSt++
+    else if (it.has_st === false) semSt++
+    else semCodigo++
+    detalheTax.push({
+      codigo_fornecedor: it.cProd || '',
+      descricao: it.xProd || '',
+      codigo_tributario: it.tax_code || '',
+      origem: it.tax_origin || 'ausente',
+      tem_st: it.has_st,
+      csosn_saida: it.has_st === true ? '500' : it.has_st === false ? '102' : '',
+      ncm: it.ncm || '',
+      cest: it.cest || '',
+      cfop: it.cfop || '',
+    })
+  }
+  nfeRec.set(
+    'tax_summary',
+    JSON.stringify({
+      itens_com_st: comSt,
+      itens_sem_st: semSt,
+      itens_sem_codigo: semCodigo,
+      detalhe: detalheTax,
+    }),
+  )
+  console.log(
+    '[TAX-SUMMARY]',
+    JSON.stringify({
+      accessKey: accessKey,
+      fornecedor: parsed.emitName,
+      comSt: comSt,
+      semSt: semSt,
+      semCodigo: semCodigo,
+    }),
+  )
 
   nfeRec.set('matched_items_count', matchedCount)
   nfeRec.set('pending_items_count', pendingCount)

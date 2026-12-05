@@ -222,6 +222,8 @@ const allowedFiles = [
   'crmClient.js',
   'dfeAdapter.js',
   'fiscalModule.js',
+  'nfeModule.js',
+  'taxReader.js',
   'icp-brasil-ca.pem',
   'index.js',
   'package.json',
