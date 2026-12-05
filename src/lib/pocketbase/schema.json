@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T14:29:23.554Z",
+  "generatedAt": "2026-12-05T14:30:24.226Z",
   "collections": [
     {
       "name": "users",
@@ -5460,8 +5460,7 @@
       ],
       "indexes": [
         "CREATE INDEX idx_fq_status ON fiscal_queue (status)",
-        "CREATE INDEX idx_fq_order ON fiscal_queue (order)",
-        "CREATE UNIQUE INDEX idx_fq_doc_number ON fiscal_queue (document_type, series, number)"
+        "CREATE INDEX idx_fq_order ON fiscal_queue (order)"
       ]
     }
   ]

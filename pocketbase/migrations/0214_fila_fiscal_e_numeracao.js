@@ -70,9 +70,7 @@ migrate(
       col.indexes = [
         'CREATE INDEX idx_fq_status ON fiscal_queue (status)',
         'CREATE INDEX idx_fq_order ON fiscal_queue (order)',
-        'CREATE UNIQUE INDEX idx_fq_doc_number ON fiscal_queue (document_type, series, number)',
       ]
-
       app.save(col)
       console.log('[0214] colecao fiscal_queue criada')
     } catch (e) {
