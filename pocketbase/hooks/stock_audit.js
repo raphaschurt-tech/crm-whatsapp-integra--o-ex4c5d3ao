@@ -68,6 +68,9 @@ routerAdd(
       .toUpperCase()
     const codigoBruto = String(req.code || '').trim()
     const qtd = Number(req.quantity || 1)
+    // Quando o codigo serve para mais de um produto, a tela pergunta qual e e
+    // manda o id aqui. Com o id, nao ha o que adivinhar.
+    const produtoEscolhido = String(req.product_id || '').trim()
 
     if (!sessionId) return e.json(400, { ok: false, error: 'session_id obrigatorio' })
     if (!local)
@@ -75,7 +78,8 @@ routerAdd(
         ok: false,
         error: 'location obrigatoria: digite a localizacao antes de bipar',
       })
-    if (!codigoBruto) return e.json(400, { ok: false, error: 'code obrigatorio' })
+    if (!codigoBruto && !produtoEscolhido)
+      return e.json(400, { ok: false, error: 'code obrigatorio' })
 
     function soDigitos(s) {
       return String(s == null ? '' : s).replace(/[^0-9]/g, '')
@@ -90,39 +94,146 @@ routerAdd(
       return e.json(404, { ok: false, error: 'Sessao de auditoria nao encontrada' })
     }
 
-    // ---- procura o produto: 4 caminhos, do mais direto ao menos
-    let prod = null
-    let tipoCodigo = 'manual'
-    const tentativas = []
-
-    function tenta(filtro, params, rotulo) {
-      if (prod) return
+    // ---- procura o produto
+    // ATENCAO: 2.882 codigos na base sao, ao mesmo tempo, SKU de um produto e
+    // codigo reduzido de OUTRO (medido em 05/12). Escolher "o primeiro que
+    // achou" apontaria para a peca errada. Por isso TODAS as pistas sao
+    // juntadas e:
+    //   - se sobrou UM produto -> e ele;
+    //   - se a localizacao bipada decide (so um deles se declara ali) -> e ele;
+    //   - se continuar empatado -> NAO escolhe: devolve 'ambiguo' com a lista.
+    const pistas = []
+    function junta(filtro, params, rotulo) {
       try {
-        const achou = $app.findRecordsByFilter('products', filtro, 'created', 3, 0, params)
-        tentativas.push({ caminho: rotulo, achou: achou ? achou.length : 0 })
-        if (achou && achou.length === 1) {
-          prod = achou[0]
-          tipoCodigo = rotulo
+        const achou = $app.findRecordsByFilter('products', filtro, 'created', 8, 0, params)
+        for (let i = 0; i < achou.length; i++) {
+          pistas.push({ prod: achou[i], como: rotulo })
         }
-      } catch (err) {
-        tentativas.push({ caminho: rotulo, erro: String(err).slice(0, 80) })
+      } catch (_) {}
+    }
+
+    junta('sku = {:c} && is_active = true', { c: codigo }, 'sku')
+    junta('barcode = {:c} && is_active = true', { c: codigo }, 'barcode')
+    junta('reduced_code = {:c} && is_active = true', { c: codigo }, 'fornecedor')
+    junta('original_code = {:c} && is_active = true', { c: codigo }, 'original')
+    if (semZeros !== codigo) {
+      junta('barcode = {:c} && is_active = true', { c: semZeros }, 'barcode')
+      junta('reduced_code = {:c} && is_active = true', { c: semZeros }, 'fornecedor')
+    }
+    // Codigo de barras do fornecedor pode ser EAN de 13 e chegar com 12.
+    if (soDigitos(codigo).length >= 8 && soDigitos(codigo) !== codigo) {
+      junta('barcode = {:c} && is_active = true', { c: soDigitos(codigo) }, 'barcode')
+    }
+
+    // Deduplica mantendo a primeira pista de cada produto.
+    const candidatos = []
+    const vistos = {}
+    for (let i = 0; i < pistas.length; i++) {
+      if (!vistos[pistas[i].prod.id]) {
+        vistos[pistas[i].prod.id] = true
+        candidatos.push(pistas[i])
       }
     }
 
-    tenta('sku = {:c} && is_active = true', { c: codigo }, 'sku')
-    tenta('barcode = {:c} && is_active = true', { c: codigo }, 'barcode')
-    if (!prod && semZeros !== codigo) {
-      tenta('barcode = {:c} && is_active = true', { c: semZeros }, 'barcode')
+    function normLocC(s) {
+      return String(s == null ? '' : s)
+        .toUpperCase()
+        .replace(/[^0-9A-Z]/g, '')
     }
-    tenta('reduced_code = {:c} && is_active = true', { c: codigo }, 'fornecedor')
-    if (!prod && semZeros !== codigo) {
-      tenta('reduced_code = {:c} && is_active = true', { c: semZeros }, 'fornecedor')
-    }
-    tenta('original_code = {:c} && is_active = true', { c: codigo }, 'original')
+    const alvoBip = normLocC(local)
 
-    // Codigo de barras do fornecedor pode ser EAN de 13 e vir com 12.
-    if (!prod && soDigitos(codigo).length >= 8) {
-      tenta('barcode = {:c} && is_active = true', { c: soDigitos(codigo) }, 'barcode')
+    let prod = null
+    let tipoCodigo = 'manual'
+    let ambiguos = []
+
+    // Ele pode ter escolhido o produto na tela, quando o codigo servia para mais
+    // de um. Com o id, nao ha o que procurar nem adivinhar.
+    if (produtoEscolhido) {
+      try {
+        prod = $app.findRecordById('products', produtoEscolhido)
+        tipoCodigo = 'manual'
+      } catch (_) {
+        prod = null
+      }
+    }
+
+    if (prod) {
+      // ja resolvido pela escolha dele
+    } else if (candidatos.length === 1) {
+      prod = candidatos[0].prod
+      tipoCodigo = candidatos[0].como
+    } else if (candidatos.length > 1) {
+      // A localizacao bipada desempata: so fica quem se declara ali.
+      const doLocal = []
+      for (let i = 0; i < candidatos.length; i++) {
+        const p = candidatos[i].prod
+        const mont = normLocC(
+          String(p.getString('location_1') || '') +
+            String(p.getString('location_2') || '') +
+            String(p.getString('location_3') || ''),
+        )
+        if (mont && mont === alvoBip) doLocal.push(candidatos[i])
+      }
+      if (doLocal.length === 1) {
+        prod = doLocal[0].prod
+        tipoCodigo = doLocal[0].como
+        console.log(
+          '[AUDIT-DESEMPATE]',
+          JSON.stringify({ codigo: codigo, local: local, sku: prod.getString('sku') }),
+        )
+      } else {
+        // Nao da para escolher sem chutar. Devolve a lista para ele decidir.
+        ambiguos = candidatos.map(function (c) {
+          const p = c.prod
+          return {
+            sku: p.getString('sku'),
+            nome: p.getString('name'),
+            local: (
+              String(p.getString('location_1') || '') +
+              '-' +
+              String(p.getString('location_2') || '') +
+              '-' +
+              String(p.getString('location_3') || '')
+            )
+              .replace(/-+$/, '')
+              .replace(/^-/, ''),
+            como: c.como,
+            id: p.id,
+          }
+        })
+        console.log('[AUDIT-AMBIGUO]', JSON.stringify({ codigo: codigo, quantos: ambiguos.length }))
+
+        // Grava o bipe como ambiguo (sem produto), para nao perder o registro.
+        try {
+          const colA = $app.findCollectionByNameOrId('stock_audit_scans')
+          const recA = new Record(colA)
+          recA.set('session', sessionId)
+          recA.set('location', local)
+          recA.set('scanned_code', codigo.slice(0, 60))
+          recA.set('code_kind', 'manual')
+          recA.set('quantity', qtd > 0 ? qtd : 1)
+          recA.set('found', false)
+          recA.set('situation', 'nao_encontrado')
+          recA.set('notes', 'AMBIGUO: ' + ambiguos.length + ' produtos usam esse codigo')
+          if (e.auth) recA.set('created_by', e.auth.id)
+          $app.save(recA)
+        } catch (_) {}
+
+        return e.json(200, {
+          ok: true,
+          encontrado: false,
+          situacao: 'ambiguo',
+          ambiguos: ambiguos,
+          mensagem:
+            'ATENCAO: o codigo ' +
+            codigo +
+            ' serve para ' +
+            ambiguos.length +
+            ' produtos diferentes e nenhum deles esta declarado em ' +
+            local +
+            '. Escolha qual e (o SKU RPA nao tem duvida).',
+        })
+      }
     }
 
     // ---- localizacoes que o cadastro diz para esse produto
@@ -203,7 +314,7 @@ routerAdd(
         localizacao_cadastrada: locaisCadastro,
         situacao: situacao,
         como_achou: tipoCodigo,
-        tentativas: tentativas,
+        candidatos: candidatos.length,
         mensagem: !prod
           ? 'Codigo ' + codigo + ' nao esta em nenhum cadastro de produto.'
           : situacao === 'ok'

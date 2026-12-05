@@ -1,5 +1,13 @@
 import pb from '@/lib/pocketbase/client'
 
+export type AuditAmbigua = {
+  id: string
+  sku: string
+  nome: string
+  local: string
+  como: string
+}
+
 export type AuditScanResult = {
   ok: boolean
   scan_id?: string
@@ -7,8 +15,11 @@ export type AuditScanResult = {
   sku?: string
   nome?: string
   localizacao_cadastrada?: string
-  situacao: 'ok' | 'fora' | 'sem_local' | 'nao_encontrado'
+  // 'ambiguo' = o codigo serve para mais de um produto e a localizacao nao
+  // desempatou. Nesse caso NAO se escolhe: a tela pergunta qual e.
+  situacao: 'ok' | 'fora' | 'sem_local' | 'nao_encontrado' | 'ambiguo'
   como_achou?: string
+  ambiguos?: AuditAmbigua[]
   mensagem: string
 }
 
@@ -43,7 +54,7 @@ export type AuditReport = {
   falta: AuditItem[]
   sobra: AuditItem[]
   sem_localizacao: AuditItem[]
-  ok: AuditItem[]
+  conferem: AuditItem[]
   codigos_desconhecidos: { codigo: string; local: string; quando: string }[]
   cadastro_nao_bipado: { sku: string; nome: string; local: string; estoque: number }[]
 }
@@ -58,6 +69,19 @@ export const biparCodigo = (session_id: string, location: string, code: string, 
   pb.send<AuditScanResult>('/backend/v1/stock/auditoria/bipar', {
     method: 'POST',
     body: { session_id, location, code, quantity },
+  })
+
+// Quando o codigo e ambiguo, ele escolhe qual produto e. A escolha vira uma
+// leitura normal naquela localizacao.
+export const biparProdutoEscolhido = (
+  session_id: string,
+  location: string,
+  productId: string,
+  code = '',
+) =>
+  pb.send<AuditScanResult>('/backend/v1/stock/auditoria/bipar', {
+    method: 'POST',
+    body: { session_id, location, code: code || productId, product_id: productId },
   })
 
 export const fecharAuditoria = (session_id: string) =>
