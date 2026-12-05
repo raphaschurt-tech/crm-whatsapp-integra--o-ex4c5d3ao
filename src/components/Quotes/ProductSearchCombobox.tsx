@@ -299,6 +299,53 @@ export function ProductSearchCombobox({
 
   const hasSelectionOrText = Boolean(value || displayValue || searchTerm)
 
+  // RESERVAS POR OS (passo 2, pedido de 04/12): "tem estoque, porém está
+  // reservado para a OS tal". O total reservado já existia, mas não dizia POR
+  // QUEM. A rota devolve, por produto, as OS vivas que seguram a peça.
+  const [reservasPorProduto, setReservasPorProduto] = useState<
+    Record<string, { ordem: string; quantidade: number }[]>
+  >({})
+
+  useEffect(() => {
+    if (!isOpen) return
+    const ids = filteredProducts
+      .map((p) => p.id)
+      .filter(Boolean)
+      .slice(0, 60)
+    if (ids.length === 0) return
+    let cancelado = false
+    ;(async () => {
+      try {
+        const res = await pb.send<{
+          success: boolean
+          reservas: Record<
+            string,
+            { order_id: string; order_code: string; cliente: string; quantidade: number }[]
+          >
+        }>(`/backend/v1/stock/reservas?ids=${encodeURIComponent(ids.join(','))}`, {
+          method: 'GET',
+        })
+        if (cancelado) return
+        const mapa: Record<string, { ordem: string; quantidade: number }[]> = {}
+        const dados = (res && res.reservas) || {}
+        Object.keys(dados).forEach((pid) => {
+          const lista = dados[pid] || []
+          if (lista.length === 0) return
+          mapa[pid] = lista.map((r) => ({
+            ordem: r.order_code || '',
+            quantidade: Number(r.quantidade) || 0,
+          }))
+        })
+        setReservasPorProduto(mapa)
+      } catch (_) {
+        // sem reservas não é erro: a busca continua sem o detalhe
+      }
+    })()
+    return () => {
+      cancelado = true
+    }
+  }, [isOpen, filteredProducts])
+
   return (
     <div ref={containerRef} className={cn('relative w-full', className)}>
       <div
@@ -572,6 +619,34 @@ export function ProductSearchCombobox({
                             Estoque: {estoqueTexto(p.stock_quantity)}
                           </span>
                         </div>
+
+                        {/* RESERVADO PARA OS (passo 2, pedido 04/12): mostra QUEM
+                            está segurando a peça, não só o número. */}
+                        {(() => {
+                          const lista = reservasPorProduto[p.id] || []
+                          if (lista.length === 0) return null
+                          const totalReservado = lista.reduce((s, r) => s + r.quantidade, 0)
+                          const disponivel = Number(p.stock_quantity || 0) - totalReservado
+                          const ordens = lista
+                            .map((r) => r.ordem)
+                            .filter((v, i, a) => v && a.indexOf(v) === i)
+                          return (
+                            <div className="px-3 pb-1 flex flex-col gap-0.5">
+                              <span className="text-xs font-bold text-amber-700">
+                                Reservado: {estoqueTexto(totalReservado)}
+                                {ordens.length > 0 ? ` (${ordens.join(', ')})` : ''}
+                              </span>
+                              <span
+                                className={cn(
+                                  'text-xs font-bold',
+                                  disponivel > 0 ? 'text-emerald-700' : 'text-rose-600',
+                                )}
+                              >
+                                Disponível: {estoqueTexto(Math.max(0, disponivel))}
+                              </span>
+                            </div>
+                          )
+                        })()}
 
                         {/* Bloco 5: PREÇO, o número maior */}
                         <div className="mt-auto px-3 py-2.5">
