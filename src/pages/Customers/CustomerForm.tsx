@@ -30,7 +30,11 @@ import {
   ExternalLink,
   FileText,
   Plus,
+  Search,
+  Loader2,
+  CreditCard,
 } from 'lucide-react'
+import pb from '@/lib/pocketbase/client'
 import { LEAD_SOURCE_OPTIONS } from '@/components/LeadSourceBadge'
 import {
   parseAndNormalizeDocument,
@@ -66,6 +70,11 @@ export default function CustomerForm() {
   const [addressCity, setAddressCity] = useState('')
   const [addressState, setAddressState] = useState('')
   const [addressZip, setAddressZip] = useState('')
+  // LIBERAR BOLETO (pedido de 05/12): o campo existia no banco (allows_boleto)
+  // mas nao aparecia na tela, entao nao dava para marcar.
+  const [allowsBoleto, setAllowsBoleto] = useState(false)
+  const [buscandoCep, setBuscandoCep] = useState(false)
+  const [buscandoCnpj, setBuscandoCnpj] = useState(false)
   const [birthDay, setBirthDay] = useState('')
   const [birthMonth, setBirthMonth] = useState('')
   const [souisCode, setSouisCode] = useState('')
@@ -215,6 +224,7 @@ export default function CustomerForm() {
           setAddressCity(c.address_city || '')
           setAddressState(c.address_state || '')
           setAddressZip(c.address_zip || '')
+          setAllowsBoleto(Boolean((c as any).allows_boleto))
           setBirthDay(c.birth_day ? String(c.birth_day) : '')
           setBirthMonth(c.birth_month ? String(c.birth_month) : '')
           setSouisCode(c.souis_code || '')
@@ -263,6 +273,88 @@ export default function CustomerForm() {
         .catch(console.error)
     }
   }, [id])
+
+  // ---- CONSULTAS (CEP / CNPJ) ----
+  // CEP pelo ViaCEP e CNPJ pela BrasilAPI: os dois gratis e sem chave. A rota
+  // do backend chama o servico, entao o navegador nao bate direto no terceiro.
+  const consultarCep = async () => {
+    const cep = cleanDigits(addressZip)
+    if (cep.length !== 8) {
+      toast({
+        title: 'CEP incompleto',
+        description: 'Digite os 8 digitos.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setBuscandoCep(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/lookup/cep?cep=' + cep, { method: 'GET' })
+      if (!r || !r.ok) {
+        toast({
+          title: 'CEP nao encontrado',
+          description: (r && r.error) || 'Confira o numero.',
+          variant: 'destructive',
+        })
+        return
+      }
+      setAddressStreet(r.logradouro || '')
+      setAddressNeighborhood(r.bairro || '')
+      setAddressCity(r.cidade || '')
+      setAddressState(r.uf || '')
+      markDirty(true)
+      toast({ title: 'Endereco preenchido pelo CEP' })
+    } catch (err) {
+      toast({ title: 'Nao deu para consultar o CEP', variant: 'destructive' })
+    } finally {
+      setBuscandoCep(false)
+    }
+  }
+
+  const consultarCnpj = async () => {
+    const cnpj = cleanDigits(documentInput)
+    if (cnpj.length !== 14) {
+      toast({
+        title: 'CNPJ incompleto',
+        description: 'Digite os 14 digitos.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setBuscandoCnpj(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/lookup/cnpj?cnpj=' + cnpj, { method: 'GET' })
+      if (!r || !r.ok) {
+        toast({
+          title: 'CNPJ nao encontrado',
+          description: (r && r.error) || 'Confira o numero.',
+          variant: 'destructive',
+        })
+        return
+      }
+      // Regra dele: o nome do documento e o oficial e nao se sobrescreve.
+      if (!name.trim() && r.razao_social) setName(r.razao_social)
+      if (!company.trim() && r.nome_fantasia) setCompany(r.nome_fantasia)
+      if (!email.trim() && r.email) setEmail(r.email)
+      if (!phone.trim() && r.telefone) setPhone(r.telefone)
+      if (!addressStreet.trim() && r.logradouro) setAddressStreet(r.logradouro)
+      if (!addressNumber.trim() && r.numero) setAddressNumber(r.numero)
+      if (!addressNeighborhood.trim() && r.bairro) setAddressNeighborhood(r.bairro)
+      if (!addressCity.trim() && r.cidade) setAddressCity(r.cidade)
+      if (!addressState.trim() && r.uf) setAddressState(r.uf)
+      if (!addressZip.trim() && r.cep) setAddressZip(r.cep)
+      setType('PJ')
+      markDirty(true)
+      toast({
+        title: 'Dados da Receita carregados',
+        description: r.razao_social ? String(r.razao_social).slice(0, 60) : undefined,
+      })
+    } catch (err) {
+      toast({ title: 'Nao deu para consultar o CNPJ', variant: 'destructive' })
+    } finally {
+      setBuscandoCnpj(false)
+    }
+  }
 
   const handleDocumentChange = (raw: string) => {
     const digits = cleanDigits(raw).slice(0, 14)
@@ -444,6 +536,7 @@ export default function CustomerForm() {
         address_city: addressCity.trim() || undefined,
         address_state: addressState.trim() || undefined,
         address_zip: addressZip.trim() || undefined,
+        allows_boleto: allowsBoleto,
         birth_day: birthDay ? Number(birthDay) : undefined,
         birth_month: birthMonth ? Number(birthMonth) : undefined,
         souis_code: souisCode.trim() || undefined,
@@ -702,13 +795,39 @@ export default function CustomerForm() {
             </div>
           </div>
 
-          <Input
-            id="doc-input"
-            value={documentInput}
-            onChange={(e) => handleDocumentChange(e.target.value)}
-            placeholder="Digite CPF (11 dígitos) ou CNPJ (14 dígitos)"
-            className={documentWarning ? 'border-red-500 focus-visible:ring-red-500' : ''}
-          />
+          <div className="flex gap-1.5">
+            <Input
+              id="doc-input"
+              value={documentInput}
+              onChange={(e) => handleDocumentChange(e.target.value)}
+              placeholder="Digite CPF (11 digitos) ou CNPJ (14 digitos)"
+              className={documentWarning ? 'border-red-500 focus-visible:ring-red-500' : ''}
+            />
+            {detectedDocType === 'CNPJ' && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={consultarCnpj}
+                disabled={buscandoCnpj}
+                className="shrink-0"
+                title="Buscar os dados do CNPJ na Receita"
+              >
+                {buscandoCnpj ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Search className="h-4 w-4" />
+                )}
+                <span className="ml-1 text-xs">Receita</span>
+              </Button>
+            )}
+          </div>
+
+          {detectedDocType === 'CNPJ' && (
+            <p className="text-[11px] text-slate-500">
+              O botao Receita traz razao social, endereco e telefone direto do CNPJ.
+            </p>
+          )}
           <p className="text-xs text-slate-500">
             Detecção automática: 11 dígitos = CPF (Pessoa Física), 14 dígitos = CNPJ (Pessoa
             Jurídica).
@@ -944,14 +1063,37 @@ export default function CustomerForm() {
             </div>
             <div className="space-y-1.5">
               <Label>CEP</Label>
-              <Input
-                value={addressZip}
-                onChange={(e) => {
-                  setAddressZip(e.target.value)
-                  markDirty(true)
-                }}
-                placeholder="00000-000"
-              />
+              <div className="flex gap-1.5">
+                <Input
+                  value={addressZip}
+                  onChange={(e) => {
+                    setAddressZip(e.target.value)
+                    markDirty(true)
+                  }}
+                  onBlur={() => {
+                    if (cleanDigits(addressZip).length === 8) consultarCep()
+                  }}
+                  placeholder="00000-000"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={consultarCep}
+                  disabled={buscandoCep}
+                  className="shrink-0"
+                  title="Buscar o endereco pelo CEP"
+                >
+                  {buscandoCep ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Search className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Preenche rua, bairro, cidade e UF sozinho.
+              </p>
             </div>
             <div className="space-y-1.5">
               <Label>Complemento</Label>
@@ -994,6 +1136,37 @@ export default function CustomerForm() {
 
         <div className="rounded-lg border border-slate-200 p-4 space-y-4">
           <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-800">Financeiro</h3>
+            <span className="text-xs text-slate-500">
+              como esse cadastro se comporta no faturamento
+            </span>
+          </div>
+
+          {/* LIBERAR BOLETO — pedido de 05/12. O campo ja existia no banco
+              (allows_boleto) mas nao aparecia na tela, entao nao dava para
+              marcar. Quem nao esta liberado nao ve boleto no faturamento. */}
+          <label className="flex items-start gap-3 rounded-lg border border-slate-200 p-3 cursor-pointer hover:bg-slate-50">
+            <input
+              type="checkbox"
+              checked={allowsBoleto}
+              onChange={(e) => {
+                setAllowsBoleto(e.target.checked)
+                markDirty(true)
+              }}
+              className="mt-0.5 h-4 w-4"
+            />
+            <span className="text-sm">
+              <span className="font-semibold text-slate-800 flex items-center gap-1.5">
+                <CreditCard className="h-3.5 w-3.5 text-slate-500" />
+                Liberar boleto para este cliente
+              </span>
+              <span className="block text-xs text-slate-500">
+                Desmarcado, o boleto fica bloqueado no faturar. Marcado, aparece para escolher.
+              </span>
+            </span>
+          </label>
+
+          <div className="flex items-center gap-2 pt-1">
             <h3 className="text-sm font-bold text-slate-800">Dados extra</h3>
             <span className="text-xs text-slate-500">aniversário e código no ERP</span>
           </div>
