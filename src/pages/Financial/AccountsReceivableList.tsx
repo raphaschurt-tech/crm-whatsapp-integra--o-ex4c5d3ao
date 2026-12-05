@@ -429,6 +429,11 @@ export function AccountsReceivableList() {
                               Vínculo: Orçamento #{item.expand.quote.number || item.quote}
                             </div>
                           )}
+                          {item.expand?.order && (
+                            <div className="text-[10px] text-emerald-700 font-medium">
+                              Vínculo: OS {item.expand.order.code}
+                            </div>
+                          )}
                           {item.notes && (
                             <div className="text-[10px] text-slate-400 truncate">{item.notes}</div>
                           )}

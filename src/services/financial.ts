@@ -263,7 +263,7 @@ export async function getAccountsReceivable(
   const records = await pb.collection('accounts_receivable').getFullList<AccountsReceivable>({
     filter: filterStr,
     sort: 'due_date,created',
-    expand: 'category,customer,quote,bank_account_id',
+    expand: 'category,customer,quote,bank_account_id,order',
   })
 
   if (filters?.search && filters.search.trim()) {

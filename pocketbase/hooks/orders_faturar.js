@@ -4,19 +4,22 @@
 //
 // 04/12: "pode reservar peça com estoque 0, mas não pode efetivar a venda com
 //        estoque negativo; para efetivar a venda tem que ter quantidade disponível."
-// 05/12: faturar escolhendo FORMA DE PAGAMENTO e NOTA/SEM NOTA na própria tela.
+// 05/12: faturar escolhendo FORMA DE PAGAMENTO e documento na própria tela.
 // 05/12: "quando a gente fatura é que o cliente já fez o pagamento, já levou.
 //        Se a gente cancelar o faturamento, ele volta à reserva."
-// 05/12: cartão tem custo de maquininha — tem que calcular quanto cai na conta
-//        para depois fazer a conciliação bancária.
+// 05/12: cartão tem custo de maquininha — tem que calcular quanto cai na conta.
 // 05/12: boleto não é para todo cliente — só para os marcados.
+// 03/12 (desenho): três escolhas — ROMANEIO (nada) | NFS-e (serviço) | NF-e
+//        (produto). Estoque e financeiro são IGUAIS nas três; só muda o
+//        documento. O romaneio é "faturamento sem documento fiscal", não uma
+//        quarta nota.
 //
 // FATURAR faz, numa transação só:
 //   1. confere estoque disponível (aborta dizendo qual peça falta)
 //   2. baixa o estoque e grava o movimento
 //   3. calcula o líquido do cartão (taxa da maquininha)
-//   4. gera o TÍTULO A RECEBER (uma linha por parcela)
-//   5. marca a OS como faturada
+//   4. gera o TÍTULO A RECEBER (uma linha por parcela, com categoria de receita)
+//   5. marca a OS como faturada e guarda a escolha fiscal
 routerAdd(
   'POST',
   '/backend/v1/orders/faturar',
@@ -56,6 +59,14 @@ routerAdd(
     const novoPagamento = String(req.payment_method || '').trim()
     const pagamentoFinal = novoPagamento || String(order.getString('payment_method') || '').trim()
     const novoDocumento = String(req.invoice_mode || '').trim()
+    // Escolha fiscal da 03/12: romaneio | nfse | nfe
+    const escolhaFiscal = String(req.fiscal_document || '').trim()
+    const fiscalFinal =
+      escolhaFiscal === 'nfse' || escolhaFiscal === 'nfe' || escolhaFiscal === 'romaneio'
+        ? escolhaFiscal
+        : novoDocumento === 'sem_nota'
+          ? 'romaneio'
+          : ''
 
     // Sem forma de pagamento, não fatura. Ele pediu que avisasse em vez de fechar.
     if (!pagamentoFinal) {
@@ -66,7 +77,7 @@ routerAdd(
       })
     }
 
-    // Boleto só para cliente liberado para boleto.
+    // Boleto só para cliente liberado.
     let customerRec = null
     const customerId = order.getString('customer_id')
     if (customerId) {
@@ -129,6 +140,28 @@ routerAdd(
       })
     } catch (itErr) {
       return e.json(400, { success: false, error: 'Falha ao ler os itens: ' + String(itErr) })
+    }
+
+    // Categoria de receita: peça e serviço têm categorias diferentes, e é isso
+    // que faz o relatório financeiro separar os dois.
+    const temProduto = items.some(
+      (it) => String(it.getString('item_type') || 'produto') === 'produto',
+    )
+    const temServico = items.some((it) => String(it.getString('item_type')) === 'servico')
+    let categoriaId = ''
+    try {
+      const nomeCat = temProduto && !temServico ? 'Venda de Peças' : 'Prestação de Serviços'
+      const cats = $app.findRecordsByFilter(
+        'financial_categories',
+        'name = {:n} && type = "receita"',
+        'created',
+        1,
+        0,
+        { n: nomeCat },
+      )
+      if (cats && cats.length > 0) categoriaId = cats[0].id
+    } catch (_) {
+      categoriaId = ''
     }
 
     // ---------------- 1. CONFERÊNCIA DE ESTOQUE ----------------
@@ -267,14 +300,15 @@ routerAdd(
             rec.set('customer_name', osTx.getString('client_name') || '')
             rec.set('order', orderId)
             rec.set('order_code', codigoOs)
+            if (categoriaId) rec.set('category', categoriaId)
             rec.set('amount', valorFinal)
-            // vencimento: hoje para à vista; a prazo, um mês por parcela
             const venc = new Date(baseMs + (p - 1) * 30 * 24 * 60 * 60 * 1000)
             rec.set('due_date', venc.toISOString())
             rec.set('status', 'pendente')
             rec.set('origin', 'manual')
             rec.set('installment_number', p)
             rec.set('installment_total', parcelas)
+
             const metodo =
               pagamentoFinal === 'pix'
                 ? 'PIX'
@@ -290,9 +324,13 @@ routerAdd(
                         ? 'cartao'
                         : 'outros'
             rec.set('payment_method', metodo)
+
+            const obs = []
+            if (fiscalFinal === 'romaneio') obs.push('Romaneio (sem nota)')
+            if (fiscalFinal === 'nfse') obs.push('NFS-e')
+            if (fiscalFinal === 'nfe') obs.push('NF-e')
             if (taxaValor > 0) {
-              rec.set(
-                'notes',
+              obs.push(
                 'Taxa da maquininha ' +
                   taxaPercentual +
                   '% = R$ ' +
@@ -302,6 +340,8 @@ routerAdd(
                   ')',
               )
             }
+            if (obs.length > 0) rec.set('notes', obs.join(' | '))
+
             txApp.save(rec)
             titulos++
           }
@@ -315,6 +355,12 @@ routerAdd(
         if (parcelas > 1) osTx.set('installments', parcelas)
         if (novoDocumento === 'nota' || novoDocumento === 'sem_nota') {
           osTx.set('invoice_mode', novoDocumento)
+        }
+        if (fiscalFinal) {
+          osTx.set('fiscal_document', fiscalFinal)
+          // A nota em si ainda não é emitida pelo CRM: fica declarado e pendente,
+          // nunca "autorizado" sem número e chave de verdade.
+          osTx.set('fiscal_status', fiscalFinal === 'romaneio' ? 'nao_emitido' : 'pendente_dados')
         }
         if (taxaPercentual > 0) {
           osTx.set('card_fee_percent', taxaPercentual)
@@ -342,6 +388,7 @@ routerAdd(
         itens: items.length,
         titulos: titulos,
         pagamento: pagamentoFinal,
+        fiscal: fiscalFinal,
         taxa: taxaPercentual,
         liquido: liquido,
       }),
@@ -350,6 +397,7 @@ routerAdd(
       success: true,
       order: order,
       titulos: titulos,
+      fiscal_document: fiscalFinal,
       taxa_percent: taxaPercentual,
       taxa_valor: taxaValor,
       liquido: liquido,

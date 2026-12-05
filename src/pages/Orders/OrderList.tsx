@@ -43,6 +43,8 @@ import {
 } from '@/components/ui/dialog'
 import { toast } from '@/hooks/use-toast'
 
+type FiscalDoc = 'romaneio' | 'nfse' | 'nfe'
+
 export default function OrderList() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
@@ -53,40 +55,42 @@ export default function OrderList() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
-  // Modal de Detalhes
+  // Detalhes
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [orderItems, setOrderItems] = useState<OrderItem[]>([])
   const [loadingItems, setLoadingItems] = useState(false)
   const [detailModalOpen, setDetailModalOpen] = useState(false)
 
-  // Cancelamento da OS (a OS toda: devolve ao estoque sem reserva)
+  // Cancelar a OS (a OS toda: devolve ao estoque sem reserva)
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null)
   const [canceling, setCanceling] = useState(false)
 
-  // FATURAR: pode reservar com estoque 0, mas só fatura com quantidade disponível.
+  // Faturar
   const [faturando, setFaturando] = useState(false)
   const [faltaEstoque, setFaltaEstoque] = useState<
     { sku: string; nome: string; pedido: number; disponivel: number }[] | null
   >(null)
 
-  // MODAL DE FATURAR
   const [faturarModal, setFaturarModal] = useState(false)
   const [faturarOrder, setFaturarOrder] = useState<Order | null>(null)
   const [faturarPagamento, setFaturarPagamento] = useState('')
   const [faturarParcelas, setFaturarParcelas] = useState<number>(0)
-  const [faturarNota, setFaturarNota] = useState<'nota' | 'sem_nota' | ''>('')
   const [faturarErro, setFaturarErro] = useState<string | null>(null)
   const [clienteAceitaBoleto, setClienteAceitaBoleto] = useState<boolean | null>(null)
   const [taxaCartao, setTaxaCartao] = useState<string>('')
   const [enviarPixAoFaturar, setEnviarPixAoFaturar] = useState(true)
 
-  // CANCELAR FATURAMENTO (a OS continua; a peça volta para reserva)
+  // ESCOLHA FISCAL (desenho de 03/12): romaneio | nfse | nfe.
+  // Estoque e financeiro são iguais nas três; só muda o documento.
+  const [faturarFiscal, setFaturarFiscal] = useState<FiscalDoc>('romaneio')
+
+  // Cancelar o faturamento (a OS continua; a peça volta para reserva)
   const [cancelarFatModal, setCancelarFatModal] = useState(false)
   const [cancelarFatOrder, setCancelarFatOrder] = useState<Order | null>(null)
   const [cancelarFatMotivo, setCancelarFatMotivo] = useState('')
   const [cancelandoFat, setCancelandoFat] = useState(false)
 
-  // PIX
+  // Pix
   const [pixModal, setPixModal] = useState(false)
   const [pixOrder, setPixOrder] = useState<Order | null>(null)
   const [pixCode, setPixCode] = useState('')
@@ -135,13 +139,13 @@ export default function OrderList() {
     setFaturarOrder(order)
     setFaturarPagamento(order.payment_method || '')
     setFaturarParcelas(Number(order.installments) || 0)
-    setFaturarNota(
-      order.invoice_mode === 'nota' || order.invoice_mode === 'sem_nota' ? order.invoice_mode : '',
-    )
     setFaturarErro(null)
     setFaltaEstoque(null)
     setTaxaCartao(String((order as any).card_fee_percent || ''))
     setEnviarPixAoFaturar(true)
+    // Herda a escolha fiscal já gravada na OS; se não houver, começa no romaneio.
+    const fd = (order as any).fiscal_document
+    setFaturarFiscal(fd === 'nfse' || fd === 'nfe' ? fd : 'romaneio')
     setFaturarModal(true)
 
     // Boleto não é para todo cliente — confiro no cadastro.
@@ -181,8 +185,9 @@ export default function OrderList() {
     await handleFaturar(faturarOrder, {
       payment_method: faturarPagamento,
       installments: faturarParcelas,
-      invoice_mode: faturarNota || undefined,
+      invoice_mode: faturarFiscal === 'romaneio' ? 'sem_nota' : 'nota',
       card_fee_percent: Number(taxaCartao || 0),
+      fiscal_document: faturarFiscal,
     })
   }
 
@@ -193,6 +198,7 @@ export default function OrderList() {
       installments?: number
       invoice_mode?: string
       card_fee_percent?: number
+      fiscal_document?: string
     },
   ) => {
     setFaturando(true)
@@ -210,6 +216,7 @@ export default function OrderList() {
               : order.installments || undefined,
           invoice_mode: extra?.invoice_mode || order.invoice_mode || undefined,
           card_fee_percent: extra?.card_fee_percent || 0,
+          fiscal_document: extra?.fiscal_document || undefined,
         },
       })
       if (res.success) {
@@ -621,9 +628,16 @@ export default function OrderList() {
               <div className="flex flex-wrap gap-2 text-xs">
                 {getFinancialBadge(selectedOrder.financial_status)}
                 {getCommercialBadge(selectedOrder.commercial_status)}
-                {selectedOrder.invoice_mode && (
-                  <Badge className="bg-slate-100 text-slate-700 border-slate-300">
-                    {selectedOrder.invoice_mode === 'nota' ? 'Com nota' : 'Sem nota'}
+                {(selectedOrder as any).fiscal_document && (
+                  <Badge className="bg-indigo-100 text-indigo-800 border-indigo-300">
+                    {(selectedOrder as any).fiscal_document === 'romaneio'
+                      ? 'Romaneio (sem nota)'
+                      : (selectedOrder as any).fiscal_document === 'nfse'
+                        ? 'NFS-e'
+                        : 'NF-e'}
+                    {(selectedOrder as any).fiscal_status === 'pendente_dados'
+                      ? ' — dados fiscais pendentes'
+                      : ''}
                   </Badge>
                 )}
                 {selectedOrder.payment_method && (
@@ -847,26 +861,44 @@ export default function OrderList() {
               </div>
             )}
 
+            {/* ESCOLHA FISCAL (desenho 03/12): as três opções fazem o MESMO
+                estoque e o MESMO financeiro. Só muda o documento que sai. */}
             <div className="space-y-1.5">
-              <Label className="text-sm font-semibold">Documento fiscal</Label>
-              <div className="flex gap-2">
+              <Label className="text-sm font-semibold">Documento</Label>
+              <div className="grid grid-cols-3 gap-2">
                 <Button
                   type="button"
-                  variant={faturarNota === 'sem_nota' ? 'default' : 'outline'}
-                  onClick={() => setFaturarNota('sem_nota')}
-                  className="flex-1"
+                  variant={faturarFiscal === 'romaneio' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('romaneio')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5"
                 >
-                  Sem nota
+                  <span className="font-semibold">Romaneio</span>
+                  <span className="text-[10px] opacity-70">sem nota</span>
                 </Button>
                 <Button
                   type="button"
-                  variant={faturarNota === 'nota' ? 'default' : 'outline'}
-                  onClick={() => setFaturarNota('nota')}
-                  className="flex-1"
+                  variant={faturarFiscal === 'nfse' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('nfse')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5"
                 >
-                  Com nota
+                  <span className="font-semibold">NFS-e</span>
+                  <span className="text-[10px] opacity-70">serviço</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'nfe' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('nfe')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5"
+                >
+                  <span className="font-semibold">NF-e</span>
+                  <span className="text-[10px] opacity-70">produto</span>
                 </Button>
               </div>
+              <p className="text-xs text-slate-500">
+                {faturarFiscal === 'romaneio'
+                  ? 'Romaneio: baixa o estoque e gera o título igual às outras, mas não emite nota.'
+                  : 'A nota fica registrada como pendente até os dados fiscais existirem. O estoque e o título são gerados agora.'}
+              </p>
             </div>
 
             {faturarPagamento === 'pix' && (
