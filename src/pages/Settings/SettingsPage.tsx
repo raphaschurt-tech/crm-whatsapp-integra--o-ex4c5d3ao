@@ -52,6 +52,12 @@ export default function SettingsPage() {
   const [zapiClientToken, setZapiClientToken] = useState('')
   const [aiSystemPrompt, setAiSystemPrompt] = useState('')
   const [aiPaymentMethods, setAiPaymentMethods] = useState('')
+  // RECEBIMENTO (05/12): chave Pix para o botão "Enviar Pix" da OS e a tabela
+  // de taxa da maquininha, que é o que faz a conciliação bater com o extrato.
+  const [pixKey, setPixKey] = useState('')
+  const [pixReceiptName, setPixReceiptName] = useState('')
+  const [pixReceiptCity, setPixReceiptCity] = useState('')
+  const [cardFeeTable, setCardFeeTable] = useState('')
   const [aiAutoCloseMinutes, setAiAutoCloseMinutes] = useState<number>(60)
   const [aiAutoCloseMessage, setAiAutoCloseMessage] = useState('')
   const [aiExcludedSkus, setAiExcludedSkus] = useState('')
@@ -143,6 +149,10 @@ REGRA CRÍTICA DE PRODUTO E ESTOQUE:
         setAiPaymentMethods(
           s.ai_payment_methods || 'Pix, cartão em até 3x sem juros, link de pagamento',
         )
+        setPixKey((s as any).pix_key || '')
+        setPixReceiptName((s as any).pix_receipt_name || '')
+        setPixReceiptCity((s as any).pix_receipt_city || '')
+        setCardFeeTable((s as any).card_fee_table || '')
         setAiAutoCloseMinutes(
           s.ai_auto_close_minutes !== undefined && s.ai_auto_close_minutes !== null
             ? Number(s.ai_auto_close_minutes)
@@ -313,6 +323,10 @@ REGRA CRÍTICA DE PRODUTO E ESTOQUE:
         zapi_client_token: zapiClientToken,
         ai_system_prompt: aiSystemPrompt,
         ai_payment_methods: aiPaymentMethods,
+        pix_key: pixKey.trim(),
+        pix_receipt_name: pixReceiptName.trim(),
+        pix_receipt_city: pixReceiptCity.trim(),
+        card_fee_table: cardFeeTable.trim(),
         ai_auto_close_minutes: Number(aiAutoCloseMinutes) || 0,
         ai_auto_close_message: aiAutoCloseMessage,
         ai_excluded_skus: aiExcludedSkus,
@@ -838,6 +852,61 @@ REGRA CRÍTICA DE PRODUTO E ESTOQUE:
                   cartão em até 3x sem juros, link de pagamento). Fallback se vazio: &quot;Pagamento
                   via link enviado no orçamento&quot;.
                 </p>
+              </div>
+
+              {/* ============ RECEBIMENTO: PIX E TAXA DA MAQUININHA ============ */}
+              <div className="space-y-3 md:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+                <div>
+                  <Label className="flex items-center gap-1.5 text-slate-800 font-semibold">
+                    <span className="text-emerald-700">🏦</span> Recebimento (Pix e cartão)
+                  </Label>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    A chave Pix é usada no botão <strong>Enviar Pix</strong> da OS. A tabela de taxa
+                    é o que faz o valor que cai na conta bater com a conciliação bancária.
+                  </p>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-sm">Chave Pix</Label>
+                    <Input
+                      value={pixKey}
+                      onChange={(e) => setPixKey(e.target.value)}
+                      placeholder="CNPJ, e-mail, telefone ou chave aleatória"
+                      className="bg-white text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-sm">Nome do recebedor (no Pix)</Label>
+                    <Input
+                      value={pixReceiptName}
+                      onChange={(e) => setPixReceiptName(e.target.value)}
+                      placeholder="RPA AUTO PECAS"
+                      className="bg-white text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-sm">Cidade do recebedor</Label>
+                    <Input
+                      value={pixReceiptCity}
+                      onChange={(e) => setPixReceiptCity(e.target.value)}
+                      placeholder="SAO PAULO"
+                      className="bg-white text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-sm">Taxa da maquininha (% por parcelas)</Label>
+                    <Input
+                      value={cardFeeTable}
+                      onChange={(e) => setCardFeeTable(e.target.value)}
+                      placeholder='{"1":3.19,"2":5.09,"3":6.09,"4":6.99}'
+                      className="bg-white text-sm font-mono"
+                    />
+                    <p className="text-xs text-slate-500">
+                      Débito usa a chave &quot;1&quot;; crédito parcelado usa o número de parcelas.
+                    </p>
+                  </div>
+                </div>
               </div>
 
               {/* SKUs Excluídos da Busca da IA (Insumos puros) */}
