@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  MapPin,
   Printer,
   Square,
 } from 'lucide-react'
@@ -19,6 +18,7 @@ import pb from '@/lib/pocketbase/client'
 import {
   iniciarAuditoria,
   biparCodigo,
+  biparProdutoEscolhido,
   fecharAuditoria,
   andamentoAuditoria,
   type AuditItem,
@@ -53,14 +53,19 @@ export default function StockAuditPage() {
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState('')
   const [ultimaMensagem, setUltimaMensagem] = useState<{ tipo: string; texto: string } | null>(null)
-  // Dica ao digitar a localizacao: mostra como o cadastro grava (1-2-3).
-  const [dicaLocal, setDicaLocal] = useState<{ total: number; exemplo: string } | null>(null)
+  // Dica ao digitar a localizacao: quantos produtos o cadastro espera ali.
+  const [dicaLocal, setDicaLocal] = useState<{ total: number } | null>(null)
+  // Codigo que serve para mais de um produto: a tela pergunta qual e.
+  const [ambiguos, setAmbiguos] = useState<
+    { id: string; sku: string; nome: string; local: string; como: string }[] | null
+  >(null)
+  const [codigoAmbiguo, setCodigoAmbiguo] = useState('')
 
   const localRef = useRef<HTMLInputElement>(null)
   const codigoRef = useRef<HTMLInputElement>(null)
 
   // O leitor de codigo de barras se comporta como teclado: digita e da Enter.
-  // Por isso o foco tem que estar SEMPRE no campo de codigo depois do Enter da
+  // Por isso o foco fica SEMPRE no campo de codigo depois do Enter da
   // localizacao — senao a leitura cai na tela e some.
   useEffect(() => {
     if (sessaoId && !relatorio) {
@@ -79,6 +84,7 @@ export default function StockAuditPage() {
       setBipados([])
       setPorLocal({})
       setLocal('')
+      setDicaLocal(null)
     } catch (e) {
       setErro(String(e))
     } finally {
@@ -91,9 +97,8 @@ export default function StockAuditPage() {
     if (!local.trim()) return
     const l = local.trim().toUpperCase()
     setLocal(l)
-    // Mostra quantos produtos o cadastro diz que estao nessa localizacao.
-    // Isso evita a pior surpresa: bipar a prateleira inteira e descobrir que
-    // o cadastro usa outra grafia.
+    // Conta quantos produtos o cadastro diz que estao nessa localizacao, para
+    // ele saber na hora se a grafia bate.
     try {
       const alvo = normalizaLoc(l)
       const lote = await pb.collection('products').getFullList({
@@ -101,17 +106,13 @@ export default function StockAuditPage() {
         fields: 'location_1,location_2,location_3,sku',
       })
       let total = 0
-      let exemplo = ''
       for (const p of lote as unknown as Record<string, string>[]) {
         const mont = normalizaLoc(
           String(p.location_1 || '') + String(p.location_2 || '') + String(p.location_3 || ''),
         )
-        if (mont === alvo) {
-          total++
-          if (!exemplo) exemplo = String(p.sku || '')
-        }
+        if (mont === alvo) total++
       }
-      setDicaLocal({ total, exemplo })
+      setDicaLocal({ total })
     } catch (e) {
       setDicaLocal(null)
     }
@@ -126,6 +127,12 @@ export default function StockAuditPage() {
     setErro('')
     try {
       const r = await biparCodigo(sessaoId, local, c)
+      if (r.situacao === 'ambiguo' && r.ambiguos && r.ambiguos.length > 0) {
+        setAmbiguos(r.ambiguos)
+        setCodigoAmbiguo(c)
+        setUltimaMensagem({ tipo: 'ambiguo', texto: r.mensagem })
+        return
+      }
       setBipados((prev) =>
         [
           { codigo: c, local, resultado: r, hora: new Date().toLocaleTimeString('pt-BR') },
@@ -146,6 +153,43 @@ export default function StockAuditPage() {
       })
     } catch (err) {
       setErro(String(err))
+    } finally {
+      codigoRef.current?.focus()
+    }
+  }
+
+  async function escolherProduto(p: { id: string }) {
+    if (!sessaoId) return
+    setErro('')
+    try {
+      const r = await biparProdutoEscolhido(sessaoId, local, p.id, codigoAmbiguo)
+      setBipados((prev) =>
+        [
+          {
+            codigo: codigoAmbiguo,
+            local,
+            resultado: r,
+            hora: new Date().toLocaleTimeString('pt-BR'),
+          },
+          ...prev,
+        ].slice(0, 300),
+      )
+      setUltimaMensagem({ tipo: r.situacao, texto: r.mensagem })
+      setPorLocal((prev) => {
+        const atual = prev[local] || { bipes: 0, fora: 0, nao_achado: 0 }
+        return {
+          ...prev,
+          [local]: {
+            bipes: atual.bipes + 1,
+            fora: atual.fora + (r.situacao === 'fora' ? 1 : 0),
+            nao_achado: atual.nao_achado,
+          },
+        }
+      })
+      setAmbiguos(null)
+      setCodigoAmbiguo('')
+    } catch (e) {
+      setErro(String(e))
     } finally {
       codigoRef.current?.focus()
     }
@@ -297,8 +341,8 @@ export default function StockAuditPage() {
         <Card>
           <CardContent className="space-y-3 p-6">
             <p className="text-sm text-muted-foreground">
-              Você vai digitar a localização, bipar tudo que está naquela prateleira, mudar para a
-              próxima e seguir. No fim sai o relatório do que está fora, faltando, sobrando ou sem
+              Você digita a localização, bipa tudo que está naquela prateleira, muda para a próxima
+              e segue. No fim sai o relatório do que está fora, faltando, sobrando ou sem
               localização.
             </p>
             <Button onClick={comecar} disabled={carregando} size="lg" className="w-full">
@@ -321,7 +365,7 @@ export default function StockAuditPage() {
                   ref={localRef}
                   value={local}
                   onChange={(e) => setLocal(e.target.value.toUpperCase())}
-                  placeholder="Ex.: A-01-2"
+                  placeholder="Ex.: 2-A-7"
                   className="h-14 text-2xl font-bold tracking-wider"
                   autoFocus
                 />
@@ -384,6 +428,43 @@ export default function StockAuditPage() {
               )}
               {ultimaMensagem.texto}
             </div>
+          )}
+
+          {ambiguos && ambiguos.length > 0 && (
+            <Card className="border-2 border-amber-400">
+              <CardContent className="p-3">
+                <p className="mb-2 text-sm font-semibold text-amber-900">
+                  O código {codigoAmbiguo} serve para mais de um produto. Qual é o que você bipou?
+                </p>
+                <div className="space-y-1">
+                  {ambiguos.map((a) => (
+                    <button
+                      key={a.id}
+                      onClick={() => escolherProduto(a)}
+                      className="flex w-full items-center gap-3 rounded-md border p-2 text-left text-sm hover:bg-amber-50"
+                    >
+                      <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">
+                        {a.sku}
+                      </span>
+                      <span className="flex-1 truncate">{a.nome}</span>
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                        {a.local || 'sem local'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={() => {
+                    setAmbiguos(null)
+                    setCodigoAmbiguo('')
+                    codigoRef.current?.focus()
+                  }}
+                  className="mt-2 text-xs text-muted-foreground underline"
+                >
+                  Nenhum destes — ignorar este bipe
+                </button>
+              </CardContent>
+            </Card>
           )}
 
           <div className="grid grid-cols-2 gap-3 text-sm">
