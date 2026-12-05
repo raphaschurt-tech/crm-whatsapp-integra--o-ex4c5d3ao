@@ -134,7 +134,9 @@ export default function StockAuditPage() {
     if (!sessaoId) return
     try {
       await andamentoAuditoria(sessaoId)
-    } catch (_) {}
+    } catch (e) {
+      setErro(String(e))
+    }
   }
 
   function imprimir() {
