@@ -114,12 +114,30 @@ routerAdd(
     const st = list && list.length > 0 ? list[0] : null
     if (!st) return e.json(400, { ok: false, error: 'settings vazio' })
 
-    const campoProx = tipo === 'nfse' ? 'fiscal_next_nfse' : 'fiscal_next_nfe'
     const campoSerie = tipo === 'nfse' ? 'fiscal_nfse_serie' : 'fiscal_nfe_serie'
-    const numero = Number(st.get(campoProx) || 0)
     const serie = String(st.getString(campoSerie) || '1')
 
-    if (!numero) {
+    // O numero sai do proprio historico: o maior entre o "ultimo da SOU.IS"
+    // (base) e o maior numero JA USADO na fila. Assim nao existe contador solto
+    // para desandar: um numero so e considerado livre se ninguem o ocupou.
+    let numero =
+      Number(st.get(tipo === 'nfse' ? 'fiscal_nfse_last_souis' : 'fiscal_nfe_last_souis') || 0) + 1
+    try {
+      const usados = $app.findRecordsByFilter(
+        'fiscal_queue',
+        'document_type = {:t} && series = {:s} && status != "rejeitada"',
+        '-number',
+        1,
+        0,
+        { t: tipo, s: serie },
+      )
+      if (usados && usados.length > 0) {
+        const maior = Number(usados[0].get('number') || 0)
+        if (maior + 1 > numero) numero = maior + 1
+      }
+    } catch (_) {}
+
+    if (!numero || numero < 1) {
       return e.json(400, {
         ok: false,
         error:
@@ -129,8 +147,6 @@ routerAdd(
         precisa_numeracao: true,
       })
     }
-
-    // TRAVA DO BURACO: o número seguinte não pode já existir na fila.
     try {
       const existentes = $app.findRecordsByFilter(
         'fiscal_queue',
@@ -312,17 +328,11 @@ routerAdd(
 
     const tipo = rec.getString('document_type')
     const numero = Number(rec.get('number') || 0)
-    const campoProx = tipo === 'nfse' ? 'fiscal_next_nfse' : 'fiscal_next_nfe'
 
-    // REJEITADA devolve o número: o contador NÃO avança, sem buraco.
-    if (status === 'rejeitada' && st) {
-      const atual = Number(st.get(campoProx) || 0)
-      if (atual === numero + 1) {
-        st.set(campoProx, numero)
-        $app.save(st)
-        console.log('[FISCAL-NUMERO-DEVOLVIDO]', JSON.stringify({ tipo: tipo, numero: numero }))
-      }
-    }
+    // A numeracao NAO tem contador solto: ela e derivada do maior numero ja usado
+    // na fila (e da base da SOU.IS). Entao aqui nao se "devolve" numero: uma nota
+    // rejeitada simplesmente nao conta como ocupada na proxima conta.
+    // AUTORIZADA e o unico estado que passa a ocupar o numero definitivamente.
 
     try {
       const oid = rec.getString('order')
