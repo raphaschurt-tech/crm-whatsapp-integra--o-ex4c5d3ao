@@ -1,17 +1,54 @@
 // Rotas do módulo fiscal — o CRM monta, o worker assina e transmite
 //
-// POST /backend/v1/fiscal/definir-numeracao    -> até onde a SOU.IS emitiu
-// GET  /backend/v1/fiscal/serie                -> situação da numeração
-// POST /backend/v1/fiscal/enfileirar           -> põe uma OS na fila (reserva número)
-// POST /backend/v1/fiscal/proximo (worker)     -> pega o trabalho mais antigo
-// POST /backend/v1/fiscal/resultado (worker)   -> devolve autorizada/rejeitada
+//   POST /backend/v1/fiscal/definir-numeracao    ate onde a SOU.IS emitiu
+//   GET  /backend/v1/fiscal/serie                situacao da numeracao
+//   POST /backend/v1/fiscal/enfileirar           poe uma OS na fila (reserva numero)
+//   POST /backend/v1/fiscal/proximo   (worker)   pega o trabalho mais antigo
+//   POST /backend/v1/fiscal/resultado (worker)   devolve autorizada/rejeitada
 //
-// REGRA DE NUMERAÇÃO (pedido dele 05/12): a ordem da nota não pode ser perdida,
-// "senão não emite mais". Então:
-//   • o número é RESERVADO no enfileiramento (único por modelo/série);
-//   • REJEITADA devolve o número (o contador não avança) — sem buraco;
-//   • AUTORIZADA mantém o avanço;
-//   • número já em uso na fila bloqueia o enfileiramento seguinte.
+// As duas rotas do worker NAO usam sessao de usuario: autenticam pelo token
+// dedicado (settings.dfe_worker_token), aceito no corpo, no header X-DFe-Token
+// ou na query ?dfe_token= — o mesmo padrao que o worker DF-e ja usa.
+//
+// NUMERACAO (pedido dele 05/12): a ordem da nota nao pode ser perdida. O numero
+// e DERIVADO do historico: max(base da SOU.IS + 1, maior numero nao-rejeitado na
+// fila). Uma nota rejeitada nao ocupa numero; uma autorizada fixa.
+
+function tokenDoPedido(e, req) {
+  let t = String((req && req.token) || '')
+  if (!t) {
+    try {
+      t = String(e.request.header.get('X-DFe-Token') || '')
+    } catch (_) {
+      t = ''
+    }
+  }
+  if (!t) {
+    try {
+      t = String(e.request.url.query().get('dfe_token') || '')
+    } catch (_) {
+      t = ''
+    }
+  }
+  return t.trim()
+}
+
+function settingsAtual() {
+  try {
+    const list = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+    return list && list.length > 0 ? list[0] : null
+  } catch (_) {
+    return null
+  }
+}
+
+function tokenConfere(e, req) {
+  const st = settingsAtual()
+  const real = st ? String(st.getString('dfe_worker_token') || '') : ''
+  if (!real) return false
+  return tokenDoPedido(e, req) === real
+}
+
 routerAdd(
   'POST',
   '/backend/v1/fiscal/definir-numeracao',
@@ -22,9 +59,8 @@ routerAdd(
     } catch (_) {
       req = {}
     }
-    const list = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-    if (!list || list.length === 0) return e.json(400, { ok: false, error: 'settings vazio' })
-    const st = list[0]
+    const st = settingsAtual()
+    if (!st) return e.json(400, { ok: false, error: 'settings vazio' })
 
     const nfse = Number(req.nfse_last || 0)
     const nfe = Number(req.nfe_last || 0)
@@ -53,8 +89,7 @@ routerAdd(
   'GET',
   '/backend/v1/fiscal/serie',
   (e) => {
-    const list = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-    const st = list && list.length > 0 ? list[0] : null
+    const st = settingsAtual()
     let pendentes = 0
     try {
       pendentes = $app.findRecordsByFilter(
@@ -99,7 +134,7 @@ routerAdd(
     }
     const orderId = String(req.order_id || '').trim()
     const tipo = String(req.document_type || '').trim()
-    if (!orderId) return e.json(400, { ok: false, error: 'order_id é obrigatório' })
+    if (!orderId) return e.json(400, { ok: false, error: 'order_id e obrigatorio' })
     if (tipo !== 'nfse' && tipo !== 'nfe')
       return e.json(400, { ok: false, error: 'document_type deve ser nfse ou nfe' })
 
@@ -107,21 +142,18 @@ routerAdd(
     try {
       order = $app.findRecordById('orders', orderId)
     } catch (_) {
-      return e.json(404, { ok: false, error: 'OS não encontrada' })
+      return e.json(404, { ok: false, error: 'OS nao encontrada' })
     }
 
-    const list = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-    const st = list && list.length > 0 ? list[0] : null
+    const st = settingsAtual()
     if (!st) return e.json(400, { ok: false, error: 'settings vazio' })
 
     const campoSerie = tipo === 'nfse' ? 'fiscal_nfse_serie' : 'fiscal_nfe_serie'
+    const campoBase = tipo === 'nfse' ? 'fiscal_nfse_last_souis' : 'fiscal_nfe_last_souis'
     const serie = String(st.getString(campoSerie) || '1')
 
-    // O numero sai do proprio historico: o maior entre o "ultimo da SOU.IS"
-    // (base) e o maior numero JA USADO na fila. Assim nao existe contador solto
-    // para desandar: um numero so e considerado livre se ninguem o ocupou.
-    let numero =
-      Number(st.get(tipo === 'nfse' ? 'fiscal_nfse_last_souis' : 'fiscal_nfe_last_souis') || 0) + 1
+    // Numero derivado do historico — nunca de um contador que pode desandar.
+    let numero = Number(st.get(campoBase) || 0) + 1
     try {
       const usados = $app.findRecordsByFilter(
         'fiscal_queue',
@@ -141,32 +173,12 @@ routerAdd(
       return e.json(400, {
         ok: false,
         error:
-          'Numeração não definida. Informe até qual número a SOU.IS emitiu antes de enfileirar (' +
+          'Numeracao nao definida. Informe ate qual numero a SOU.IS emitiu antes de enfileirar (' +
           tipo +
           ').',
         precisa_numeracao: true,
       })
     }
-    try {
-      const existentes = $app.findRecordsByFilter(
-        'fiscal_queue',
-        'document_type = {:t} && series = {:s} && number = {:n} && status != "rejeitada"',
-        '-updated',
-        1,
-        0,
-        { t: tipo, s: serie, n: numero },
-      )
-      if (existentes && existentes.length > 0) {
-        return e.json(409, {
-          ok: false,
-          error:
-            'O número ' +
-            numero +
-            ' já está em uso na fila. A numeração não pode ter buraco nem repetição.',
-          numero_em_uso: numero,
-        })
-      }
-    } catch (_) {}
 
     // Nota viva desta OS deste tipo?
     try {
@@ -181,7 +193,7 @@ routerAdd(
       if (vivas && vivas.length > 0) {
         return e.json(409, {
           ok: false,
-          error: 'Esta OS já tem uma ' + tipo + ' na fila.',
+          error: 'Esta OS ja tem uma ' + tipo + ' na fila.',
           existente: vivas[0].id,
         })
       }
@@ -204,9 +216,6 @@ routerAdd(
       return e.json(500, { ok: false, error: 'Falha ao enfileirar: ' + String(err) })
     }
 
-    // A numeracao nao tem contador solto: o maior numero usado e recalculado a
-    // cada enfileiramento a partir da propria fila. Aqui so guardamos, para
-    // consulta na tela, qual foi o ultimo numero entregue a fila.
     try {
       st.set(tipo === 'nfse' ? 'fiscal_next_nfse' : 'fiscal_next_nfe', numero + 1)
       $app.save(st)
@@ -234,7 +243,7 @@ routerAdd(
         (order.getString('code') || '') +
         ' na fila como ' +
         tipo +
-        ' nº ' +
+        ' n ' +
         numero +
         '/' +
         serie +
@@ -254,12 +263,8 @@ routerAdd(
     } catch (_) {
       req = {}
     }
-    const tokenEsperado = String(req.token || '')
-    const list = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-    const st = list && list.length > 0 ? list[0] : null
-    const tokenReal = st ? String(st.getString('dfe_worker_token') || '') : ''
-    if (!tokenReal || tokenEsperado !== tokenReal) {
-      return e.json(401, { ok: false, error: 'token inválido' })
+    if (!tokenConfere(e, req)) {
+      return e.json(401, { ok: false, error: 'token invalido' })
     }
 
     let fila = []
@@ -301,17 +306,13 @@ routerAdd(
     } catch (_) {
       req = {}
     }
-    const tokenEsperado = String(req.token || '')
-    const list = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-    const st = list && list.length > 0 ? list[0] : null
-    const tokenReal = st ? String(st.getString('dfe_worker_token') || '') : ''
-    if (!tokenReal || tokenEsperado !== tokenReal) {
-      return e.json(401, { ok: false, error: 'token inválido' })
+    if (!tokenConfere(e, req)) {
+      return e.json(401, { ok: false, error: 'token invalido' })
     }
 
     const id = String(req.id || '').trim()
     const status = String(req.status || '').trim()
-    if (!id) return e.json(400, { ok: false, error: 'id é obrigatório' })
+    if (!id) return e.json(400, { ok: false, error: 'id e obrigatorio' })
     if (status !== 'autorizada' && status !== 'rejeitada')
       return e.json(400, { ok: false, error: 'status deve ser autorizada ou rejeitada' })
 
@@ -319,7 +320,7 @@ routerAdd(
     try {
       rec = $app.findRecordById('fiscal_queue', id)
     } catch (_) {
-      return e.json(404, { ok: false, error: 'registro da fila não encontrado' })
+      return e.json(404, { ok: false, error: 'registro da fila nao encontrado' })
     }
 
     rec.set('status', status)
@@ -330,14 +331,7 @@ routerAdd(
     if (req.error_message) rec.set('error_message', String(req.error_message).slice(0, 990))
     $app.save(rec)
 
-    const tipo = rec.getString('document_type')
-    const numero = Number(rec.get('number') || 0)
-
-    // A numeracao NAO tem contador solto: ela e derivada do maior numero ja usado
-    // na fila (e da base da SOU.IS). Entao aqui nao se "devolve" numero: uma nota
-    // rejeitada simplesmente nao conta como ocupada na proxima conta.
-    // AUTORIZADA e o unico estado que passa a ocupar o numero definitivamente.
-
+    // A numeracao e derivada da fila (ver enfileirar): nao ha contador a mexer.
     try {
       const oid = rec.getString('order')
       if (oid) {
@@ -351,7 +345,11 @@ routerAdd(
 
     console.log(
       '[FISCAL-RESULTADO]',
-      JSON.stringify({ tipo: tipo, numero: numero, status: status }),
+      JSON.stringify({
+        tipo: rec.getString('document_type'),
+        numero: Number(rec.get('number') || 0),
+        status: status,
+      }),
     )
     return e.json(200, { ok: true })
   },
