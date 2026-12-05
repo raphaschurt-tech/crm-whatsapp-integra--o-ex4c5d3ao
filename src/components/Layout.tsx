@@ -8,6 +8,7 @@ import {
   FileText,
   Users,
   Package,
+  ScanLine,
   Layers,
   Factory,
   Settings,
@@ -146,6 +147,12 @@ export default function Layout() {
         icon: Package,
         children: [
           { id: 'produtos', label: 'Produtos', path: '/produtos', icon: Package },
+          {
+            id: 'auditoria',
+            label: 'Auditoria de Localização',
+            path: '/estoque/auditoria',
+            icon: ScanLine,
+          },
           { id: 'familias', label: 'Famílias', path: '/familias', icon: Layers },
           {
             id: 'ordens-producao',

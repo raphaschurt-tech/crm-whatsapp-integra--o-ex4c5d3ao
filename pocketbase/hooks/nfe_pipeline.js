@@ -290,10 +290,15 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
   // Executar Pipeline
   let companyCnpj = ''
   let familyMargins = {}
+  // Entrada de estoque pela nota: PRONTA E PAUSADA (pedido dele 05/12).
+  // Nasce false em settings.stock_auto_entry_enabled; so liga quando ele migrar
+  // 100% do SOU.IS. Enquanto false, a nota NAO mexe em estoque.
+  let stockAutoEntry = false
   try {
     const s = $app.findFirstRecordByFilter('settings', "id != ''")
     if (s) {
       companyCnpj = cleanDigits(s.getString('company_cnpj') || '')
+      stockAutoEntry = Boolean(s.getBool('stock_auto_entry_enabled'))
       try {
         const rawM = s.get('family_margins')
         if (typeof rawM === 'object' && rawM !== null) familyMargins = rawM
@@ -1096,6 +1101,7 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
       const curProductPrice = Number(matchedProduct.get('price')) || 0
       const curProductCost = Number(matchedProduct.get('cost')) || 0
       const unitCost = Number(item.unit_cost) || 0
+      const quantidadeItem = Number(item.qCom || 0)
       const familyName = matchedProduct.getString('sou_family') || ''
 
       // ⑤ Gravar CUSTO REAL no produto (log [STOCK-IN])
@@ -1178,6 +1184,53 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
             }
           }
         } catch (_) {}
+      }
+
+      // [STOCK-ENTRY] Entrada de estoque pela nota — PRONTA E PAUSADA.
+      // Pedido dele (05/12): "por enquanto, vamos manter como ta... quando eu
+      // migrar 100% pro CRM, abandonar o Swiss, ai sim eu falo um OK".
+      // Liga em Configuracoes > stock_auto_entry_enabled. Enquanto false, nada
+      // aqui roda e o produto NAO tem estoque alterado pela nota.
+      if (stockAutoEntry && quantidadeItem > 0) {
+        try {
+          const anterior = Number(matchedProduct.get('stock_quantity') || 0)
+          const novo = Number((anterior + quantidadeItem).toFixed(4))
+          matchedProduct.set('stock_quantity', novo)
+          $app.save(matchedProduct)
+
+          const movCol = $app.findCollectionByNameOrId('stock_movements')
+          const mov = new Record(movCol)
+          mov.set('product_id', matchedProduct.id)
+          mov.set('type', 'entrada')
+          mov.set('quantity', quantidadeItem)
+          mov.set('sku', sku)
+          mov.set('product_name', matchedProduct.getString('name'))
+          mov.set('origin', 'nfe')
+          mov.set('reference', accessKey)
+          mov.set('balance_after', novo)
+          mov.set(
+            'notes',
+            'Entrada automatica pela NF-e ' +
+              (parsed.nfeNumber || '') +
+              ' do fornecedor ' +
+              (parsed.emitName || ''),
+          )
+          $app.save(mov)
+
+          console.log(
+            '[STOCK-ENTRY]',
+            JSON.stringify({
+              sku: sku,
+              quantidade: quantidadeItem,
+              saldoAnterior: anterior,
+              saldoNovo: novo,
+              nf: parsed.nfeNumber,
+              chave: accessKey,
+            }),
+          )
+        } catch (errMov) {
+          console.log('[STOCK-ENTRY-ERR]', String(errMov))
+        }
       }
 
       // ⑥ Preço de Venda — S4-FINAL / S4-h / S4-i
