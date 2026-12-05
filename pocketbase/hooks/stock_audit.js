@@ -131,6 +131,16 @@ routerAdd(
     let nomeProd = ''
     let skuProd = ''
 
+    // A localizacao no cadastro sao TRES campos (ex.: location_1='2',
+    // location_2='A', location_3='7' = 2-A-7). A comparacao e pela MONTAGEM dos
+    // tres, ignorando hifen, espaco e barra, para ele poder digitar 2A7, 2-A-7
+    // ou 2 A 7 e dar no mesmo.
+    function normalizaLoc(s) {
+      return String(s == null ? '' : s)
+        .toUpperCase()
+        .replace(/[^0-9A-Z]/g, '')
+    }
+
     if (prod) {
       skuProd = prod.getString('sku')
       nomeProd = prod.getString('name')
@@ -141,10 +151,13 @@ routerAdd(
       if (l1) partes.push(l1.toUpperCase())
       if (l2) partes.push(l2.toUpperCase())
       if (l3) partes.push(l3.toUpperCase())
-      locaisCadastro = partes.join(' | ')
+      locaisCadastro = partes.join('-')
 
-      if (partes.length === 0) situacao = 'sem_local'
-      else if (partes.indexOf(local) >= 0) situacao = 'ok'
+      const montada = normalizaLoc(l1 + l2 + l3)
+      const digitada = normalizaLoc(local)
+
+      if (!montada) situacao = 'sem_local'
+      else if (montada === digitada) situacao = 'ok'
       else situacao = 'fora'
     }
 
@@ -325,32 +338,55 @@ routerAdd(
     }
 
     // ---- produtos do cadastro que TEM a localizacao e NAO foram bipados
+    // A localizacao sao tres campos montados. Para saber quem DEVERIA estar na
+    // localizacao digitada, compara-se a montagem normalizada dos tres.
     const naoBipados = []
     const locaisArr = Object.keys(locaisVistas)
-    for (let i = 0; i < locaisArr.length; i++) {
-      const loc = locaisArr[i]
+
+    function normLoc2(s) {
+      return String(s == null ? '' : s)
+        .toUpperCase()
+        .replace(/[^0-9A-Z]/g, '')
+    }
+
+    if (locaisArr.length > 0) {
+      const primeiro = normLoc2(locaisArr[0])
       try {
-        const esperados = $app.findRecordsByFilter(
+        // Traz so os que tem localizacao preenchida; a montagem decide o resto.
+        const candidatos = $app.findRecordsByFilter(
           'products',
-          'is_active = true && (location_1 = {:l} || location_2 = {:l} || location_3 = {:l})',
+          'is_active = true && location_1 != ""',
           'sku',
-          500,
+          6000,
           0,
-          { l: loc },
         )
-        for (let k = 0; k < esperados.length; k++) {
-          const p = esperados[k]
-          const chave = p.id + '||' + loc
+        for (let k = 0; k < candidatos.length; k++) {
+          const p = candidatos[k]
+          const mont = normLoc2(
+            String(p.getString('location_1') || '') +
+              String(p.getString('location_2') || '') +
+              String(p.getString('location_3') || ''),
+          )
+          if (!mont) continue
+          // Uma localizacao so: a que estiver no cadastro deste produto.
+          if (!locaisVistas[mont]) continue
+          const chave = p.id + '||' + mont
           if (!porProdutoLocal[chave]) {
             naoBipados.push({
               sku: p.getString('sku'),
               nome: p.getString('name'),
-              local: loc,
+              local: mont,
               estoque: Number(p.get('stock_quantity') || 0),
             })
           }
         }
-      } catch (_) {}
+        console.log(
+          '[AUDIT-NAO-BIPADOS]',
+          JSON.stringify({ achou: naoBipados.length, ref: primeiro }),
+        )
+      } catch (err) {
+        console.log('[AUDIT-NAO-BIPADOS-ERR]', String(err))
+      }
     }
 
     itens.sort(function (a, b) {
@@ -413,7 +449,7 @@ routerAdd(
       sem_localizacao: itens.filter(function (x) {
         return x.situacao === 'sem_local'
       }),
-      ok: itens.filter(function (x) {
+      conferem: itens.filter(function (x) {
         return x.situacao === 'ok'
       }),
       codigos_desconhecidos: naoEncontrados,

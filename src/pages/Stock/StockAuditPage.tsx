@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import pb from '@/lib/pocketbase/client'
 import {
   iniciarAuditoria,
   biparCodigo,
@@ -32,6 +33,13 @@ type Bipado = {
   hora: string
 }
 
+// A localizacao no cadastro sao TRES campos (location_1/2/3), ex.: 2 | A | 7.
+// Ele pode digitar "2A7", "2-A-7" ou "2 A 7" — tudo cai na mesma prateleira.
+const normalizaLoc = (s: string) =>
+  String(s || '')
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, '')
+
 export default function StockAuditPage() {
   const [sessaoId, setSessaoId] = useState<string | null>(null)
   const [sessaoCodigo, setSessaoCodigo] = useState('')
@@ -45,6 +53,8 @@ export default function StockAuditPage() {
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState('')
   const [ultimaMensagem, setUltimaMensagem] = useState<{ tipo: string; texto: string } | null>(null)
+  // Dica ao digitar a localizacao: mostra como o cadastro grava (1-2-3).
+  const [dicaLocal, setDicaLocal] = useState<{ total: number; exemplo: string } | null>(null)
 
   const localRef = useRef<HTMLInputElement>(null)
   const codigoRef = useRef<HTMLInputElement>(null)
@@ -79,7 +89,32 @@ export default function StockAuditPage() {
   async function confirmarLocal(e: React.FormEvent) {
     e.preventDefault()
     if (!local.trim()) return
-    setLocal(local.trim().toUpperCase())
+    const l = local.trim().toUpperCase()
+    setLocal(l)
+    // Mostra quantos produtos o cadastro diz que estao nessa localizacao.
+    // Isso evita a pior surpresa: bipar a prateleira inteira e descobrir que
+    // o cadastro usa outra grafia.
+    try {
+      const alvo = normalizaLoc(l)
+      const lote = await pb.collection('products').getFullList({
+        filter: 'is_active = true && location_1 != ""',
+        fields: 'location_1,location_2,location_3,sku',
+      })
+      let total = 0
+      let exemplo = ''
+      for (const p of lote as unknown as Record<string, string>[]) {
+        const mont = normalizaLoc(
+          String(p.location_1 || '') + String(p.location_2 || '') + String(p.location_3 || ''),
+        )
+        if (mont === alvo) {
+          total++
+          if (!exemplo) exemplo = String(p.sku || '')
+        }
+      }
+      setDicaLocal({ total, exemplo })
+    } catch (e) {
+      setDicaLocal(null)
+    }
     setTimeout(() => codigoRef.current?.focus(), 30)
   }
 
@@ -292,10 +327,17 @@ export default function StockAuditPage() {
                 />
               </form>
               {local && (
-                <p className="mt-2 text-sm text-muted-foreground">
+                <div className="mt-2 text-sm text-muted-foreground">
                   Bipando para <span className="font-semibold text-foreground">{local}</span>. Para
                   trocar, digite outra localização acima.
-                </p>
+                  {dicaLocal && (
+                    <span className="mt-1 block text-xs">
+                      {dicaLocal.total > 0
+                        ? `O cadastro diz que ${dicaLocal.total} produto(s) estão aqui.`
+                        : 'Nenhum produto cadastrado nessa localização — confira se está escrito igual ao cadastro.'}
+                    </span>
+                  )}
+                </div>
               )}
             </CardContent>
           </Card>
