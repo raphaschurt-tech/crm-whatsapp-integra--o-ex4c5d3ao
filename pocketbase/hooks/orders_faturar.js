@@ -3,23 +3,33 @@
 // REGRAS DITADAS PELO RAPHAEL
 //
 // 04/12: "pode reservar peça com estoque 0, mas não pode efetivar a venda com
-//        estoque negativo; para efetivar a venda tem que ter quantidade disponível."
-// 05/12: faturar escolhendo FORMA DE PAGAMENTO e documento na própria tela.
+//        estoque negativo."
+// 05/12: fatura com FORMA DE PAGAMENTO e DOCUMENTO na própria tela.
 // 05/12: "quando a gente fatura é que o cliente já fez o pagamento, já levou.
-//        Se a gente cancelar o faturamento, ele volta à reserva."
-// 05/12: cartão tem custo de maquininha — tem que calcular quanto cai na conta.
-// 05/12: boleto não é para todo cliente — só para os marcados.
-// 03/12 (desenho): três escolhas — ROMANEIO (nada) | NFS-e (serviço) | NF-e
-//        (produto). Estoque e financeiro são IGUAIS nas três; só muda o
-//        documento. O romaneio é "faturamento sem documento fiscal", não uma
-//        quarta nota.
+//        Se cancelar o faturamento, ele volta à reserva."
+// 05/12 (esta versão): "Como é que eu faço pra saber qual é a quantidade de cada
+//        produto que vai ser pago em débito, à vista e crédito quatro vezes?"
+//
+//   -> O pagamento passou a ser POR ITEM. Cada linha da OS recebe a sua forma
+//      (débito, crédito 1x, 2x, 3x, 4x, pix, dinheiro, boleto). O líquido da
+//      maquininha é a soma do líquido de cada linha, porque a taxa muda em cada
+//      modalidade — aplicar uma taxa só no total daria número errado.
+//
+//   -> DOCUMENTO: agora aceita as DUAS notas na mesma OS (nfse_nfe). Romaneio
+//      continua sendo "faturamento sem documento" e NÃO se combina com nota:
+//      ou é romaneio, ou é nota. Ele foi explícito: "o que não dá pra selecionar
+//      é romaneio e nota fiscal".
+//
+//   -> BOLETO: com prazo (7, 10, 14, 28 dias). Os vencimentos saem do prazo, não
+//      mais de 30 em 30 dias fixos.
 //
 // FATURAR faz, numa transação só:
-//   1. confere estoque disponível (aborta dizendo qual peça falta)
+//   1. confere estoque disponível
 //   2. baixa o estoque e grava o movimento
-//   3. calcula o líquido do cartão (taxa da maquininha)
-//   4. gera o TÍTULO A RECEBER (uma linha por parcela, com categoria de receita)
-//   5. marca a OS como faturada e guarda a escolha fiscal
+//   3. calcula o líquido por item (taxa de cada modalidade)
+//   4. gera os TÍTULOS A RECEBER, um por modalidade/vencimento
+//   5. marca a OS como faturada e guarda a divisão
+
 routerAdd(
   'POST',
   '/backend/v1/orders/faturar',
@@ -32,9 +42,7 @@ routerAdd(
     }
 
     const orderId = String(req.order_id || '').trim()
-    if (!orderId) {
-      return e.json(400, { success: false, error: 'order_id é obrigatório' })
-    }
+    if (!orderId) return e.json(400, { success: false, error: 'order_id é obrigatório' })
 
     let order = null
     try {
@@ -44,9 +52,8 @@ routerAdd(
     }
 
     const statusAtual = String(order.getString('commercial_status') || '')
-    if (statusAtual === 'cancelado') {
+    if (statusAtual === 'cancelado')
       return e.json(400, { success: false, error: 'OS cancelada não pode ser faturada.' })
-    }
     if (statusAtual === 'faturado' || statusAtual === 'entregue') {
       return e.json(200, {
         success: true,
@@ -56,28 +63,85 @@ routerAdd(
       })
     }
 
-    const novoPagamento = String(req.payment_method || '').trim()
-    const pagamentoFinal = novoPagamento || String(order.getString('payment_method') || '').trim()
-    const novoDocumento = String(req.invoice_mode || '').trim()
-    // Escolha fiscal da 03/12: romaneio | nfse | nfe
+    // ---------------- escolha fiscal ----------------
     const escolhaFiscal = String(req.fiscal_document || '').trim()
-    const fiscalFinal =
-      escolhaFiscal === 'nfse' || escolhaFiscal === 'nfe' || escolhaFiscal === 'romaneio'
-        ? escolhaFiscal
-        : novoDocumento === 'sem_nota'
-          ? 'romaneio'
-          : ''
+    const permitidos = ['romaneio', 'nfse', 'nfe', 'nfse_nfe']
+    let fiscalFinal = permitidos.indexOf(escolhaFiscal) >= 0 ? escolhaFiscal : ''
+    if (!fiscalFinal) {
+      const novoDocumento = String(req.invoice_mode || '').trim()
+      fiscalFinal = novoDocumento === 'sem_nota' ? 'romaneio' : ''
+    }
 
-    // Sem forma de pagamento, não fatura. Ele pediu que avisasse em vez de fechar.
-    if (!pagamentoFinal) {
+    // ---------------- divisão de pagamento por item ----------------
+    // payment_split: [{ item_id, method, installments }]
+    let split = []
+    if (Array.isArray(req.payment_split)) split = req.payment_split
+    else if (typeof req.payment_split === 'string') {
+      try {
+        split = JSON.parse(req.payment_split)
+      } catch (_) {
+        split = []
+      }
+    }
+
+    let items = []
+    try {
+      items = $app.findRecordsByFilter('order_items', 'order_id = {:oid}', 'created', 500, 0, {
+        oid: orderId,
+      })
+    } catch (itErr) {
+      return e.json(400, { success: false, error: 'Falha ao ler os itens: ' + String(itErr) })
+    }
+
+    // Mapa item -> { method, installments }
+    const porItem = {}
+    for (let i = 0; i < split.length; i++) {
+      const s = split[i]
+      const id = String(s.item_id || '')
+      if (!id) continue
+      porItem[id] = {
+        method: String(s.method || '').trim(),
+        installments: Math.max(1, Number(s.installments || 1)),
+      }
+    }
+
+    // Fallback: sem divisão por item, o pagamento da OS inteira vale para todos
+    // (mantém funcionando a tela antiga e o faturamento rápido da lista).
+    const pagamentoUnico = String(
+      req.payment_method || order.getString('payment_method') || '',
+    ).trim()
+    const parcelasUnico = Math.max(
+      1,
+      Number(req.installments || 0) || Number(order.get('installments') || 0) || 1,
+    )
+
+    // Toda linha precisa de uma forma de pagamento.
+    const semPagamento = []
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      const id = it.id
+      const escolha = porItem[id]
+      const metodo = escolha ? escolha.method : pagamentoUnico
+      if (!metodo) {
+        semPagamento.push({
+          item_id: id,
+          sku: it.getString('sku') || '',
+          nome: it.getString('name') || it.getString('service_description') || '',
+        })
+      }
+    }
+
+    if (semPagamento.length > 0) {
       return e.json(400, {
         success: false,
-        error: 'Escolha a forma de pagamento antes de faturar.',
+        error:
+          'Escolha a forma de pagamento de ' + semPagamento.length + ' item(ns) antes de faturar.',
         precisa_pagamento: true,
+        itens_sem_pagamento: semPagamento,
       })
     }
 
-    // Boleto só para cliente liberado.
+    // ---------------- cliente e boleto ----------------
     let customerRec = null
     const customerId = order.getString('customer_id')
     if (customerId) {
@@ -87,7 +151,14 @@ routerAdd(
         customerRec = null
       }
     }
-    if (pagamentoFinal === 'boleto') {
+
+    let temBoleto = false
+    for (let i = 0; i < items.length; i++) {
+      const escolha = porItem[items[i].id]
+      const m = escolha ? escolha.method : pagamentoUnico
+      if (m === 'boleto') temBoleto = true
+    }
+    if (temBoleto) {
       const liberado = customerRec ? Boolean(customerRec.getBool('allows_boleto')) : false
       if (!liberado) {
         return e.json(400, {
@@ -99,69 +170,25 @@ routerAdd(
       }
     }
 
-    const parcelas = Math.max(
-      1,
-      Number(req.installments || 0) || Number(order.get('installments') || 0) || 1,
-    )
-    const total = Number(order.get('total') || 0)
-
-    // ---- taxa da maquininha (o que cai na conta) ----
-    let taxaPercentual = 0
-    if (
-      pagamentoFinal === 'debito' ||
-      pagamentoFinal === 'credito' ||
-      pagamentoFinal === 'credito_parcelado'
-    ) {
-      taxaPercentual = Number(req.card_fee_percent || 0)
-      if (!taxaPercentual) {
-        try {
-          const stList = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-          const tabela =
-            stList && stList.length > 0 ? String(stList[0].getString('card_fee_table') || '') : ''
-          if (tabela) {
-            const mapa = JSON.parse(tabela)
-            const chave = String(pagamentoFinal === 'debito' ? 1 : parcelas)
-            if (mapa[chave] !== undefined && mapa[chave] !== null) {
-              taxaPercentual = Number(mapa[chave])
-            }
-          }
-        } catch (_) {
-          taxaPercentual = 0
-        }
-      }
-    }
-    const taxaValor = taxaPercentual > 0 ? Math.round(total * taxaPercentual) / 100 : 0
-    const liquido = Math.round((total - taxaValor) * 100) / 100
-
-    let items = []
+    // ---------------- tabela de taxas ----------------
+    let tabela = {}
     try {
-      items = $app.findRecordsByFilter('order_items', 'order_id = {:oid}', 'created', 500, 0, {
-        oid: orderId,
-      })
-    } catch (itErr) {
-      return e.json(400, { success: false, error: 'Falha ao ler os itens: ' + String(itErr) })
-    }
-
-    // Categoria de receita: peça e serviço têm categorias diferentes, e é isso
-    // que faz o relatório financeiro separar os dois.
-    const temProduto = items.some(
-      (it) => String(it.getString('item_type') || 'produto') === 'produto',
-    )
-    const temServico = items.some((it) => String(it.getString('item_type')) === 'servico')
-    let categoriaId = ''
-    try {
-      const nomeCat = temProduto && !temServico ? 'Venda de Peças' : 'Prestação de Serviços'
-      const cats = $app.findRecordsByFilter(
-        'financial_categories',
-        'name = {:n} && type = "receita"',
-        'created',
-        1,
-        0,
-        { n: nomeCat },
-      )
-      if (cats && cats.length > 0) categoriaId = cats[0].id
+      const stList = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+      const tabelaTexto =
+        stList && stList.length > 0 ? String(stList[0].getString('card_fee_table') || '') : ''
+      if (tabelaTexto) tabela = JSON.parse(tabelaTexto)
     } catch (_) {
-      categoriaId = ''
+      tabela = {}
+    }
+
+    function taxaDe(metodo, parcelas) {
+      if (metodo !== 'debito' && metodo !== 'credito' && metodo !== 'credito_parcelado') return 0
+      const chave =
+        metodo === 'debito' ? '1' : metodo === 'credito' ? 'credito_1' : 'credito_' + parcelas
+      if (tabela[chave] !== undefined) return Number(tabela[chave])
+      if (metodo !== 'debito' && tabela[String(parcelas)] !== undefined)
+        return Number(tabela[String(parcelas)])
+      return 0
     }
 
     // ---------------- 1. CONFERÊNCIA DE ESTOQUE ----------------
@@ -230,9 +257,77 @@ routerAdd(
       })
     }
 
+    // ---------------- plano de recebimento (por item) ----------------
+    const plano = []
+    let brutoTotal = 0
+    let liquidoTotal = 0
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]
+      const escolha = porItem[it.id]
+      const metodo = escolha ? escolha.method : pagamentoUnico
+      const parcelas = escolha ? escolha.installments : parcelasUnico
+      const qtd = Number(it.get('quantity_ordered') || 0)
+      const unit = Number(it.get('unit_price') || 0)
+      const valor = it.getBool('is_courtesy') ? 0 : Math.round(qtd * unit * 100) / 100
+      const percentual = it.getBool('is_courtesy') ? 0 : taxaDe(metodo, parcelas)
+      const taxa = Math.round(valor * percentual) / 100
+      const liquido = Math.round((valor - taxa) * 100) / 100
+
+      brutoTotal += valor
+      liquidoTotal += liquido
+
+      plano.push({
+        item_id: it.id,
+        sku: it.getString('sku') || '',
+        nome: it.getString('name') || it.getString('service_description') || '',
+        item_type: String(it.getString('item_type') || 'produto'),
+        qty: qtd,
+        unit_price: unit,
+        valor: valor,
+        method: metodo,
+        installments: parcelas,
+        percent: percentual,
+        fee: taxa,
+        liquido: liquido,
+        courtesy: it.getBool('is_courtesy'),
+      })
+    }
+
+    brutoTotal = Math.round(brutoTotal * 100) / 100
+    liquidoTotal = Math.round(liquidoTotal * 100) / 100
+
+    // Prazo do boleto: ele escolhe 7, 10, 14, 28 dias. Sem escolha, 14.
+    const prazoBoleto = Number(req.boleto_term_days || 0) > 0 ? Number(req.boleto_term_days) : 14
+
+    // Categoria de receita
+    let categoriaId = ''
+    let temProduto = false
+    let temServico = false
+    for (let i = 0; i < items.length; i++) {
+      const t = String(items[i].getString('item_type') || 'produto')
+      if (t === 'servico') temServico = true
+      else temProduto = true
+    }
+    try {
+      const nomeCat = temProduto && !temServico ? 'Venda de Peças' : 'Prestação de Serviços'
+      const cats = $app.findRecordsByFilter(
+        'financial_categories',
+        'name = {:n} && type = "receita"',
+        'created',
+        1,
+        0,
+        { n: nomeCat },
+      )
+      if (cats && cats.length > 0) categoriaId = cats[0].id
+    } catch (_) {
+      categoriaId = ''
+    }
+
     // ---------------- 2..5 numa transação ----------------
     const codigoOs = order.getString('code') || ''
     let titulos = 0
+
     try {
       $app.runInTransaction((txApp) => {
         const osTx = txApp.findRecordById('orders', orderId)
@@ -280,21 +375,75 @@ routerAdd(
           txApp.save(it)
         }
 
-        // 4. TÍTULO A RECEBER (uma linha por parcela)
-        try {
-          const arCol = txApp.findCollectionByNameOrId('accounts_receivable')
-          const baseMs = Date.now()
-          const valorParcela = Math.round((total / parcelas) * 100) / 100
+        // 4. TÍTULOS A RECEBER
+        // Agrupa por modalidade+parcelas+vencimento: uma venda parte no débito e
+        // parte no crédito 4x gera dois títulos, não um por item.
+        const grupos = {}
+        const baseMs = Date.now()
+        for (let i = 0; i < plano.length; i++) {
+          const p = plano[i]
+          if (p.valor <= 0) continue
+          const chave = p.method + '|' + p.installments
+          if (!grupos[chave]) {
+            grupos[chave] = {
+              method: p.method,
+              installments: p.installments,
+              valor: 0,
+              taxa: 0,
+              liquido: 0,
+              itens: [],
+            }
+          }
+          grupos[chave].valor = Math.round((grupos[chave].valor + p.valor) * 100) / 100
+          grupos[chave].taxa = Math.round((grupos[chave].taxa + p.fee) * 100) / 100
+          grupos[chave].liquido = Math.round((grupos[chave].liquido + p.liquido) * 100) / 100
+          grupos[chave].itens.push(p.sku || p.nome)
+        }
+
+        const arCol = txApp.findCollectionByNameOrId('accounts_receivable')
+        const chaves = Object.keys(grupos)
+        for (let g = 0; g < chaves.length; g++) {
+          const gr = grupos[chaves[g]]
+          const metodoAr =
+            gr.method === 'pix'
+              ? 'PIX'
+              : gr.method === 'boleto'
+                ? 'boleto'
+                : gr.method === 'dinheiro'
+                  ? 'dinheiro'
+                  : gr.method === 'debito' ||
+                      gr.method === 'credito' ||
+                      gr.method === 'credito_parcelado'
+                    ? 'cartao'
+                    : 'outros'
+
+          // Boleto: um título por vencimento escolhido. Cartão: um por parcela.
+          const nParcelas = gr.method === 'boleto' ? 1 : Math.max(1, gr.installments)
           let acumulado = 0
-          for (let p = 1; p <= parcelas; p++) {
+          for (let p = 1; p <= nParcelas; p++) {
             const rec = new Record(arCol)
             const valorFinal =
-              p === parcelas ? Math.round((total - acumulado) * 100) / 100 : valorParcela
+              p === nParcelas
+                ? Math.round((gr.valor - acumulado) * 100) / 100
+                : Math.round((gr.valor / nParcelas) * 100) / 100
             acumulado += valorFinal
+
+            const rotuloMetodo =
+              gr.method === 'debito'
+                ? 'débito'
+                : gr.method === 'credito'
+                  ? 'crédito 1x'
+                  : gr.method === 'credito_parcelado'
+                    ? 'crédito ' + gr.installments + 'x'
+                    : gr.method
 
             rec.set(
               'description',
-              'OS ' + codigoOs + (parcelas > 1 ? ' - parcela ' + p + '/' + parcelas : ''),
+              'OS ' +
+                codigoOs +
+                ' — ' +
+                rotuloMetodo +
+                (nParcelas > 1 ? ' ' + p + '/' + nParcelas : ''),
             )
             rec.set('customer', customerId || '')
             rec.set('customer_name', osTx.getString('client_name') || '')
@@ -302,71 +451,65 @@ routerAdd(
             rec.set('order_code', codigoOs)
             if (categoriaId) rec.set('category', categoriaId)
             rec.set('amount', valorFinal)
-            const venc = new Date(baseMs + (p - 1) * 30 * 24 * 60 * 60 * 1000)
+
+            let dias = 0
+            if (gr.method === 'boleto') dias = prazoBoleto
+            else if (nParcelas > 1) dias = p * 30
+            const venc = new Date(baseMs + dias * 24 * 60 * 60 * 1000)
             rec.set('due_date', venc.toISOString())
             rec.set('status', 'pendente')
             rec.set('origin', 'manual')
             rec.set('installment_number', p)
-            rec.set('installment_total', parcelas)
-
-            const metodo =
-              pagamentoFinal === 'pix'
-                ? 'PIX'
-                : pagamentoFinal === 'boleto'
-                  ? 'boleto'
-                  : pagamentoFinal === 'transferencia'
-                    ? 'transferencia'
-                    : pagamentoFinal === 'dinheiro'
-                      ? 'dinheiro'
-                      : pagamentoFinal === 'debito' ||
-                          pagamentoFinal === 'credito' ||
-                          pagamentoFinal === 'credito_parcelado'
-                        ? 'cartao'
-                        : 'outros'
-            rec.set('payment_method', metodo)
+            rec.set('installment_total', nParcelas)
+            rec.set('payment_method', metodoAr)
 
             const obs = []
             if (fiscalFinal === 'romaneio') obs.push('Romaneio (sem nota)')
             if (fiscalFinal === 'nfse') obs.push('NFS-e')
             if (fiscalFinal === 'nfe') obs.push('NF-e')
-            if (taxaValor > 0) {
+            if (fiscalFinal === 'nfse_nfe') obs.push('NFS-e + NF-e')
+            if (gr.taxa > 0) {
               obs.push(
-                'Taxa da maquininha ' +
-                  taxaPercentual +
-                  '% = R$ ' +
-                  taxaValor.toFixed(2) +
+                'Taxa da maquininha R$ ' +
+                  gr.taxa.toFixed(2) +
                   ' (líquido R$ ' +
-                  liquido.toFixed(2) +
+                  gr.liquido.toFixed(2) +
                   ')',
               )
             }
+            if (gr.itens.length > 0) obs.push('Itens: ' + gr.itens.join(', ').slice(0, 200))
             if (obs.length > 0) rec.set('notes', obs.join(' | '))
 
             txApp.save(rec)
             titulos++
           }
-        } catch (eAr) {
-          console.log('[ORDERS-FATURAR-TITULO-ERR]', String(eAr).slice(0, 200))
         }
 
         // 5. OS faturada
-        osTx.set('commercial_status', 'faturado')
-        osTx.set('payment_method', pagamentoFinal)
-        if (parcelas > 1) osTx.set('installments', parcelas)
-        if (novoDocumento === 'nota' || novoDocumento === 'sem_nota') {
-          osTx.set('invoice_mode', novoDocumento)
+        // Forma "principal" = a de maior valor, para a lista continuar legível.
+        let principal = ''
+        let maior = -1
+        for (let i = 0; i < plano.length; i++) {
+          if (plano[i].valor > maior) {
+            maior = plano[i].valor
+            principal = plano[i].method
+          }
         }
+
+        osTx.set('commercial_status', 'faturado')
+        if (principal) osTx.set('payment_method', principal)
+        if (Number(req.installments || 0) > 1) osTx.set('installments', Number(req.installments))
         if (fiscalFinal) {
           osTx.set('fiscal_document', fiscalFinal)
-          // A nota em si ainda não é emitida pelo CRM: fica declarado e pendente,
-          // nunca "autorizado" sem número e chave de verdade.
           osTx.set('fiscal_status', fiscalFinal === 'romaneio' ? 'nao_emitido' : 'pendente_dados')
         }
-        if (taxaPercentual > 0) {
-          osTx.set('card_fee_percent', taxaPercentual)
-          osTx.set('card_fee_amount', taxaValor)
+        if (temBoleto) {
+          osTx.set('boleto_term_days', prazoBoleto)
+          osTx.set('boleto_terms', String(prazoBoleto))
         }
-        osTx.set('net_amount', liquido)
+        osTx.set('payment_split', JSON.stringify(plano).slice(0, 19000))
+        osTx.set('card_fee_amount', Math.round((brutoTotal - liquidoTotal) * 100) / 100)
+        osTx.set('net_amount', liquidoTotal)
         osTx.set('billing_count', Number(osTx.get('billing_count') || 0) + 1)
         osTx.set('billing_cancelled_at', null)
         osTx.set('billing_cancel_reason', '')
@@ -387,27 +530,40 @@ routerAdd(
         os: codigoOs,
         itens: items.length,
         titulos: titulos,
-        pagamento: pagamentoFinal,
+        modalidades: Object.keys(
+          plano.reduce((acc, p) => {
+            acc[p.method] = 1
+            return acc
+          }, {}),
+        ),
         fiscal: fiscalFinal,
-        taxa: taxaPercentual,
-        liquido: liquido,
+        bruto: brutoTotal,
+        liquido: liquidoTotal,
       }),
     )
+
     return e.json(200, {
       success: true,
       order: order,
       titulos: titulos,
       fiscal_document: fiscalFinal,
-      taxa_percent: taxaPercentual,
-      taxa_valor: taxaValor,
-      liquido: liquido,
+      bruto: brutoTotal,
+      liquido: liquidoTotal,
+      taxa_total: Math.round((brutoTotal - liquidoTotal) * 100) / 100,
+      plano: plano,
       message:
         'OS ' +
         codigoOs +
         ' faturada. Estoque baixado e ' +
         titulos +
         ' título(s) a receber gerado(s).' +
-        (taxaValor > 0 ? ' Líquido na conta: R$ ' + liquido.toFixed(2) + '.' : ''),
+        (liquidoTotal !== brutoTotal
+          ? ' Líquido na conta: R$ ' +
+            liquidoTotal.toFixed(2) +
+            ' de R$ ' +
+            brutoTotal.toFixed(2) +
+            '.'
+          : ''),
     })
   },
   $apis.requireAuth(),
