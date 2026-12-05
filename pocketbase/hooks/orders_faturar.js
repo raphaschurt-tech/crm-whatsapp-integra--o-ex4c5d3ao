@@ -297,8 +297,24 @@ routerAdd(
     brutoTotal = Math.round(brutoTotal * 100) / 100
     liquidoTotal = Math.round(liquidoTotal * 100) / 100
 
-    // Prazo do boleto: ele escolhe 7, 10, 14, 28 dias. Sem escolha, 14.
-    const prazoBoleto = Number(req.boleto_term_days || 0) > 0 ? Number(req.boleto_term_days) : 14
+    // PRAZOS DO BOLETO (pedido de 05/12): 7, 10, 14, 28 dias — e também em 2x
+    // (14 e 28). Ele escolhe na tela; aqui vira a lista de vencimentos, um
+    // título por vencimento.
+    let prazosBoleto = []
+    if (Array.isArray(req.boleto_terms) && req.boleto_terms.length > 0) {
+      for (let i = 0; i < req.boleto_terms.length; i++) {
+        const n = Number(req.boleto_terms[i])
+        if (n > 0) prazosBoleto.push(n)
+      }
+    }
+    if (prazosBoleto.length === 0) {
+      const unico = Number(req.boleto_term_days || 0)
+      prazosBoleto.push(unico > 0 ? unico : 14)
+    }
+    prazosBoleto.sort(function (a, b) {
+      return a - b
+    })
+    const prazoBoleto = prazosBoleto[0]
 
     // Categoria de receita
     let categoriaId = ''
@@ -417,8 +433,10 @@ routerAdd(
                     ? 'cartao'
                     : 'outros'
 
-          // Boleto: um título por vencimento escolhido. Cartão: um por parcela.
-          const nParcelas = gr.method === 'boleto' ? 1 : Math.max(1, gr.installments)
+          // Boleto: um título por VENCIMENTO escolhido (7, 10, 14, 28 ou 14+28).
+          // Cartão: um por parcela.
+          const nParcelas =
+            gr.method === 'boleto' ? prazosBoleto.length : Math.max(1, gr.installments)
           let acumulado = 0
           for (let p = 1; p <= nParcelas; p++) {
             const rec = new Record(arCol)
@@ -435,8 +453,9 @@ routerAdd(
                   ? 'crédito 1x'
                   : gr.method === 'credito_parcelado'
                     ? 'crédito ' + gr.installments + 'x'
-                    : gr.method
-
+                    : gr.method === 'boleto'
+                      ? 'boleto ' + prazosBoleto[p - 1] + 'd'
+                      : gr.method
             rec.set(
               'description',
               'OS ' +
@@ -453,7 +472,7 @@ routerAdd(
             rec.set('amount', valorFinal)
 
             let dias = 0
-            if (gr.method === 'boleto') dias = prazoBoleto
+            if (gr.method === 'boleto') dias = prazosBoleto[p - 1]
             else if (nParcelas > 1) dias = p * 30
             const venc = new Date(baseMs + dias * 24 * 60 * 60 * 1000)
             rec.set('due_date', venc.toISOString())
@@ -505,7 +524,7 @@ routerAdd(
         }
         if (temBoleto) {
           osTx.set('boleto_term_days', prazoBoleto)
-          osTx.set('boleto_terms', String(prazoBoleto))
+          osTx.set('boleto_terms', prazosBoleto.join('/'))
         }
         osTx.set('payment_split', JSON.stringify(plano).slice(0, 19000))
         osTx.set('card_fee_amount', Math.round((brutoTotal - liquidoTotal) * 100) / 100)

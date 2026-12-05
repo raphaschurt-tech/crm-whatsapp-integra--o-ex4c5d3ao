@@ -93,7 +93,7 @@ export default function OrderList() {
   // cada peça foi pago em débito, em 1x, em 4x.
   const [faturarItens, setFaturarItens] = useState<PagamentoItem[]>([])
   const [carregandoItensFaturar, setCarregandoItensFaturar] = useState(false)
-  const [boletoPrazo, setBoletoPrazo] = useState<number>(14)
+  const [boletoPrazos, setBoletoPrazos] = useState<number[]>([14])
   const [opcoes, setOpcoes] = useState<{
     metodos: string[]
     cartao: { installments: number; label: string; kind: string; percent: number | null }[]
@@ -270,7 +270,7 @@ export default function OrderList() {
                 : it.method === 'dinheiro'
                   ? 'Dinheiro'
                   : it.method === 'boleto'
-                    ? 'Boleto ' + boletoPrazo + 'd'
+                    ? 'Boleto ' + boletoPrazos.join('/') + 'd'
                     : it.method
       if (!porModalidade[chave])
         porModalidade[chave] = { rotulo, valor: 0, taxa: 0, liquido: 0, itens: [] }
@@ -322,7 +322,7 @@ export default function OrderList() {
         installments: x.installments,
       })),
       fiscal_document: faturarFiscal,
-      boleto_term_days: boletoPrazo,
+      boleto_terms: boletoPrazos,
     })
   }
 
@@ -331,7 +331,7 @@ export default function OrderList() {
     extra?: {
       payment_split?: { item_id: string; method: string; installments: number }[]
       fiscal_document?: string
-      boleto_term_days?: number
+      boleto_terms?: number[]
     },
   ) => {
     setFaturando(true)
@@ -345,7 +345,7 @@ export default function OrderList() {
           payment_split: extra?.payment_split || [],
           fiscal_document: extra?.fiscal_document || undefined,
           invoice_mode: extra?.fiscal_document === 'romaneio' ? 'sem_nota' : 'nota',
-          boleto_term_days: extra?.boleto_term_days || 0,
+          boleto_terms: extra?.boleto_terms || [],
         },
       })
       if (res.success) {
@@ -1240,25 +1240,41 @@ export default function OrderList() {
             )}
 
             {faturarItens.some((x) => x.method === 'boleto') && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <Label className="text-sm">Vencimento do boleto:</Label>
-                {(opcoes?.boleto_prazos?.length ? opcoes.boleto_prazos : [7, 10, 14, 28]).map(
-                  (d) => (
-                    <Button
-                      key={d}
-                      type="button"
-                      size="sm"
-                      variant={boletoPrazo === d ? 'default' : 'outline'}
-                      className="text-xs h-7"
-                      onClick={() => setBoletoPrazo(d)}
-                    >
-                      {d} dias
-                    </Button>
-                  ),
-                )}
+              <div className="space-y-2">
+                <Label className="text-sm">Vencimento do boleto</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[7, 10, 14, 28].map((d) => {
+                    const ativo = boletoPrazos.length === 1 && boletoPrazos[0] === d
+                    return (
+                      <Button
+                        key={d}
+                        type="button"
+                        size="sm"
+                        variant={ativo ? 'default' : 'outline'}
+                        className="text-xs h-7"
+                        onClick={() => setBoletoPrazos([d])}
+                      >
+                        {d} dias
+                      </Button>
+                    )
+                  })}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={boletoPrazos.length === 2 ? 'default' : 'outline'}
+                    className="text-xs h-7"
+                    onClick={() => setBoletoPrazos([14, 28])}
+                  >
+                    2x — 14 e 28 dias
+                  </Button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {boletoPrazos.length === 2
+                    ? 'Sai em 2 boletos: um vence em 14 dias e o outro em 28, cada um com metade do valor.'
+                    : 'Sai 1 boleto vencendo em ' + boletoPrazos[0] + ' dias.'}
+                </p>
               </div>
             )}
-
             {faturarItens.some((x) => x.method) && (
               <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3 space-y-1.5">
                 <p className="text-xs uppercase text-sky-700 font-semibold">
