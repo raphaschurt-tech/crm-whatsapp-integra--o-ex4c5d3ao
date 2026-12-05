@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Search,
   Eye,
@@ -7,12 +7,14 @@ import {
   AlertTriangle,
   XCircle,
   Clock,
-  User as UserIcon,
   ShoppingBag,
-  ExternalLink,
   Ban,
   CheckCircle2,
   Calendar,
+  Undo2,
+  QrCode,
+  Copy,
+  Send,
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
 import { printOrderPdf } from '@/services/orderPdfService'
@@ -51,31 +53,45 @@ export default function OrderList() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
-  // Modal de Detalhes do Pedido
+  // Modal de Detalhes
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [orderItems, setOrderItems] = useState<OrderItem[]>([])
   const [loadingItems, setLoadingItems] = useState(false)
   const [detailModalOpen, setDetailModalOpen] = useState(false)
 
-  // Modal de Cancelamento de Pedido
+  // Cancelamento da OS (a OS toda: devolve ao estoque sem reserva)
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null)
   const [canceling, setCanceling] = useState(false)
 
-  // FATURAR (regra dele 05/12): pode reservar com estoque 0, mas a venda só
-  // efetiva com quantidade DISPONÍVEL. Se faltar, o erro diz qual peça falta.
+  // FATURAR: pode reservar com estoque 0, mas só fatura com quantidade disponível.
   const [faturando, setFaturando] = useState(false)
   const [faltaEstoque, setFaltaEstoque] = useState<
     { sku: string; nome: string; pedido: number; disponivel: number }[] | null
   >(null)
 
-  // MODAL DE FATURAR (pedido 05/12): faturar direto na lista, sem abrir a OS.
-  // Escolhe forma de pagamento e nota/sem nota, e só fatura com pagamento.
+  // MODAL DE FATURAR
   const [faturarModal, setFaturarModal] = useState(false)
   const [faturarOrder, setFaturarOrder] = useState<Order | null>(null)
   const [faturarPagamento, setFaturarPagamento] = useState('')
   const [faturarParcelas, setFaturarParcelas] = useState<number>(0)
   const [faturarNota, setFaturarNota] = useState<'nota' | 'sem_nota' | ''>('')
   const [faturarErro, setFaturarErro] = useState<string | null>(null)
+  const [clienteAceitaBoleto, setClienteAceitaBoleto] = useState<boolean | null>(null)
+  const [taxaCartao, setTaxaCartao] = useState<string>('')
+  const [enviarPixAoFaturar, setEnviarPixAoFaturar] = useState(true)
+
+  // CANCELAR FATURAMENTO (a OS continua; a peça volta para reserva)
+  const [cancelarFatModal, setCancelarFatModal] = useState(false)
+  const [cancelarFatOrder, setCancelarFatOrder] = useState<Order | null>(null)
+  const [cancelarFatMotivo, setCancelarFatMotivo] = useState('')
+  const [cancelandoFat, setCancelandoFat] = useState(false)
+
+  // PIX
+  const [pixModal, setPixModal] = useState(false)
+  const [pixOrder, setPixOrder] = useState<Order | null>(null)
+  const [pixCode, setPixCode] = useState('')
+  const [pixMsg, setPixMsg] = useState('')
+  const [pixGerando, setPixGerando] = useState(false)
 
   const loadData = async () => {
     setLoading(true)
@@ -84,7 +100,7 @@ export default function OrderList() {
       const data = await getOrders()
       setOrders(data)
     } catch (e: any) {
-      console.error('Erro ao carregar pedidos:', e)
+      console.error('Erro ao carregar ordens:', e)
       setLoadError(e?.message || 'Falha ao comunicar com o servidor.')
     } finally {
       setLoading(false)
@@ -107,16 +123,15 @@ export default function OrderList() {
       const items = await getOrderItems(order.id)
       setOrderItems(items)
     } catch (err: any) {
-      console.error('Erro ao carregar itens do pedido:', err)
-      toast({ title: 'Erro ao carregar itens do pedido', variant: 'destructive' })
+      toast({ title: 'Erro ao carregar itens da OS', variant: 'destructive' })
       setOrderItems([])
     } finally {
       setLoadingItems(false)
     }
   }
 
-  // Abre o modal de faturamento já preenchido com o que veio do orçamento.
-  const abrirFaturar = (order: Order) => {
+  // ---------------------------------------------------------------- FATURAR
+  const abrirFaturar = async (order: Order) => {
     setFaturarOrder(order)
     setFaturarPagamento(order.payment_method || '')
     setFaturarParcelas(Number(order.installments) || 0)
@@ -125,59 +140,89 @@ export default function OrderList() {
     )
     setFaturarErro(null)
     setFaltaEstoque(null)
+    setTaxaCartao(String((order as any).card_fee_percent || ''))
+    setEnviarPixAoFaturar(true)
     setFaturarModal(true)
+
+    // Boleto não é para todo cliente — confiro no cadastro.
+    setClienteAceitaBoleto(null)
+    const cid = (order as any).customer_id
+    if (!cid) {
+      setClienteAceitaBoleto(false)
+      return
+    }
+    try {
+      const c = await pb.collection('customers').getOne(cid)
+      setClienteAceitaBoleto(Boolean((c as any).allows_boleto))
+    } catch {
+      setClienteAceitaBoleto(false)
+    }
+  }
+
+  const liquidoPrevisto = () => {
+    const total = Number(faturarOrder?.total || 0)
+    const pct = Number(taxaCartao || 0)
+    if (!pct) return total
+    return total - (total * pct) / 100
   }
 
   const confirmarFaturar = async () => {
     if (!faturarOrder) return
-    // Sem forma de pagamento, não fatura: avisa em vez de fechar às cegas.
     if (!faturarPagamento) {
       setFaturarErro('Escolha a forma de pagamento antes de faturar.')
+      return
+    }
+    if (faturarPagamento === 'boleto' && !clienteAceitaBoleto) {
+      setFaturarErro(
+        'Este cliente não está liberado para boleto. Libere no cadastro do cliente ou fature de outra forma.',
+      )
       return
     }
     await handleFaturar(faturarOrder, {
       payment_method: faturarPagamento,
       installments: faturarParcelas,
       invoice_mode: faturarNota || undefined,
+      card_fee_percent: Number(taxaCartao || 0),
     })
   }
 
   const handleFaturar = async (
     order: Order,
-    extra?: { payment_method?: string; installments?: number; invoice_mode?: string },
+    extra?: {
+      payment_method?: string
+      installments?: number
+      invoice_mode?: string
+      card_fee_percent?: number
+    },
   ) => {
     setFaturando(true)
     setFaltaEstoque(null)
     setFaturarErro(null)
     try {
-      const res = await pb.send<{
-        success: boolean
-        order?: Order
-        message?: string
-        error?: string
-        detalhes?: string[]
-        faltando?: { sku: string; nome: string; pedido: number; disponivel: number }[]
-      }>('/backend/v1/orders/faturar', {
+      const res = await pb.send<any>('/backend/v1/orders/faturar', {
         method: 'POST',
         body: {
           order_id: order.id,
-          payment_method: (extra && extra.payment_method) || order.payment_method || undefined,
+          payment_method: extra?.payment_method || order.payment_method || undefined,
           installments:
-            extra && extra.installments !== undefined
+            extra?.installments !== undefined
               ? extra.installments
               : order.installments || undefined,
-          invoice_mode: (extra && extra.invoice_mode) || order.invoice_mode || undefined,
+          invoice_mode: extra?.invoice_mode || order.invoice_mode || undefined,
+          card_fee_percent: extra?.card_fee_percent || 0,
         },
       })
       if (res.success) {
-        toast({
-          title: 'Venda efetivada',
-          description: res.message || 'Estoque baixado.',
-        })
+        toast({ title: 'Venda efetivada', description: res.message || 'Estoque baixado.' })
+        const metodo = extra?.payment_method || order.payment_method
         setDetailModalOpen(false)
         setFaturarModal(false)
         setFaturarOrder(null)
         await loadData()
+        // Pix: ele quer que o cliente já receba o código.
+        if (metodo === 'pix' && enviarPixAoFaturar) {
+          await gerarPix(order, true)
+        }
       } else {
         setFaltaEstoque(res.faltando || [])
         setFaturarErro(res.error || 'Falta estoque disponível.')
@@ -189,21 +234,59 @@ export default function OrderList() {
       }
     } catch (err: any) {
       const dados = err?.data || err?.response || {}
-      if (Array.isArray(dados?.faltando)) {
-        setFaltaEstoque(dados.faltando)
-      }
-      setFaturarErro((dados && dados.error) || err?.message || 'Não deu para faturar.')
-      toast({
-        title: 'Não deu para faturar',
-        description:
-          (dados && dados.error) || err?.message || 'Falta estoque disponível para esta venda.',
-        variant: 'destructive',
-      })
+      if (Array.isArray(dados?.faltando)) setFaltaEstoque(dados.faltando)
+      const msg = (dados && dados.error) || err?.message || 'Não deu para faturar.'
+      setFaturarErro(msg)
+      toast({ title: 'Não deu para faturar', description: msg, variant: 'destructive' })
     } finally {
       setFaturando(false)
     }
   }
 
+  // ------------------------------------------------- CANCELAR FATURAMENTO
+  const abrirCancelarFaturamento = (order: Order) => {
+    setCancelarFatOrder(order)
+    setCancelarFatMotivo('')
+    setCancelarFatModal(true)
+  }
+
+  const confirmarCancelarFaturamento = async () => {
+    if (!cancelarFatOrder) return
+    setCancelandoFat(true)
+    try {
+      const res = await pb.send<any>('/backend/v1/orders/cancelar-faturamento', {
+        method: 'POST',
+        body: { order_id: cancelarFatOrder.id, reason: cancelarFatMotivo },
+      })
+      if (res.success) {
+        toast({
+          title: 'Faturamento cancelado',
+          description: res.message || 'As peças voltaram para reserva.',
+        })
+        setCancelarFatModal(false)
+        setCancelarFatOrder(null)
+        setDetailModalOpen(false)
+        await loadData()
+      } else {
+        toast({
+          title: 'Não deu para cancelar o faturamento',
+          description: res.error || 'Falha na operação.',
+          variant: 'destructive',
+        })
+      }
+    } catch (err: any) {
+      const dados = err?.data || {}
+      toast({
+        title: 'Não deu para cancelar o faturamento',
+        description: dados?.error || err?.message || 'Falha na operação.',
+        variant: 'destructive',
+      })
+    } finally {
+      setCancelandoFat(false)
+    }
+  }
+
+  // -------------------------------------------------------------- CANCELAR OS
   const handleConfirmCancel = async () => {
     if (!orderToCancel) return
     setCanceling(true)
@@ -211,17 +294,15 @@ export default function OrderList() {
       const res = await cancelOrder(orderToCancel.id)
       if (res.success) {
         toast({
-          title: res.idempotent ? 'Pedido já cancelado' : 'Pedido cancelado com sucesso!',
-          description: 'As reservas de estoque foram liberadas sem alterar o estoque físico.',
+          title: res.idempotent ? 'OS já cancelada' : 'OS cancelada',
+          description: 'As peças voltaram ao estoque sem reserva.',
         })
         setOrderToCancel(null)
-        if (selectedOrder && selectedOrder.id === orderToCancel.id) {
-          setDetailModalOpen(false)
-        }
+        if (selectedOrder && selectedOrder.id === orderToCancel.id) setDetailModalOpen(false)
         await loadData()
       } else {
         toast({
-          title: 'Erro ao cancelar pedido',
+          title: 'Erro ao cancelar a OS',
           description: res.error || 'Falha na operação.',
           variant: 'destructive',
         })
@@ -237,13 +318,57 @@ export default function OrderList() {
     }
   }
 
+  // ------------------------------------------------------------------- PIX
+  const gerarPix = async (order: Order, enviar: boolean) => {
+    setPixOrder(order)
+    setPixGerando(true)
+    setPixModal(true)
+    setPixMsg('')
+    setPixCode('')
+    try {
+      const res = await pb.send<any>('/backend/v1/orders/enviar-pix', {
+        method: 'POST',
+        body: { order_id: order.id, send_whatsapp: enviar },
+      })
+      if (res.ok) {
+        setPixCode(res.pix || '')
+        setPixMsg(res.message || '')
+        if (enviar && res.enviado) {
+          toast({ title: 'Pix enviado', description: 'O cliente recebeu o código no WhatsApp.' })
+        } else if (enviar && !res.enviado) {
+          toast({
+            title: 'Pix gerado, mas não foi enviado',
+            description: res.erro_envio || 'Copie o código e envie manualmente.',
+            variant: 'destructive',
+          })
+        }
+        await loadData()
+      } else {
+        setPixMsg(res.error || 'Não deu para gerar o Pix.')
+      }
+    } catch (err: any) {
+      const dados = err?.data || {}
+      setPixMsg(dados?.error || err?.message || 'Não deu para gerar o Pix.')
+    } finally {
+      setPixGerando(false)
+    }
+  }
+
+  const copiarPix = async () => {
+    try {
+      await navigator.clipboard.writeText(pixCode)
+      toast({ title: 'Código Pix copiado' })
+    } catch {
+      toast({ title: 'Não deu para copiar', variant: 'destructive' })
+    }
+  }
+
   const filteredOrders = orders.filter((order) => {
     const term = search.trim().toLowerCase()
     const matchesSearch =
       !term ||
       order.code?.toLowerCase().includes(term) ||
-      order.client_name?.toLowerCase().includes(term) ||
-      order.expand?.responsible?.name?.toLowerCase().includes(term)
+      order.client_name?.toLowerCase().includes(term)
 
     const matchesCommercial =
       commercialFilter === 'todos' || order.commercial_status === commercialFilter
@@ -299,14 +424,17 @@ export default function OrderList() {
     )
   }
 
+  const estaFaturada = (o: Order) =>
+    o.commercial_status === 'faturado' || o.commercial_status === 'entregue'
+
   return (
     <div className="p-6 max-w-[1600px] mx-auto space-y-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Ordens de Serviço</h1>
           <p className="text-sm text-slate-500">
-            OS abertas pelo orçamento aprovado. Reservar pode com estoque zero; faturar só com
-            quantidade disponível.
+            Reservar pode com estoque zero; faturar só com quantidade disponível. Cancelar o
+            faturamento volta para reserva; cancelar a OS devolve ao estoque.
           </p>
         </div>
         <div className="flex gap-2">
@@ -323,7 +451,7 @@ export default function OrderList() {
         <div className="relative flex-1 min-w-[280px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
-            placeholder="Buscar por código, cliente ou responsável..."
+            placeholder="Buscar por código ou cliente..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9"
@@ -379,7 +507,6 @@ export default function OrderList() {
                 <th className="p-3.5 font-semibold">Código</th>
                 <th className="p-3.5 font-semibold">Cliente</th>
                 <th className="p-3.5 font-semibold">Prazo</th>
-                <th className="p-3.5 font-semibold">Responsável</th>
                 <th className="p-3.5 font-semibold">Total</th>
                 <th className="p-3.5 font-semibold">Financeiro</th>
                 <th className="p-3.5 font-semibold">Comercial</th>
@@ -398,12 +525,7 @@ export default function OrderList() {
                         {new Date(order.promised_delivery_date).toLocaleDateString('pt-BR')}
                       </span>
                     ) : (
-                      <span className="text-slate-400 italic">Não informado</span>
-                    )}
-                  </td>
-                  <td className="p-3.5 text-xs text-slate-600">
-                    {order.expand?.responsible?.name || (
-                      <span className="text-slate-400 italic">Não atribuído</span>
+                      <span className="text-slate-400 italic">—</span>
                     )}
                   </td>
                   <td className="p-3.5 font-bold text-slate-900">
@@ -420,29 +542,56 @@ export default function OrderList() {
                     >
                       <Eye className="h-3.5 w-3.5 mr-1" /> Detalhes
                     </Button>
-                    {/* FATURAR direto na lista (pedido 05/12): sem abrir a OS. */}
-                    {order.commercial_status !== 'cancelado' &&
-                      order.commercial_status !== 'faturado' &&
-                      order.commercial_status !== 'entregue' && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => abrirFaturar(order)}
-                          className="text-xs h-8 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 font-semibold"
-                          title="Faturar esta OS agora"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Faturar
-                        </Button>
-                      )}
+
+                    {/* PIX — botão pequeno para mandar o código ao cliente */}
+                    {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => gerarPix(order, true)}
+                        className="text-xs h-8 text-sky-700 hover:text-sky-800 hover:bg-sky-50"
+                        title="Enviar o código Pix ao cliente"
+                      >
+                        <QrCode className="h-3.5 w-3.5 mr-1" /> Pix
+                      </Button>
+                    )}
+
+                    {/* FATURAR — só se não está faturada nem cancelada */}
+                    {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => abrirFaturar(order)}
+                        className="text-xs h-8 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 font-semibold"
+                        title="Faturar esta OS agora"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Faturar
+                      </Button>
+                    )}
+
+                    {/* CANCELAR FATURAMENTO — a OS continua, volta para reserva */}
+                    {estaFaturada(order) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => abrirCancelarFaturamento(order)}
+                        className="text-xs h-8 text-amber-700 hover:text-amber-800 hover:bg-amber-50"
+                        title="Cancelar só o faturamento (a OS continua e as peças voltam para reserva)"
+                      >
+                        <Undo2 className="h-3.5 w-3.5 mr-1" /> Cancelar faturamento
+                      </Button>
+                    )}
+
+                    {/* CANCELAR A OS — devolve ao estoque sem reserva */}
                     {order.commercial_status !== 'cancelado' && (
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => setOrderToCancel(order)}
                         className="text-xs h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
-                        title="Cancelar pedido e liberar reservas"
+                        title="Cancelar a OS inteira e devolver as peças ao estoque"
                       >
-                        <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar
+                        <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar OS
                       </Button>
                     )}
                   </td>
@@ -453,7 +602,7 @@ export default function OrderList() {
         </div>
       )}
 
-      {/* ================= MODAL DE DETALHES ================= */}
+      {/* ================= DETALHES ================= */}
       <Dialog open={detailModalOpen} onOpenChange={setDetailModalOpen}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -483,6 +632,11 @@ export default function OrderList() {
                     {selectedOrder.installments ? ` ${selectedOrder.installments}x` : ''}
                   </Badge>
                 )}
+                {(selectedOrder as any).net_amount ? (
+                  <Badge className="bg-sky-100 text-sky-800 border-sky-300">
+                    Cai na conta: {formatCurrency((selectedOrder as any).net_amount)}
+                  </Badge>
+                ) : null}
               </div>
 
               {loadingItems ? (
@@ -494,6 +648,7 @@ export default function OrderList() {
                       <th className="p-2.5 text-left">Item</th>
                       <th className="p-2.5 text-center">Qtd</th>
                       <th className="p-2.5 text-center">Reservado</th>
+                      <th className="p-2.5 text-center">Faturado</th>
                       <th className="p-2.5 text-right">Valor</th>
                     </tr>
                   </thead>
@@ -505,9 +660,15 @@ export default function OrderList() {
                             {it.sku || (it.item_type === 'servico' ? 'SERVIÇO' : '—')}
                           </span>
                           <div className="text-slate-800">{it.name}</div>
+                          {(it as any).replaced_part && (
+                            <div className="text-xs text-slate-500">
+                              Substituído: {(it as any).replaced_part}
+                            </div>
+                          )}
                         </td>
                         <td className="p-2.5 text-center">{it.quantity_ordered}</td>
                         <td className="p-2.5 text-center">{it.quantity_reserved}</td>
+                        <td className="p-2.5 text-center">{(it as any).quantity_fulfilled || 0}</td>
                         <td className="p-2.5 text-right">{formatCurrency(it.line_total || 0)}</td>
                       </tr>
                     ))}
@@ -524,44 +685,13 @@ export default function OrderList() {
             </div>
           )}
 
-          {faltaEstoque && faltaEstoque.length > 0 && (
-            <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
-              <p className="font-semibold mb-1">Não dá para faturar: falta estoque.</p>
-              <ul className="list-disc pl-5 space-y-0.5">
-                {faltaEstoque.map((f, i) => (
-                  <li key={i}>
-                    {f.sku ? <strong>{f.sku}</strong> : null} {f.nome}: precisa {f.pedido}, tem{' '}
-                    {f.disponivel}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
           <DialogFooter className="gap-2 flex-wrap">
-            {selectedOrder && selectedOrder.commercial_status !== 'cancelado' && (
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={() => setOrderToCancel(selectedOrder)}
-                className="mr-auto text-xs"
-              >
-                <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar OS
-              </Button>
-            )}
-
             {selectedOrder && (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  printOrderPdf({
-                    order: selectedOrder,
-                    items: orderItems,
-                  })
-                }
+                onClick={() => printOrderPdf({ order: selectedOrder, items: orderItems })}
                 className="text-xs"
               >
                 Imprimir OS (via produção)
@@ -570,21 +700,57 @@ export default function OrderList() {
 
             {selectedOrder &&
               selectedOrder.commercial_status !== 'cancelado' &&
-              selectedOrder.commercial_status !== 'faturado' &&
-              selectedOrder.commercial_status !== 'entregue' && (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={faturando}
-                  onClick={() => {
-                    setDetailModalOpen(false)
-                    abrirFaturar(selectedOrder)
-                  }}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-xs"
-                >
-                  {faturando ? 'Faturando...' : 'Faturar'}
-                </Button>
+              !estaFaturada(selectedOrder) && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => gerarPix(selectedOrder, true)}
+                    className="text-xs text-sky-700"
+                  >
+                    <QrCode className="h-3.5 w-3.5 mr-1" /> Enviar Pix
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setDetailModalOpen(false)
+                      abrirFaturar(selectedOrder)
+                    }}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-xs"
+                  >
+                    Faturar
+                  </Button>
+                </>
               )}
+
+            {selectedOrder && estaFaturada(selectedOrder) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setDetailModalOpen(false)
+                  abrirCancelarFaturamento(selectedOrder)
+                }}
+                className="text-xs text-amber-700"
+              >
+                <Undo2 className="h-3.5 w-3.5 mr-1" /> Cancelar faturamento
+              </Button>
+            )}
+
+            {selectedOrder && selectedOrder.commercial_status !== 'cancelado' && (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => setOrderToCancel(selectedOrder)}
+                className="text-xs"
+              >
+                <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar OS
+              </Button>
+            )}
 
             <Button
               type="button"
@@ -598,16 +764,14 @@ export default function OrderList() {
         </DialogContent>
       </Dialog>
 
-      {/* ================= MODAL DE FATURAR =================
-          Pedido 05/12: faturar direto na lista, escolhendo a forma de pagamento
-          e se é com nota ou sem nota. Sem forma de pagamento, não fatura. */}
+      {/* ================= FATURAR ================= */}
       <Dialog open={faturarModal} onOpenChange={setFaturarModal}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Faturar {faturarOrder?.code || 'OS'}</DialogTitle>
             <DialogDescription>
-              {faturarOrder?.client_name} — é aqui que a venda fecha: o estoque baixa e a OS vira
-              faturada. A forma de pagamento pode ser trocada agora.
+              {faturarOrder?.client_name} — aqui a venda fecha: baixa o estoque e nasce o título a
+              receber. Pode trocar o pagamento agora.
             </DialogDescription>
           </DialogHeader>
 
@@ -618,7 +782,7 @@ export default function OrderList() {
                 value={faturarPagamento || 'nao_informado'}
                 onValueChange={(v) => {
                   setFaturarPagamento(v === 'nao_informado' ? '' : v)
-                  if (v !== 'credito_parcelado') setFaturarParcelas(0)
+                  if (v !== 'credito_parcelado' && v !== 'boleto') setFaturarParcelas(0)
                   setFaturarErro(null)
                 }}
               >
@@ -632,26 +796,56 @@ export default function OrderList() {
                   <SelectItem value="debito">Cartão de débito</SelectItem>
                   <SelectItem value="credito">Cartão de crédito</SelectItem>
                   <SelectItem value="credito_parcelado">Crédito parcelado</SelectItem>
-                  <SelectItem value="boleto">Boleto</SelectItem>
+                  <SelectItem value="boleto" disabled={clienteAceitaBoleto === false}>
+                    Boleto {clienteAceitaBoleto === false ? '(cliente não liberado)' : ''}
+                  </SelectItem>
                   <SelectItem value="transferencia">Transferência</SelectItem>
                   <SelectItem value="outros">Outros</SelectItem>
                 </SelectContent>
               </Select>
-              {faturarPagamento === 'credito_parcelado' && (
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-sm text-slate-600">Parcelas:</span>
-                  <Input
-                    type="number"
-                    min={2}
-                    max={4}
-                    value={faturarParcelas || ''}
-                    onChange={(e) => setFaturarParcelas(parseInt(e.target.value, 10) || 0)}
-                    className="w-20"
-                  />
-                  <span className="text-xs text-slate-500">até 4x sem juros</span>
-                </div>
+              {clienteAceitaBoleto === false && (
+                <p className="text-xs text-amber-700">
+                  Boleto só para cliente liberado. Libere no cadastro do cliente.
+                </p>
               )}
             </div>
+
+            {(faturarPagamento === 'credito_parcelado' || faturarPagamento === 'boleto') && (
+              <div className="flex items-center gap-2">
+                <Label className="text-sm">Parcelas:</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={faturarParcelas || ''}
+                  onChange={(e) => setFaturarParcelas(parseInt(e.target.value, 10) || 0)}
+                  className="w-20"
+                />
+              </div>
+            )}
+
+            {/* CUSTO DA MAQUININHA — o que cai na conta, base da conciliação */}
+            {(faturarPagamento === 'debito' ||
+              faturarPagamento === 'credito' ||
+              faturarPagamento === 'credito_parcelado') && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5">
+                <Label className="text-sm font-semibold">Taxa da maquininha (%)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  placeholder="ex.: 3,19"
+                  value={taxaCartao}
+                  onChange={(e) => setTaxaCartao(e.target.value)}
+                  className="w-32 bg-white"
+                />
+                <p className="text-xs text-slate-600">
+                  Cai na conta: <strong>{formatCurrency(liquidoPrevisto())}</strong> de{' '}
+                  {formatCurrency(Number(faturarOrder?.total || 0))}. É esse valor que a conciliação
+                  vai procurar no extrato.
+                </p>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label className="text-sm font-semibold">Documento fiscal</Label>
@@ -673,10 +867,24 @@ export default function OrderList() {
                   Com nota
                 </Button>
               </div>
-              <p className="text-xs text-slate-500">
-                Vem marcado do orçamento. Sem nota ainda gera título e baixa estoque.
-              </p>
             </div>
+
+            {faturarPagamento === 'pix' && (
+              <label className="flex items-start gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={enviarPixAoFaturar}
+                  onChange={(e) => setEnviarPixAoFaturar(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Enviar o código Pix no WhatsApp do cliente ao faturar
+                  <span className="block text-xs text-slate-500">
+                    Se o envio falhar, o código aparece aqui para você copiar.
+                  </span>
+                </span>
+              </label>
+            )}
 
             {faturarErro && (
               <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
@@ -720,36 +928,132 @@ export default function OrderList() {
         </DialogContent>
       </Dialog>
 
-      {/* ================= MODAL DE CANCELAMENTO ================= */}
+      {/* ================= CANCELAR FATURAMENTO ================= */}
+      <Dialog open={cancelarFatModal} onOpenChange={setCancelarFatModal}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-700">
+              <Undo2 className="h-5 w-5" /> Cancelar o faturamento de {cancelarFatOrder?.code}?
+            </DialogTitle>
+            <DialogDescription>
+              A OS <strong>continua</strong> do mesmo jeito. As peças voltam para reserva, o título
+              a receber é cancelado e o botão <strong>Faturar</strong> volta — você pode mudar um
+              detalhe e faturar de novo.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-1.5 py-1">
+            <Label className="text-sm">Motivo (opcional)</Label>
+            <Input
+              value={cancelarFatMotivo}
+              onChange={(e) => setCancelarFatMotivo(e.target.value)}
+              placeholder="ex.: cliente trocou a forma de pagamento"
+            />
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCancelarFatModal(false)}
+              disabled={cancelandoFat}
+            >
+              Não, manter faturada
+            </Button>
+            <Button
+              type="button"
+              onClick={confirmarCancelarFaturamento}
+              disabled={cancelandoFat}
+              className="bg-amber-600 hover:bg-amber-700"
+            >
+              {cancelandoFat ? 'Cancelando...' : 'Sim, cancelar o faturamento'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= PIX ================= */}
+      <Dialog open={pixModal} onOpenChange={setPixModal}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <QrCode className="h-5 w-5 text-sky-600" /> Pix de {pixOrder?.code}
+            </DialogTitle>
+            <DialogDescription>
+              {pixOrder?.client_name} — valor {formatCurrency(Number(pixOrder?.total || 0))}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-1">
+            {pixGerando ? (
+              <p className="text-sm text-slate-500">Gerando o código...</p>
+            ) : (
+              <>
+                {pixMsg && <p className="text-sm text-slate-700">{pixMsg}</p>}
+                {pixCode && (
+                  <>
+                    <textarea
+                      readOnly
+                      value={pixCode}
+                      className="w-full h-24 text-xs font-mono border border-slate-300 rounded-lg p-2 bg-slate-50"
+                    />
+                    <div className="flex gap-2">
+                      <Button type="button" variant="outline" size="sm" onClick={copiarPix}>
+                        <Copy className="h-3.5 w-3.5 mr-1" /> Copiar código
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="bg-sky-600 hover:bg-sky-700"
+                        onClick={() => pixOrder && gerarPix(pixOrder, true)}
+                      >
+                        <Send className="h-3.5 w-3.5 mr-1" /> Enviar no WhatsApp
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPixModal(false)}>
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= CANCELAR A OS ================= */}
       <Dialog open={!!orderToCancel} onOpenChange={(open) => !open && setOrderToCancel(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-rose-700">
-              <AlertTriangle className="h-5 w-5" /> Cancelar {orderToCancel?.code}?
+              <AlertTriangle className="h-5 w-5" /> Cancelar a OS {orderToCancel?.code}?
             </DialogTitle>
             <DialogDescription>
-              As reservas de estoque deste pedido serão liberadas. O estoque físico não muda.
+              Isto cancela a <strong>OS inteira</strong>: as peças voltam ao estoque{' '}
+              <strong>sem reserva nenhuma</strong> e o título a receber é cancelado. Se você só quer
+              voltar a fatura, use <strong>Cancelar faturamento</strong>.
             </DialogDescription>
           </DialogHeader>
 
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter className="gap-2">
             <Button
               type="button"
               variant="outline"
-              size="sm"
               onClick={() => setOrderToCancel(null)}
               disabled={canceling}
             >
-              Não, manter
+              Não, manter a OS
             </Button>
             <Button
               type="button"
               variant="destructive"
-              size="sm"
               onClick={handleConfirmCancel}
               disabled={canceling}
             >
-              {canceling ? 'Cancelando...' : 'Sim, cancelar'}
+              {canceling ? 'Cancelando...' : 'Sim, cancelar a OS'}
             </Button>
           </DialogFooter>
         </DialogContent>
