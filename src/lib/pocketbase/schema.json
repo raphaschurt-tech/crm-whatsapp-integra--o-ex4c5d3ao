@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T14:13:05.297Z",
+  "generatedAt": "2026-12-05T14:26:20.146Z",
   "collections": [
     {
       "name": "users",
@@ -1335,6 +1335,34 @@
         {
           "name": "fiscal_csosn",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_nfse_last_souis",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_nfe_last_souis",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_environment",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "producao_restrita",
+            "producao"
+          ]
+        },
+        {
+          "name": "fiscal_live_enabled",
+          "type": "bool",
           "required": false,
           "system": false
         }
@@ -5301,6 +5329,120 @@
         "CREATE INDEX idx_sm_type ON stock_movements (type)",
         "CREATE INDEX idx_sm_reference ON stock_movements (reference)",
         "CREATE INDEX idx_sm_created ON stock_movements (created DESC)"
+      ]
+    },
+    {
+      "name": "fiscal_queue",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != ''",
+        "delete": "@request.auth.id != '' && @request.auth.role = 'admin'"
+      },
+      "fields": [
+        {
+          "name": "order_code",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "order",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "orders"
+        },
+        {
+          "name": "document_type",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": [
+            "nfse",
+            "nfe"
+          ]
+        },
+        {
+          "name": "series",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "number",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": [
+            "pendente",
+            "processando",
+            "autorizada",
+            "rejeitada",
+            "cancelada"
+          ]
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "response",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "access_key",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "protocol",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "error_message",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "attempts",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "sent_at",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "finished_at",
+          "type": "date",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_fq_status ON fiscal_queue (status)",
+        "CREATE INDEX idx_fq_order ON fiscal_queue (order)",
+        "CREATE UNIQUE INDEX idx_fq_doc_number ON fiscal_queue (document_type, series, number)"
       ]
     }
   ]
