@@ -6,8 +6,13 @@
 //
 // O CSOSN de cada item vem do PRODUTO (products.tax_code), que o pipeline de
 // entrada preencheu a partir da nota do fornecedor. Se algum item nao tiver
-// codigo, a rota RECUSA e diz qual e — porque emitir 102 num item que veio com
-// ST faz pagar imposto duas vezes, e emitir 500 num item sem ST e erro fiscal.
+// codigo, a rota RECUSA e diz qual e — emitir 102 num item que veio com ST faz
+// pagar imposto duas vezes, e emitir 500 num item sem ST e erro fiscal.
+//
+// NOMES REAIS (conferidos no esquema): orders.code / customer_id / client_name /
+// total / fiscal_number / fiscal_series / vehicle / vehicle_plate;
+// order_items.order_id / product_id / sku / name / unit_price /
+// quantity_ordered / line_total / item_type.
 //
 // JSVM: tudo inline, sem helper de topo.
 routerAdd(
@@ -39,35 +44,35 @@ routerAdd(
       const l = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
       st = l && l.length > 0 ? l[0] : null
     } catch (_) {}
-
     if (!st) return e.json(400, { ok: false, error: 'settings vazio' })
 
-    // ---- dados do emitente (a nota precisa deles)
+    // ---- dados do emitente que a nota exige
     const faltando = []
-    if (!soDigitos(st.getString('company_cnpj'))) faltando.push('company_cnpj')
-    if (!String(st.getString('company_name') || '').trim()) faltando.push('company_name')
-    if (!soDigitos(st.getString('company_ie'))) faltando.push('company_ie')
-    if (!String(st.getString('company_street') || '').trim()) faltando.push('company_street')
-    if (!String(st.getString('company_zip') || '').trim()) faltando.push('company_zip')
+    if (!soDigitos(st.getString('company_cnpj'))) faltando.push('CNPJ da empresa')
+    if (!String(st.getString('company_name') || '').trim()) faltando.push('razao social')
+    if (!soDigitos(st.getString('company_ie'))) faltando.push('inscricao estadual')
+    if (!String(st.getString('company_street') || '').trim()) faltando.push('endereco')
+    if (!soDigitos(st.getString('company_zip'))) faltando.push('CEP')
 
-    // ---- itens da OS
+    // ---- itens de PRODUTO da OS (servico vai na NFS-e, nao na NF-e)
     let itens = []
     try {
-      itens = $app.findRecordsByFilter('order_items', 'order = {:o}', 'created', 300, 0, {
+      itens = $app.findRecordsByFilter('order_items', 'order_id = {:o}', 'created', 300, 0, {
         o: orderId,
       })
     } catch (_) {
       itens = []
     }
-    if (!itens || itens.length === 0)
-      return e.json(400, { ok: false, error: 'A OS nao tem itens de produto para a NF-e.' })
 
     const itensNfe = []
     const semCodigo = []
     const semNcm = []
     for (let i = 0; i < itens.length; i++) {
       const it = itens[i]
-      const prodId = it.getString('product')
+      if (String(it.getString('item_type') || 'produto') === 'servico') continue
+      if (it.getBool('is_courtesy')) continue
+
+      const prodId = it.getString('product_id')
       if (!prodId) continue
       let prod = null
       try {
@@ -75,7 +80,8 @@ routerAdd(
       } catch (_) {
         continue
       }
-      const qtd = Number(it.get('quantity') || 0)
+
+      const qtd = Number(it.get('quantity_ordered') || 0)
       const unit = Number(it.get('unit_price') || 0)
       if (qtd <= 0) continue
 
@@ -84,11 +90,11 @@ routerAdd(
       const sku = prod.getString('sku')
 
       if (!taxCode) semCodigo.push(sku)
-      if (ncm.length !== 8) semNcm.push(sku)
+      if (ncm.length !== 8) semNcm.push(sku + ' (' + (ncm || 'vazio') + ')')
 
       itensNfe.push({
         sku: sku,
-        descricao: prod.getString('name') || prod.getString('description') || sku,
+        descricao: prod.getString('name') || it.getString('name') || sku,
         ncm: ncm,
         cest: soDigitos(prod.getString('cest')),
         cfop: String(prod.getString('cfop_venda') || st.getString('fiscal_cfop_interno') || '5102'),
@@ -101,22 +107,28 @@ routerAdd(
       })
     }
 
-    // Trava dura: nao monta a nota se algum item ficou sem codigo ou sem NCM.
+    if (itensNfe.length === 0)
+      return e.json(400, {
+        ok: false,
+        error: 'A OS nao tem item de produto para a NF-e (ou todos sao cortesia).',
+      })
+
+    // Trava dura: sem CSOSN ou sem NCM nao se emite.
     if (semCodigo.length > 0 || semNcm.length > 0) {
       return e.json(400, {
         ok: false,
         error:
           'Faltam dados fiscais em ' +
           (semCodigo.length + semNcm.length) +
-          ' item(ns): a NF-e de saida precisa do CSOSN (que vem da nota de entrada) e do NCM.',
+          ' item(ns). A NF-e de saida precisa do CSOSN (que vem da nota de entrada) e do NCM.',
         sem_codigo_tributario: semCodigo,
         sem_ncm: semNcm,
-        dica: 'Importe a nota de entrada desse produto (o pipeline grava o CSOSN) e confira o NCM no cadastro.',
+        dica: 'Importe a nota de entrada desses produtos e confira o NCM no cadastro.',
       })
     }
 
     // ---- destinatario
-    const clienteId = order.getString('customer')
+    const clienteId = order.getString('customer_id')
     let cli = null
     if (clienteId) {
       try {
@@ -153,7 +165,6 @@ routerAdd(
           cidade: st.getString('company_city') || 'SAO PAULO',
           uf: st.getString('company_state') || 'SP',
           cep: soDigitos(st.getString('company_zip')),
-          codigo_municipio: st.getString('municipio_codigo') || '3550308',
         },
       },
       destinatario: {
@@ -170,11 +181,10 @@ routerAdd(
           cidade: cli.getString('address_city') || 'SAO PAULO',
           uf: cli.getString('address_state') || 'SP',
           cep: soDigitos(cli.getString('address_zip')),
-          codigo_municipio: '',
         },
       },
       itens: itensNfe,
-      pagamento: { forma: order.getString('payment_method') || 'dinheiro', valor: total },
+      pagamento: { forma: order.getString('payment_method') || 'pix', valor: total },
       transporte: { modalidade: 9 },
     }
 

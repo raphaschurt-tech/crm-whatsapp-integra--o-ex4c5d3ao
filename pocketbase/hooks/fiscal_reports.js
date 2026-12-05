@@ -8,9 +8,16 @@
 //    consegue ver quanto gasta com o que. Fonte: accounts_payable.
 //
 // 3) Clientes por recencia — quem nao compra ha 3, 6 e 12 meses, para captacao.
-//    Fonte: customers.last_interaction_at + orders.
+//    Fonte: customers.last_interaction_at.
 //
-// 4) OS impressa — relatorio de conferencia do que foi feito na semana.
+// 4) OS — relatorio de conferencia do que foi feito no periodo.
+//
+// NOMES REAIS (conferidos no esquema, nao supostos):
+//   orders: code, client_name, customer_id, total, commercial_status,
+//           financial_status, fiscal_document, fiscal_status, vehicle,
+//           vehicle_plate, vehicle_km
+//   order_items: order_id, product_id, sku, name, unit_price,
+//                quantity_ordered, line_total, item_type, service_description
 //
 // REGRA DO JSVM DO SKIP CLOUD: cada callback roda em pool separado, sem enxergar
 // funcao nem variavel de topo. Tudo inline, um alvo por rota.
@@ -26,20 +33,25 @@ routerAdd(
       de = String(e.request.url.query().get('de') || '')
       ate = String(e.request.url.query().get('ate') || '')
     } catch (_) {}
-    // Padrao: mes corrente (horario de Brasilia).
     const agoraBrt = new Date(Date.now() - 3 * 3600 * 1000)
     if (!de) de = agoraBrt.toISOString().slice(0, 8) + '01'
     if (!ate) ate = agoraBrt.toISOString().slice(0, 10)
 
-    let linhas = []
     const porCodigo = {}
     const porProduto = {}
     let total = 0
     let semCodigoValor = 0
     let semCodigoItens = 0
+    let nOs = 0
 
     try {
-      const ops = $app.findRecordsByFilter('orders', 'status != "cancelado"', '-created', 2000, 0)
+      const ops = $app.findRecordsByFilter(
+        'orders',
+        'commercial_status != "cancelado"',
+        '-created',
+        3000,
+        0,
+      )
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]
         const data = String(op.getString('created') || '').slice(0, 10)
@@ -47,29 +59,35 @@ routerAdd(
 
         let itens = []
         try {
-          itens = $app.findRecordsByFilter('order_items', 'order = {:o}', 'created', 200, 0, {
+          itens = $app.findRecordsByFilter('order_items', 'order_id = {:o}', 'created', 300, 0, {
             o: op.id,
           })
         } catch (_) {
           itens = []
         }
+        if (itens.length > 0) nOs++
 
         for (let k = 0; k < itens.length; k++) {
           const it = itens[k]
-          const prodId = it.getString('product')
-          if (!prodId) continue
-          let prod = null
-          try {
-            prod = $app.findRecordById('products', prodId)
-          } catch (_) {
-            continue
-          }
-          const qtd = Number(it.get('quantity') || 0)
+          const tipo = String(it.getString('item_type') || 'produto')
+          if (tipo === 'servico') continue
+          if (it.getBool('is_courtesy')) continue
+
+          const qtd = Number(it.get('quantity_ordered') || 0)
           const unit = Number(it.get('unit_price') || 0)
-          const valor = Number((qtd * unit).toFixed(2))
+          let valor = Number(it.get('line_total') || 0)
+          if (!valor) valor = Number((qtd * unit).toFixed(2))
           if (valor <= 0) continue
 
-          const codigo = String(prod.getString('tax_code') || '')
+          let prod = null
+          const prodId = it.getString('product_id')
+          if (prodId) {
+            try {
+              prod = $app.findRecordById('products', prodId)
+            } catch (_) {}
+          }
+
+          const codigo = prod ? String(prod.getString('tax_code') || '') : ''
           const chave = codigo || 'sem_codigo'
           if (!porCodigo[chave]) porCodigo[chave] = { valor: 0, itens: 0 }
           porCodigo[chave].valor = Number((porCodigo[chave].valor + valor).toFixed(2))
@@ -80,14 +98,15 @@ routerAdd(
             semCodigoValor = Number((semCodigoValor + valor).toFixed(2))
             semCodigoItens += 1
           } else {
-            const chaveP = codigo + '||' + prod.getString('sku')
+            const sku = it.getString('sku') || (prod ? prod.getString('sku') : '')
+            const chaveP = codigo + '||' + sku
             if (!porProduto[chaveP]) {
               porProduto[chaveP] = {
-                sku: prod.getString('sku'),
-                nome: prod.getString('name'),
+                sku: sku,
+                nome: it.getString('name') || (prod ? prod.getString('name') : ''),
                 codigo: codigo,
-                tem_st: Boolean(prod.getBool('has_st')),
-                fonte: prod.getString('tax_source') || '',
+                tem_st: prod ? Boolean(prod.getBool('has_st')) : false,
+                fonte: prod ? prod.getString('tax_source') || '' : '',
                 valor: 0,
                 qtd: 0,
               }
@@ -109,6 +128,7 @@ routerAdd(
       900: 'Outros',
       sem_codigo: 'SEM CLASSIFICACAO — produto sem codigo vindo de nota',
     }
+    const linhas = []
     const chaves = Object.keys(porCodigo)
     for (let i = 0; i < chaves.length; i++) {
       const c = chaves[i]
@@ -125,9 +145,9 @@ routerAdd(
       return b.valor - a.valor
     })
 
-    const produtos = Object.keys(porProduto).map(function (k) {
-      return porProduto[k]
-    })
+    const produtos = []
+    const chavesP = Object.keys(porProduto)
+    for (let i = 0; i < chavesP.length; i++) produtos.push(porProduto[chavesP[i]])
     produtos.sort(function (a, b) {
       return b.valor - a.valor
     })
@@ -136,6 +156,7 @@ routerAdd(
       ok: true,
       periodo: { de: de, ate: ate },
       total: total,
+      ordens: nOs,
       linhas: linhas,
       produtos: produtos.slice(0, 200),
       alerta:
@@ -150,7 +171,7 @@ routerAdd(
   $apis.requireAuth(),
 )
 
-// ------------------------------------------------------- 2. Gastos
+// ------------------------------------------------------------- 2. Gastos
 routerAdd(
   'GET',
   '/backend/v1/reports/gastos',
@@ -164,6 +185,15 @@ routerAdd(
     const agoraBrt = new Date(Date.now() - 3 * 3600 * 1000)
     if (!de) de = agoraBrt.toISOString().slice(0, 8) + '01'
     if (!ate) ate = agoraBrt.toISOString().slice(0, 10)
+
+    // Nome legivel das categorias (o campo guarda o id).
+    const nomesCat = {}
+    try {
+      const cats = $app.findRecordsByFilter('financial_categories', 'id != ""', 'name', 300, 0)
+      for (let i = 0; i < cats.length; i++) {
+        nomesCat[cats[i].id] = cats[i].getString('name') || cats[i].id
+      }
+    } catch (_) {}
 
     const porCategoria = {}
     const porFornecedor = {}
@@ -179,7 +209,8 @@ routerAdd(
         if (valor <= 0) continue
         total = Number((total + valor).toFixed(2))
 
-        const cat = String(c.getString('category') || 'sem_categoria')
+        const catId = String(c.getString('category') || '')
+        const cat = catId ? nomesCat[catId] || catId : 'sem categoria'
         if (!porCategoria[cat]) porCategoria[cat] = { valor: 0, contas: 0 }
         porCategoria[cat].valor = Number((porCategoria[cat].valor + valor).toFixed(2))
         porCategoria[cat].contas += 1
@@ -195,25 +226,30 @@ routerAdd(
       return e.json(500, { ok: false, error: String(err) })
     }
 
-    const cat = Object.keys(porCategoria).map(function (k) {
-      return {
-        categoria: k,
-        valor: porCategoria[k].valor,
-        contas: porCategoria[k].contas,
-        percentual: total > 0 ? Number(((porCategoria[k].valor / total) * 100).toFixed(2)) : 0,
-      }
-    })
+    const cat = []
+    const ck = Object.keys(porCategoria)
+    for (let i = 0; i < ck.length; i++) {
+      cat.push({
+        categoria: ck[i],
+        valor: porCategoria[ck[i]].valor,
+        contas: porCategoria[ck[i]].contas,
+        percentual: total > 0 ? Number(((porCategoria[ck[i]].valor / total) * 100).toFixed(2)) : 0,
+      })
+    }
     cat.sort(function (a, b) {
       return b.valor - a.valor
     })
-    const forn = Object.keys(porFornecedor).map(function (k) {
-      return {
-        fornecedor: k,
-        valor: porFornecedor[k].valor,
-        contas: porFornecedor[k].contas,
-        percentual: total > 0 ? Number(((porFornecedor[k].valor / total) * 100).toFixed(2)) : 0,
-      }
-    })
+
+    const forn = []
+    const fk = Object.keys(porFornecedor)
+    for (let i = 0; i < fk.length; i++) {
+      forn.push({
+        fornecedor: fk[i],
+        valor: porFornecedor[fk[i]].valor,
+        contas: porFornecedor[fk[i]].contas,
+        percentual: total > 0 ? Number(((porFornecedor[fk[i]].valor / total) * 100).toFixed(2)) : 0,
+      })
+    }
     forn.sort(function (a, b) {
       return b.valor - a.valor
     })
@@ -229,13 +265,11 @@ routerAdd(
   $apis.requireAuth(),
 )
 
-// ------------------------------------------- 3. Clientes por recencia
+// --------------------------------------------- 3. Clientes por recencia
 routerAdd(
   'GET',
   '/backend/v1/reports/clientes-recencia',
   (e) => {
-    // Corte em dias: 90 (3 meses), 180 (6 meses), 365 (12 meses).
-    const cortes = [90, 180, 365]
     const buckets = {
       ate_90: { rotulo: '0 a 3 meses', clientes: [] },
       '90_180': { rotulo: '3 a 6 meses', clientes: [] },
@@ -243,7 +277,13 @@ routerAdd(
       mais_365: { rotulo: 'mais de 12 meses', clientes: [] },
       nunca: { rotulo: 'nunca comprou', clientes: [] },
     }
-
+    const totais = {
+      ate_90: 0,
+      '90_180': 0,
+      '180_365': 0,
+      mais_365: 0,
+      nunca: 0,
+    }
     const hoje = new Date(Date.now() - 3 * 3600 * 1000)
 
     try {
@@ -251,52 +291,54 @@ routerAdd(
         'customers',
         'is_internal = false && deleted = false',
         '-last_interaction_at',
-        12000,
+        20000,
         0,
       )
 
       for (let i = 0; i < clientes.length; i++) {
         const c = clientes[i]
         const iso = String(c.getString('last_interaction_at') || '').trim()
-        const item = {
-          id: c.id,
-          nome: c.getString('name') || '',
-          telefone: c.getString('phone') || '',
-          ultima: iso ? iso.slice(0, 10) : '',
-          sosuis: c.getString('souis_code') || '',
+        let faixa = 'nunca'
+        if (iso) {
+          const d = new Date(iso)
+          const dias = Math.floor((hoje.getTime() - d.getTime()) / 86400000)
+          if (!isNaN(dias)) {
+            if (dias <= 90) faixa = 'ate_90'
+            else if (dias <= 180) faixa = '90_180'
+            else if (dias <= 365) faixa = '180_365'
+            else faixa = 'mais_365'
+          }
         }
-        if (!iso) {
-          if (buckets.nunca.clientes.length < 400) buckets.nunca.clientes.push(item)
-          continue
-        }
-        const d = new Date(iso)
-        const dias = Math.floor((hoje.getTime() - d.getTime()) / 86400000)
-        if (isNaN(dias)) {
-          if (buckets.nunca.clientes.length < 400) buckets.nunca.clientes.push(item)
-        } else if (dias <= cortes[0]) {
-          if (buckets.ate_90.clientes.length < 400) buckets.ate_90.clientes.push(item)
-        } else if (dias <= cortes[1]) {
-          if (buckets['90_180'].clientes.length < 400) buckets['90_180'].clientes.push(item)
-        } else if (dias <= cortes[2]) {
-          if (buckets['180_365'].clientes.length < 400) buckets['180_365'].clientes.push(item)
-        } else {
-          if (buckets.mais_365.clientes.length < 400) buckets.mais_365.clientes.push(item)
+        totais[faixa]++
+        // Guarda so os primeiros 300 de cada faixa para a tela nao pesar.
+        if (buckets[faixa].clientes.length < 300) {
+          buckets[faixa].clientes.push({
+            id: c.id,
+            nome: c.getString('name') || '',
+            telefone: c.getString('phone') || '',
+            ultima: iso ? iso.slice(0, 10) : '',
+            souis: c.getString('souis_code') || '',
+          })
         }
       }
 
       const resumo = []
       const chaves = Object.keys(buckets)
       for (let i = 0; i < chaves.length; i++) {
-        const b = buckets[chaves[i]]
         resumo.push({
           faixa: chaves[i],
-          rotulo: b.rotulo,
-          quantidade: b.clientes.length,
-          limite_atingido: b.clientes.length >= 400,
+          rotulo: buckets[chaves[i]].rotulo,
+          quantidade: totais[chaves[i]],
+          amostra: buckets[chaves[i]].clientes.length,
         })
       }
 
-      return e.json(200, { ok: true, resumo: resumo, detalhe: buckets })
+      return e.json(200, {
+        ok: true,
+        total_clientes: clientes.length,
+        resumo: resumo,
+        detalhe: buckets,
+      })
     } catch (err) {
       return e.json(500, { ok: false, error: String(err) })
     }
@@ -304,7 +346,7 @@ routerAdd(
   $apis.requireAuth(),
 )
 
-// --------------------------------------------- 4. Relatorio de OS
+// ------------------------------------------------------------ 4. OS
 routerAdd(
   'GET',
   '/backend/v1/reports/os',
@@ -320,47 +362,65 @@ routerAdd(
     if (!ate) ate = agoraBrt.toISOString().slice(0, 10)
 
     const lista = []
+    let total = 0
     try {
-      const ops = $app.findRecordsByFilter('orders', 'id != ""', '-created', 1000, 0)
+      const ops = $app.findRecordsByFilter('orders', 'id != ""', '-created', 2000, 0)
       for (let i = 0; i < ops.length; i++) {
         const op = ops[i]
         const data = String(op.getString('created') || '').slice(0, 10)
         if (data < de || data > ate) continue
 
-        let nItens = 0
-        let valor = 0
+        let nProd = 0
+        let nServ = 0
+        let valorCalc = 0
         try {
-          const itens = $app.findRecordsByFilter('order_items', 'order = {:o}', 'created', 200, 0, {
-            o: op.id,
-          })
-          nItens = itens.length
+          const itens = $app.findRecordsByFilter(
+            'order_items',
+            'order_id = {:o}',
+            'created',
+            300,
+            0,
+            {
+              o: op.id,
+            },
+          )
           for (let k = 0; k < itens.length; k++) {
-            valor += Number(itens[k].get('quantity') || 0) * Number(itens[k].get('unit_price') || 0)
+            const it = itens[k]
+            const tipo = String(it.getString('item_type') || 'produto')
+            if (tipo === 'servico') nServ++
+            else nProd++
+            let v = Number(it.get('line_total') || 0)
+            if (!v) v = Number(it.get('quantity_ordered') || 0) * Number(it.get('unit_price') || 0)
+            valorCalc += v
           }
         } catch (_) {}
+
+        const valorOs = Number(op.get('total') || 0) || Number(valorCalc.toFixed(2))
+        total += valorOs
 
         lista.push({
           os: op.getString('code') || op.id,
           data: data,
-          cliente: op.getString('customer_name') || '',
-          veiculo:
-            (op.getString('vehicle') || '') +
-            (op.getString('vehicle_plate') ? ' - ' + op.getString('vehicle_plate') : ''),
-          km: op.getString('vehicle_km') || '',
-          itens: nItens,
-          valor: Number(valor.toFixed(2)),
-          status: op.getString('status') || '',
-          fiscal: op.getString('fiscal_document') || '',
-          fiscal_status: op.getString('fiscal_status') || '',
+          cliente: op.getString('client_name') || '',
+          veiculo: op.getString('vehicle') || '',
+          placa: op.getString('vehicle_plate') || '',
+          km: op.get('vehicle_km') || '',
+          produtos: nProd,
+          servicos: nServ,
+          valor: Number(valorOs.toFixed(2)),
+          comercial: op.getString('commercial_status') || '',
+          financeiro: op.getString('financial_status') || '',
+          documento: op.getString('fiscal_document') || '',
+          fiscal: op.getString('fiscal_status') || '',
         })
       }
     } catch (err) {
       return e.json(500, { ok: false, error: String(err) })
     }
 
-    const total = lista.reduce(function (s, x) {
-      return s + x.valor
-    }, 0)
+    lista.sort(function (a, b) {
+      return a.data < b.data ? 1 : -1
+    })
 
     return e.json(200, {
       ok: true,
