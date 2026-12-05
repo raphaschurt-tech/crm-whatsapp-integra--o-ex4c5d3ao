@@ -1120,8 +1120,12 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
       // Guarda no campo a chave da nota que provou, para auditar depois.
       if (item.tax_code && matchedProduct.get('tax_code') !== item.tax_code) {
         const anterior = String(matchedProduct.getString('tax_code') || '(vazio)')
+        // ST e derivado do PROPRIO codigo, nao de um campo intermediario: o
+        // codigo 500 significa, por definicao, ICMS ja recolhido por ST.
+        const codigoSt = '201,202,203,500,10,60,70'
+        const ehSt = (',' + codigoSt + ',').indexOf(',' + String(item.tax_code) + ',') >= 0
         matchedProduct.set('tax_code', item.tax_code)
-        matchedProduct.set('has_st', item.has_st === true)
+        matchedProduct.set('has_st', ehSt)
         matchedProduct.set('tax_source', 'nfe:' + accessKey)
         $app.save(matchedProduct)
         console.log(
@@ -1131,8 +1135,8 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
             codigoAnterior: anterior,
             codigoNovo: item.tax_code,
             origemCodigo: item.tax_origin,
-            temSt: item.has_st,
-            csosnSaida: item.has_st === true ? '500' : '102',
+            temSt: ehSt,
+            csosnSaida: item.tax_code,
             nfAccessKey: accessKey,
             fornecedorCnpj: parsed.emitCnpj,
           }),
@@ -1155,8 +1159,10 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
           if (vinc && vinc.length > 0) {
             const m = vinc[0]
             if (m.getString('tax_code') !== item.tax_code) {
+              const codSt = '201,202,203,500,10,60,70'
+              const ehStV = (',' + codSt + ',').indexOf(',' + String(item.tax_code) + ',') >= 0
               m.set('tax_code', item.tax_code)
-              m.set('has_st', item.has_st === true)
+              m.set('has_st', ehStV)
               m.set('tax_origin', item.tax_origin || '')
               m.set('tax_updated_at', getBrasiliaIsoDate())
               $app.save(m)
@@ -1256,16 +1262,20 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
   const detalheTax = []
   for (let i = 0; i < aggregatedItems.length; i++) {
     const it = aggregatedItems[i]
-    if (it.has_st === true) comSt++
-    else if (it.has_st === false) semSt++
+    const codStL = '201,202,203,500,10,60,70'
+    const ehStL = it.tax_code
+      ? (',' + codStL + ',').indexOf(',' + String(it.tax_code) + ',') >= 0
+      : null
+    if (ehStL === true) comSt++
+    else if (ehStL === false) semSt++
     else semCodigo++
     detalheTax.push({
       codigo_fornecedor: it.cProd || '',
       descricao: it.xProd || '',
       codigo_tributario: it.tax_code || '',
       origem: it.tax_origin || 'ausente',
-      tem_st: it.has_st,
-      csosn_saida: it.has_st === true ? '500' : it.has_st === false ? '102' : '',
+      tem_st: ehStL,
+      csosn_saida: it.tax_code || '',
       ncm: it.ncm || '',
       cest: it.cest || '',
       cfop: it.cfop || '',
