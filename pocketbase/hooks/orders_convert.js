@@ -190,6 +190,15 @@ routerAdd(
         // observação: o que ele escreveu no orçamento vem junto, e ele edita na OS
         const obsOrcamento = String(quote.getString('notes') || '')
         if (obsOrcamento) orderRec.set('notes', obsOrcamento)
+
+        // VEICULO (05/12): carro, placa e KM do orçamento seguem para a OS —
+        // é o mesmo carro que está na oficina.
+        const veiculoOrc = String(quote.getString('vehicle') || '')
+        const placaOrc = String(quote.getString('vehicle_plate') || '')
+        const kmOrc = Number(quote.get('vehicle_km') || 0)
+        if (veiculoOrc) orderRec.set('vehicle', veiculoOrc.slice(0, 200))
+        if (placaOrc) orderRec.set('vehicle_plate', placaOrc.slice(0, 10))
+        if (kmOrc > 0) orderRec.set('vehicle_km', kmOrc)
         txApp.save(orderRec)
 
         const orderItemsCol = txApp.findCollectionByNameOrId('order_items')

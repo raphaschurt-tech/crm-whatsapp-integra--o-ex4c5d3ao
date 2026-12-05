@@ -748,6 +748,12 @@ export default function OrderList() {
             <DialogDescription>
               {selectedOrder?.client_name}
               {selectedOrder?.vehicle ? ` — ${selectedOrder.vehicle}` : ''}
+              {(selectedOrder as any)?.vehicle_plate
+                ? ` | placa ${(selectedOrder as any).vehicle_plate}`
+                : ''}
+              {(selectedOrder as any)?.vehicle_km
+                ? ` | ${Number((selectedOrder as any).vehicle_km).toLocaleString('pt-BR')} km`
+                : ''}
             </DialogDescription>
           </DialogHeader>
 

@@ -100,6 +100,12 @@ export default function QuoteForm() {
   const [items, setItems] = useState<ItemRow[]>([])
   const [discount, setDiscount] = useState<number>(0)
   const [notes, setNotes] = useState<string>('')
+  // VEICULO (pedido de 05/12): carro, placa e quilometragem no orcamento —
+  // o mesmo veiculo segue para a OS quando o orcamento e aprovado.
+  const [vehicle, setVehicle] = useState<string>('')
+  const [vehiclePlate, setVehiclePlate] = useState<string>('')
+  const [vehicleKm, setVehicleKm] = useState<string>('')
+  const [buscandoPlaca, setBuscandoPlaca] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   // Erro visível na tela (pedido 02/12: "cliquei em enviar e não dá erro nenhum").
@@ -173,6 +179,9 @@ export default function QuoteForm() {
         setSelectedCustomer(q.customer)
         setDiscount(q.discount || 0)
         setNotes(q.notes || '')
+        setVehicle((q as any).vehicle || '')
+        setVehiclePlate((q as any).vehicle_plate || '')
+        setVehicleKm((q as any).vehicle_km ? String((q as any).vehicle_km) : '')
 
         const qItems = await getQuoteItems(id)
         setItems(
@@ -261,6 +270,34 @@ export default function QuoteForm() {
       },
     })
   }, [items, selectedCustomer, discount, notes, loading, id])
+
+  // ---- PLACA: puxa o carro quando a placa esta completa ----
+  // Nao existe API publica gratuita de placa (testado em 05/12). A rota do CRM
+  // ja esta pronta: se houver token em Configuracoes ela puxa; sem token, avisa
+  // e o veiculo fica digitado na mao. Nenhum dos dois atrapalha o orcamento.
+  const consultarPlaca = async (valor: string) => {
+    const placa = valor.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    if (placa.length !== 7) return
+    setBuscandoPlaca(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/lookup/placa?placa=' + placa, { method: 'GET' })
+      if (r && r.ok && (r.marca || r.modelo)) {
+        const veiculo = [r.marca, r.modelo, r.ano_modelo || r.ano].filter(Boolean).join(' ')
+        if (!vehicle.trim()) setVehicle(veiculo)
+        markDirty(true)
+        toast({ title: 'Veiculo carregado pela placa', description: veiculo })
+      } else if (r && r.sem_provedor) {
+        toast({
+          title: 'Consulta de placa indisponivel',
+          description: 'Digite o veiculo na mao — a consulta precisa de um token pago.',
+        })
+      }
+    } catch (err) {
+      /* a consulta nunca pode travar o orcamento */
+    } finally {
+      setBuscandoPlaca(false)
+    }
+  }
 
   const handleCustomerChange = (val: string) => {
     setSelectedCustomer(val)
@@ -415,6 +452,9 @@ export default function QuoteForm() {
             discount,
             total,
             notes,
+            vehicle: vehicle.trim() || undefined,
+            vehicle_plate: vehiclePlate.trim().toUpperCase() || undefined,
+            vehicle_km: vehicleKm ? Number(vehicleKm) : undefined,
             ...(statusToSet ? { status: statusToSet } : {}),
           } as any,
           validItems,
@@ -427,6 +467,9 @@ export default function QuoteForm() {
             discount,
             total,
             notes,
+            vehicle: vehicle.trim() || undefined,
+            vehicle_plate: vehiclePlate.trim().toUpperCase() || undefined,
+            vehicle_km: vehicleKm ? Number(vehicleKm) : undefined,
             status: statusToSet || 'rascunho',
           } as any,
           validItems,
@@ -849,6 +892,61 @@ export default function QuoteForm() {
               <Wrench className="mr-1.5 h-4 w-4" /> Adicionar Serviço
             </Button>
           </div>
+        </div>
+
+        {/* VEICULO (pedido de 05/12) — carro, placa e KM. A placa puxa o carro
+            quando houver provedor; sem provedor, digita na mao. */}
+        <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-slate-800">Veículo</h3>
+            <span className="text-xs text-slate-500">carro, placa e quilometragem</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs">Placa</Label>
+              <Input
+                value={vehiclePlate}
+                onChange={(e) => {
+                  const v = e.target.value
+                    .toUpperCase()
+                    .replace(/[^A-Z0-9]/g, '')
+                    .slice(0, 7)
+                  setVehiclePlate(v)
+                  markDirty(true)
+                  if (v.length === 7) consultarPlaca(v)
+                }}
+                placeholder="ABC1D23"
+                className="font-mono uppercase"
+                maxLength={7}
+              />
+              {buscandoPlaca && <p className="text-[11px] text-slate-500">Buscando o veículo...</p>}
+            </div>
+            <div className="space-y-1.5 md:col-span-2">
+              <Label className="text-xs">Carro</Label>
+              <Input
+                value={vehicle}
+                onChange={(e) => {
+                  setVehicle(e.target.value)
+                  markDirty(true)
+                }}
+                placeholder="ex.: Fox 1.6 2014"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">Quilometragem</Label>
+              <Input
+                value={vehicleKm}
+                onChange={(e) => {
+                  setVehicleKm(e.target.value.replace(/\D/g, '').slice(0, 7))
+                  markDirty(true)
+                }}
+                placeholder="ex.: 85000"
+              />
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            O veículo segue para a OS quando o orçamento for aprovado.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t pt-4">
