@@ -374,7 +374,7 @@ routerAdd(
       const s = scans[i]
       totalBipes++
       const loc = s.getString('location')
-      locaisVistas[loc] = true
+      locaisVistas[loc] = loc
       const prodId = s.getString('product')
       if (!prodId) {
         naoEncontrados.push({
@@ -480,9 +480,28 @@ routerAdd(
           )
           if (!mont) continue
           // Uma localizacao so: a que estiver no cadastro deste produto.
-          if (!locaisVistas[mont]) continue
-          const chave = p.id + '||' + mont
-          if (!porProdutoLocal[chave]) {
+          let digitouAqui = false
+          const chavesLoc = Object.keys(locaisVistas)
+          for (let z = 0; z < chavesLoc.length; z++) {
+            if (normLoc2(chavesLoc[z]) === mont) {
+              digitouAqui = true
+              break
+            }
+          }
+          if (!digitouAqui) continue
+          // Bipado conta por PRODUTO naquela localizacao. A chave do bipe foi
+          // gravada com o texto DIGITADO, entao procura-se por qualquer chave
+          // deste produto cuja localizacao normalize para a mesma prateleira.
+          let foiBipado = false
+          const chavesBipadas = Object.keys(porProdutoLocal)
+          for (let z = 0; z < chavesBipadas.length; z++) {
+            const partes = chavesBipadas[z].split('||')
+            if (partes[0] === p.id && normLoc2(partes[1]) === mont) {
+              foiBipado = true
+              break
+            }
+          }
+          if (!foiBipado) {
             naoBipados.push({
               sku: p.getString('sku'),
               nome: p.getString('name'),
