@@ -1,20 +1,22 @@
 // Rota: POST /backend/v1/orders/faturar
 //
-// REGRA DITADA PELO RAPHAEL (04/12 e 05/12):
-//   "pode reservar peça com estoque 0, mas não pode efetivar a venda com
-//    estoque negativo; para efetivar a venda tem que ter quantidade disponível."
+// REGRAS DITADAS PELO RAPHAEL
 //
-//   • RESERVAR (abrir a OS)  -> pode, mesmo com estoque 0.
-//   • FATURAR (efetivar)     -> SÓ com estoque disponível em TODAS as linhas de
-//     produto. Se faltar 1 unidade, a venda não fecha e a resposta diz qual
-//     peça falta — nunca mensagem genérica.
+// 04/12: "pode reservar peça com estoque 0, mas não pode efetivar a venda com
+//        estoque negativo; para efetivar a venda tem que ter quantidade disponível."
+// 05/12: faturar escolhendo FORMA DE PAGAMENTO e NOTA/SEM NOTA na própria tela.
+// 05/12: "quando a gente fatura é que o cliente já fez o pagamento, já levou.
+//        Se a gente cancelar o faturamento, ele volta à reserva."
+// 05/12: cartão tem custo de maquininha — tem que calcular quanto cai na conta
+//        para depois fazer a conciliação bancária.
+// 05/12: boleto não é para todo cliente — só para os marcados.
 //
-// Estoque nunca fica negativo: a baixa usa Math.max(0, ...) e a conferência é
-// feita antes, em transação, relendo os saldos.
-//
-// Pedido de 05/12 (voz): faturar escolhendo a FORMA DE PAGAMENTO e NOTA/SEM NOTA
-// na própria tela. É a última chance de trocar, porque o cliente muda de ideia
-// na hora de retirar.
+// FATURAR faz, numa transação só:
+//   1. confere estoque disponível (aborta dizendo qual peça falta)
+//   2. baixa o estoque e grava o movimento
+//   3. calcula o líquido do cartão (taxa da maquininha)
+//   4. gera o TÍTULO A RECEBER (uma linha por parcela)
+//   5. marca a OS como faturada
 routerAdd(
   'POST',
   '/backend/v1/orders/faturar',
@@ -47,23 +49,78 @@ routerAdd(
         success: true,
         order: order,
         idempotent: true,
-        message: 'Esta OS já foi faturada (' + order.getString('code') + ').',
+        message: 'Esta OS já está faturada (' + order.getString('code') + ').',
       })
     }
 
-    // Pagamento e documento podem vir na hora do faturamento.
     const novoPagamento = String(req.payment_method || '').trim()
-    const novasParcelas = Number(req.installments || 0)
+    const pagamentoFinal = novoPagamento || String(order.getString('payment_method') || '').trim()
     const novoDocumento = String(req.invoice_mode || '').trim()
 
-    // Sem forma de pagamento, não fatura. Ele pediu explicitamente que avisasse.
-    if (!novoPagamento && !String(order.getString('payment_method') || '').trim()) {
+    // Sem forma de pagamento, não fatura. Ele pediu que avisasse em vez de fechar.
+    if (!pagamentoFinal) {
       return e.json(400, {
         success: false,
         error: 'Escolha a forma de pagamento antes de faturar.',
         precisa_pagamento: true,
       })
     }
+
+    // Boleto só para cliente liberado para boleto.
+    let customerRec = null
+    const customerId = order.getString('customer_id')
+    if (customerId) {
+      try {
+        customerRec = $app.findRecordById('customers', customerId)
+      } catch (_) {
+        customerRec = null
+      }
+    }
+    if (pagamentoFinal === 'boleto') {
+      const liberado = customerRec ? Boolean(customerRec.getBool('allows_boleto')) : false
+      if (!liberado) {
+        return e.json(400, {
+          success: false,
+          error:
+            'Este cliente não está liberado para boleto. Fature de outra forma ou libere o boleto no cadastro do cliente.',
+          precisa_liberar_boleto: true,
+        })
+      }
+    }
+
+    const parcelas = Math.max(
+      1,
+      Number(req.installments || 0) || Number(order.get('installments') || 0) || 1,
+    )
+    const total = Number(order.get('total') || 0)
+
+    // ---- taxa da maquininha (o que cai na conta) ----
+    let taxaPercentual = 0
+    if (
+      pagamentoFinal === 'debito' ||
+      pagamentoFinal === 'credito' ||
+      pagamentoFinal === 'credito_parcelado'
+    ) {
+      taxaPercentual = Number(req.card_fee_percent || 0)
+      if (!taxaPercentual) {
+        try {
+          const stList = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+          const tabela =
+            stList && stList.length > 0 ? String(stList[0].getString('card_fee_table') || '') : ''
+          if (tabela) {
+            const mapa = JSON.parse(tabela)
+            const chave = String(pagamentoFinal === 'debito' ? 1 : parcelas)
+            if (mapa[chave] !== undefined && mapa[chave] !== null) {
+              taxaPercentual = Number(mapa[chave])
+            }
+          }
+        } catch (_) {
+          taxaPercentual = 0
+        }
+      }
+    }
+    const taxaValor = taxaPercentual > 0 ? Math.round(total * taxaPercentual) / 100 : 0
+    const liquido = Math.round((total - taxaValor) * 100) / 100
 
     let items = []
     try {
@@ -74,12 +131,12 @@ routerAdd(
       return e.json(400, { success: false, error: 'Falha ao ler os itens: ' + String(itErr) })
     }
 
-    // 1. CONFERÊNCIA DE ESTOQUE (antes de qualquer gravação)
+    // ---------------- 1. CONFERÊNCIA DE ESTOQUE ----------------
     const faltando = []
     for (let i = 0; i < items.length; i++) {
       const it = items[i]
-      const tipo = String(it.getString('item_type') || 'produto')
-      if (tipo !== 'produto') continue
+      if (String(it.getString('item_type') || 'produto') !== 'produto') continue
+      if (it.getBool('is_courtesy')) continue
 
       const prodId = it.getString('product_id')
       if (!prodId) continue
@@ -140,16 +197,18 @@ routerAdd(
       })
     }
 
-    // 2. BAIXA + HISTÓRICO + STATUS, em transação
+    // ---------------- 2..5 numa transação ----------------
     const codigoOs = order.getString('code') || ''
+    let titulos = 0
     try {
       $app.runInTransaction((txApp) => {
         const osTx = txApp.findRecordById('orders', orderId)
 
+        // 2. baixa de estoque
         for (let i = 0; i < items.length; i++) {
           const it = items[i]
-          const tipo = String(it.getString('item_type') || 'produto')
-          if (tipo !== 'produto') continue
+          if (String(it.getString('item_type') || 'produto') !== 'produto') continue
+          if (it.getBool('is_courtesy')) continue
 
           const prodId = it.getString('product_id')
           if (!prodId) continue
@@ -188,12 +247,83 @@ routerAdd(
           txApp.save(it)
         }
 
+        // 4. TÍTULO A RECEBER (uma linha por parcela)
+        try {
+          const arCol = txApp.findCollectionByNameOrId('accounts_receivable')
+          const baseMs = Date.now()
+          const valorParcela = Math.round((total / parcelas) * 100) / 100
+          let acumulado = 0
+          for (let p = 1; p <= parcelas; p++) {
+            const rec = new Record(arCol)
+            const valorFinal =
+              p === parcelas ? Math.round((total - acumulado) * 100) / 100 : valorParcela
+            acumulado += valorFinal
+
+            rec.set(
+              'description',
+              'OS ' + codigoOs + (parcelas > 1 ? ' - parcela ' + p + '/' + parcelas : ''),
+            )
+            rec.set('customer', customerId || '')
+            rec.set('customer_name', osTx.getString('client_name') || '')
+            rec.set('order', orderId)
+            rec.set('order_code', codigoOs)
+            rec.set('amount', valorFinal)
+            // vencimento: hoje para à vista; a prazo, um mês por parcela
+            const venc = new Date(baseMs + (p - 1) * 30 * 24 * 60 * 60 * 1000)
+            rec.set('due_date', venc.toISOString())
+            rec.set('status', 'pendente')
+            rec.set('origin', 'manual')
+            rec.set('installment_number', p)
+            rec.set('installment_total', parcelas)
+            const metodo =
+              pagamentoFinal === 'pix'
+                ? 'PIX'
+                : pagamentoFinal === 'boleto'
+                  ? 'boleto'
+                  : pagamentoFinal === 'transferencia'
+                    ? 'transferencia'
+                    : pagamentoFinal === 'dinheiro'
+                      ? 'dinheiro'
+                      : pagamentoFinal === 'debito' ||
+                          pagamentoFinal === 'credito' ||
+                          pagamentoFinal === 'credito_parcelado'
+                        ? 'cartao'
+                        : 'outros'
+            rec.set('payment_method', metodo)
+            if (taxaValor > 0) {
+              rec.set(
+                'notes',
+                'Taxa da maquininha ' +
+                  taxaPercentual +
+                  '% = R$ ' +
+                  taxaValor.toFixed(2) +
+                  ' (líquido R$ ' +
+                  liquido.toFixed(2) +
+                  ')',
+              )
+            }
+            txApp.save(rec)
+            titulos++
+          }
+        } catch (eAr) {
+          console.log('[ORDERS-FATURAR-TITULO-ERR]', String(eAr).slice(0, 200))
+        }
+
+        // 5. OS faturada
         osTx.set('commercial_status', 'faturado')
-        if (novoPagamento) osTx.set('payment_method', novoPagamento)
-        if (novasParcelas > 0) osTx.set('installments', novasParcelas)
+        osTx.set('payment_method', pagamentoFinal)
+        if (parcelas > 1) osTx.set('installments', parcelas)
         if (novoDocumento === 'nota' || novoDocumento === 'sem_nota') {
           osTx.set('invoice_mode', novoDocumento)
         }
+        if (taxaPercentual > 0) {
+          osTx.set('card_fee_percent', taxaPercentual)
+          osTx.set('card_fee_amount', taxaValor)
+        }
+        osTx.set('net_amount', liquido)
+        osTx.set('billing_count', Number(osTx.get('billing_count') || 0) + 1)
+        osTx.set('billing_cancelled_at', null)
+        osTx.set('billing_cancel_reason', '')
         txApp.save(osTx)
         order = osTx
       })
@@ -205,11 +335,31 @@ routerAdd(
       })
     }
 
-    console.log('[ORDERS-FATURAR-OK]', JSON.stringify({ os: codigoOs, itens: items.length }))
+    console.log(
+      '[ORDERS-FATURAR-OK]',
+      JSON.stringify({
+        os: codigoOs,
+        itens: items.length,
+        titulos: titulos,
+        pagamento: pagamentoFinal,
+        taxa: taxaPercentual,
+        liquido: liquido,
+      }),
+    )
     return e.json(200, {
       success: true,
       order: order,
-      message: 'OS ' + codigoOs + ' faturada. Estoque baixado.',
+      titulos: titulos,
+      taxa_percent: taxaPercentual,
+      taxa_valor: taxaValor,
+      liquido: liquido,
+      message:
+        'OS ' +
+        codigoOs +
+        ' faturada. Estoque baixado e ' +
+        titulos +
+        ' título(s) a receber gerado(s).' +
+        (taxaValor > 0 ? ' Líquido na conta: R$ ' + liquido.toFixed(2) + '.' : ''),
     })
   },
   $apis.requireAuth(),

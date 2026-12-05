@@ -1,14 +1,19 @@
-// Hook para cancelamento de pedido (Slice 1A - PCP)
-// Rota: POST /backend/v1/orders/cancel
-// Requisitos atendidos:
-// - Libera reservas: decrementa products.reserved_quantity conforme order_items
-// - NUNCA toca em stock_quantity
-// - NUNCA deixa reserved_quantity negativo
-// - Idempotente (se já cancelado, não decrementa reservas novamente)
-// - Marca commercial_status = 'cancelado'
-// - NÃO altera o orçamento original (ADIÇÃO C)
-// - Executado em transação atômica
-
+// Rota: POST /backend/v1/orders/cancel — CANCELAR A OS INTEIRA
+//
+// REGRA DITADA PELO RAPHAEL (05/12, voz):
+//   "Aí eu cancelar a OS toda, aí sim volta pro estoque sem reserva nenhuma."
+//
+// Esta rota é DIFERENTE de /orders/cancelar-faturamento:
+//   • cancelar o FATURAMENTO -> a peça volta a ficar RESERVADA (OS segue viva)
+//   • cancelar a OS          -> a peça volta ao ESTOQUE, sem reserva nenhuma
+//
+// O que faz, em transação:
+//   1. libera a reserva (reserved_quantity -= quantity_reserved)
+//   2. se a OS estava FATURADA, estorna a baixa (stock_quantity += fulfilled)
+//   3. cancela os títulos a receber da OS
+//   4. marca commercial_status = 'cancelado'
+//
+// Estoque nunca fica negativo e a operação é idempotente.
 routerAdd(
   'POST',
   '/backend/v1/orders/cancel',
@@ -32,7 +37,6 @@ routerAdd(
       return e.json(404, { success: false, error: 'Pedido não encontrado: ' + String(err) })
     }
 
-    // Se já estiver cancelado, responder com sucesso idempotente sem reprocessar reservas
     if (order.getString('commercial_status') === 'cancelado') {
       return e.json(200, {
         success: true,
@@ -42,6 +46,7 @@ routerAdd(
       })
     }
 
+    const codigoOs = order.getString('code') || ''
     let items = []
     try {
       items = $app.findRecordsByFilter('order_items', 'order_id = {:oid}', 'created', 500, 0, {
@@ -54,29 +59,27 @@ routerAdd(
     try {
       $app.runInTransaction((txApp) => {
         const orderInTx = txApp.findRecordById('orders', orderId)
-        if (orderInTx.getString('commercial_status') === 'cancelado') {
-          return // já cancelado
-        }
+        if (orderInTx.getString('commercial_status') === 'cancelado') return
 
-        // Liberar reservas em products.reserved_quantity
         for (let i = 0; i < items.length; i++) {
           const item = items[i]
           const productId = item.getString('product_id')
           const reservedInItem = Number(item.get('quantity_reserved') || 0)
+          const fulfilledInItem = Number(item.get('quantity_fulfilled') || 0)
+          if (!productId) continue
 
-          if (productId && reservedInItem > 0) {
-            try {
-              const prodRec = txApp.findRecordById('products', productId)
-              const currentReserved = Number(prodRec.get('reserved_quantity') || 0)
+          try {
+            const prodRec = txApp.findRecordById('products', productId)
+            let currentReserved = Number(prodRec.get('reserved_quantity') || 0)
+            let currentStock = Number(prodRec.get('stock_quantity') || 0)
+            let mexeu = false
 
-              // NUNCA deixar reserved_quantity negativo
+            // 1. libera a reserva
+            if (reservedInItem > 0) {
               const newReserved = Math.max(0, currentReserved - reservedInItem)
               prodRec.set('reserved_quantity', newReserved)
-              // NOTA: NUNCA toca em stock_quantity! so a reserva e liberada.
-              txApp.save(prodRec)
-
-              // HISTORICO (passo 2): a liberacao precisa aparecer no livro do
-              // estoque, senao o saldo de reservas nao fecha com o historico.
+              currentReserved = newReserved
+              mexeu = true
               try {
                 const smCol = txApp.findCollectionByNameOrId('stock_movements')
                 const mov = new Record(smCol)
@@ -86,24 +89,72 @@ routerAdd(
                 mov.set('sku', item.getString('sku') || '')
                 mov.set('product_name', item.getString('name') || '')
                 mov.set('origin', 'os')
-                mov.set('reference', orderInTx.getString('code') || '')
-                mov.set('order_code', orderInTx.getString('code') || '')
+                mov.set('reference', codigoOs)
+                mov.set('order_code', codigoOs)
+                mov.set('notes', 'Cancelamento da OS (liberacao da reserva)')
                 mov.set('balance_after', newReserved)
                 txApp.save(mov)
               } catch (eMov) {
                 console.log('[ORDERS-CANCEL-MOV-ERR]', String(eMov).slice(0, 140))
               }
-            } catch (pErr) {
-              console.log('[ORDERS-CANCEL-PROD-ERR]', 'Produto ' + productId + ': ' + String(pErr))
             }
+
+            // 2. ESTORNO: se a OS estava faturada, a peça volta ao estoque.
+            if (fulfilledInItem > 0) {
+              const newStock = currentStock + fulfilledInItem
+              prodRec.set('stock_quantity', newStock)
+              currentStock = newStock
+              mexeu = true
+              try {
+                const smCol2 = txApp.findCollectionByNameOrId('stock_movements')
+                const mov2 = new Record(smCol2)
+                mov2.set('product_id', productId)
+                mov2.set('type', 'entrada')
+                mov2.set('quantity', fulfilledInItem)
+                mov2.set('sku', item.getString('sku') || '')
+                mov2.set('product_name', item.getString('name') || '')
+                mov2.set('origin', 'devolucao')
+                mov2.set('reference', codigoOs)
+                mov2.set('order_code', codigoOs)
+                mov2.set('notes', 'Cancelamento de OS faturada (estorno da baixa)')
+                mov2.set('balance_after', newStock)
+                txApp.save(mov2)
+              } catch (eMov2) {
+                console.log('[ORDERS-CANCEL-MOV2-ERR]', String(eMov2).slice(0, 140))
+              }
+            }
+
+            if (mexeu) txApp.save(prodRec)
+          } catch (pErr) {
+            console.log('[ORDERS-CANCEL-PROD-ERR]', 'Produto ' + productId + ': ' + String(pErr))
           }
 
-          // Zerar a quantidade reservada no item
           item.set('quantity_reserved', 0)
+          item.set('quantity_fulfilled', 0)
           txApp.save(item)
         }
 
-        // Atualizar status comercial do pedido para cancelado
+        // 3. títulos a receber da OS: cancelados
+        try {
+          const titulos = txApp.findRecordsByFilter(
+            'accounts_receivable',
+            'order = {:oid} && status != "cancelado"',
+            '-created',
+            100,
+            0,
+            { oid: orderId },
+          )
+          for (let t = 0; t < titulos.length; t++) {
+            const tt = titulos[t]
+            tt.set('status', 'cancelado')
+            tt.set('notes', 'Cancelado junto com a OS ' + codigoOs)
+            txApp.save(tt)
+          }
+        } catch (eTit) {
+          console.log('[ORDERS-CANCEL-TITULO-ERR]', String(eTit).slice(0, 160))
+        }
+
+        // 4. OS cancelada
         orderInTx.set('commercial_status', 'cancelado')
         txApp.save(orderInTx)
         order = orderInTx
@@ -119,7 +170,7 @@ routerAdd(
     return e.json(200, {
       success: true,
       order: order,
-      message: 'Pedido cancelado e reservas de estoque liberadas com sucesso.',
+      message: 'OS cancelada. As peças voltaram ao estoque sem reserva.',
     })
   },
   $apis.requireAuth(),
