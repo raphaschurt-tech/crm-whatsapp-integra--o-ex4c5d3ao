@@ -1,53 +1,12 @@
 // Rotas do módulo fiscal — o CRM monta, o worker assina e transmite
 //
-//   POST /backend/v1/fiscal/definir-numeracao    ate onde a SOU.IS emitiu
-//   GET  /backend/v1/fiscal/serie                situacao da numeracao
-//   POST /backend/v1/fiscal/enfileirar           poe uma OS na fila (reserva numero)
-//   POST /backend/v1/fiscal/proximo   (worker)   pega o trabalho mais antigo
-//   POST /backend/v1/fiscal/resultado (worker)   devolve autorizada/rejeitada
-//
-// As duas rotas do worker NAO usam sessao de usuario: autenticam pelo token
-// dedicado (settings.dfe_worker_token), aceito no corpo, no header X-DFe-Token
-// ou na query ?dfe_token= — o mesmo padrao que o worker DF-e ja usa.
+// REGRA DO JSVM DO SKIP CLOUD: callback roda em pool de VM separado e NAO
+// enxerga funcao nem variavel de topo. Por isso tudo aqui e inline — sem helper
+// compartilhado, um alvo por arquivo.
 //
 // NUMERACAO (pedido dele 05/12): a ordem da nota nao pode ser perdida. O numero
 // e DERIVADO do historico: max(base da SOU.IS + 1, maior numero nao-rejeitado na
-// fila). Uma nota rejeitada nao ocupa numero; uma autorizada fixa.
-
-function tokenDoPedido(e, req) {
-  let t = String((req && req.token) || '')
-  if (!t) {
-    try {
-      t = String(e.request.header.get('X-DFe-Token') || '')
-    } catch (_) {
-      t = ''
-    }
-  }
-  if (!t) {
-    try {
-      t = String(e.request.url.query().get('dfe_token') || '')
-    } catch (_) {
-      t = ''
-    }
-  }
-  return t.trim()
-}
-
-function settingsAtual() {
-  try {
-    const list = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-    return list && list.length > 0 ? list[0] : null
-  } catch (_) {
-    return null
-  }
-}
-
-function tokenConfere(e, req) {
-  const st = settingsAtual()
-  const real = st ? String(st.getString('dfe_worker_token') || '') : ''
-  if (!real) return false
-  return tokenDoPedido(e, req) === real
-}
+// fila). Rejeitada nao ocupa numero; autorizada fixa.
 
 routerAdd(
   'POST',
@@ -59,8 +18,10 @@ routerAdd(
     } catch (_) {
       req = {}
     }
-    const st = settingsAtual()
-    if (!st) return e.json(400, { ok: false, error: 'settings vazio' })
+    const listaCfg = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+    if (!listaCfg || listaCfg.length === 0)
+      return e.json(400, { ok: false, error: 'settings vazio' })
+    const st = listaCfg[0]
 
     const nfse = Number(req.nfse_last || 0)
     const nfe = Number(req.nfe_last || 0)
@@ -89,7 +50,9 @@ routerAdd(
   'GET',
   '/backend/v1/fiscal/serie',
   (e) => {
-    const st = settingsAtual()
+    const listaCfg = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+    const st = listaCfg && listaCfg.length > 0 ? listaCfg[0] : null
+
     let pendentes = 0
     try {
       pendentes = $app.findRecordsByFilter(
@@ -102,6 +65,7 @@ routerAdd(
     } catch (_) {
       pendentes = 0
     }
+
     return e.json(200, {
       ok: true,
       nfse: {
@@ -132,6 +96,7 @@ routerAdd(
     } catch (_) {
       req = {}
     }
+
     const orderId = String(req.order_id || '').trim()
     const tipo = String(req.document_type || '').trim()
     if (!orderId) return e.json(400, { ok: false, error: 'order_id e obrigatorio' })
@@ -145,8 +110,10 @@ routerAdd(
       return e.json(404, { ok: false, error: 'OS nao encontrada' })
     }
 
-    const st = settingsAtual()
-    if (!st) return e.json(400, { ok: false, error: 'settings vazio' })
+    const listaCfg = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+    if (!listaCfg || listaCfg.length === 0)
+      return e.json(400, { ok: false, error: 'settings vazio' })
+    const st = listaCfg[0]
 
     const campoSerie = tipo === 'nfse' ? 'fiscal_nfse_serie' : 'fiscal_nfe_serie'
     const campoBase = tipo === 'nfse' ? 'fiscal_nfse_last_souis' : 'fiscal_nfe_last_souis'
@@ -180,7 +147,6 @@ routerAdd(
       })
     }
 
-    // Nota viva desta OS deste tipo?
     try {
       const vivas = $app.findRecordsByFilter(
         'fiscal_queue',
@@ -263,7 +229,30 @@ routerAdd(
     } catch (_) {
       req = {}
     }
-    if (!tokenConfere(e, req)) {
+
+    let tkPedido = String(req.token || '')
+    if (!tkPedido) {
+      try {
+        tkPedido = String(e.request.header.get('X-DFe-Token') || '')
+      } catch (_) {
+        tkPedido = ''
+      }
+    }
+    if (!tkPedido) {
+      try {
+        tkPedido = String(e.request.url.query().get('dfe_token') || '')
+      } catch (_) {
+        tkPedido = ''
+      }
+    }
+    let tkReal = ''
+    try {
+      const cfgL = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+      tkReal = cfgL && cfgL.length > 0 ? String(cfgL[0].getString('dfe_worker_token') || '') : ''
+    } catch (_) {
+      tkReal = ''
+    }
+    if (!tkReal || String(tkPedido).trim() !== tkReal) {
       return e.json(401, { ok: false, error: 'token invalido' })
     }
 
@@ -306,7 +295,30 @@ routerAdd(
     } catch (_) {
       req = {}
     }
-    if (!tokenConfere(e, req)) {
+
+    let tkPedido = String(req.token || '')
+    if (!tkPedido) {
+      try {
+        tkPedido = String(e.request.header.get('X-DFe-Token') || '')
+      } catch (_) {
+        tkPedido = ''
+      }
+    }
+    if (!tkPedido) {
+      try {
+        tkPedido = String(e.request.url.query().get('dfe_token') || '')
+      } catch (_) {
+        tkPedido = ''
+      }
+    }
+    let tkReal = ''
+    try {
+      const cfgL = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+      tkReal = cfgL && cfgL.length > 0 ? String(cfgL[0].getString('dfe_worker_token') || '') : ''
+    } catch (_) {
+      tkReal = ''
+    }
+    if (!tkReal || String(tkPedido).trim() !== tkReal) {
       return e.json(401, { ok: false, error: 'token invalido' })
     }
 
@@ -331,7 +343,6 @@ routerAdd(
     if (req.error_message) rec.set('error_message', String(req.error_message).slice(0, 990))
     $app.save(rec)
 
-    // A numeracao e derivada da fila (ver enfileirar): nao ha contador a mexer.
     try {
       const oid = rec.getString('order')
       if (oid) {
