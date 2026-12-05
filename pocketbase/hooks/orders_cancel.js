@@ -72,8 +72,27 @@ routerAdd(
               // NUNCA deixar reserved_quantity negativo
               const newReserved = Math.max(0, currentReserved - reservedInItem)
               prodRec.set('reserved_quantity', newReserved)
-              // NOTA: NUNCA toca em stock_quantity!
+              // NOTA: NUNCA toca em stock_quantity! so a reserva e liberada.
               txApp.save(prodRec)
+
+              // HISTORICO (passo 2): a liberacao precisa aparecer no livro do
+              // estoque, senao o saldo de reservas nao fecha com o historico.
+              try {
+                const smCol = txApp.findCollectionByNameOrId('stock_movements')
+                const mov = new Record(smCol)
+                mov.set('product_id', productId)
+                mov.set('type', 'liberacao')
+                mov.set('quantity', reservedInItem)
+                mov.set('sku', item.getString('sku') || '')
+                mov.set('product_name', item.getString('name') || '')
+                mov.set('origin', 'os')
+                mov.set('reference', orderInTx.getString('code') || '')
+                mov.set('order_code', orderInTx.getString('code') || '')
+                mov.set('balance_after', newReserved)
+                txApp.save(mov)
+              } catch (eMov) {
+                console.log('[ORDERS-CANCEL-MOV-ERR]', String(eMov).slice(0, 140))
+              }
             } catch (pErr) {
               console.log('[ORDERS-CANCEL-PROD-ERR]', 'Produto ' + productId + ': ' + String(pErr))
             }

@@ -247,6 +247,26 @@ routerAdd(
               if (qtyReserved > 0) {
                 prodRec.set('reserved_quantity', reservedQuantity + qtyReserved)
                 txApp.save(prodRec)
+
+                // HISTÓRICO (passo 2): registra a reserva apontando para a OS.
+                // É esta linha que permite a busca responder "reservado 2 un.
+                // (OS 1234)" em vez de só um número solto.
+                try {
+                  const smCol = txApp.findCollectionByNameOrId('stock_movements')
+                  const mov = new Record(smCol)
+                  mov.set('product_id', productId)
+                  mov.set('type', 'reserva')
+                  mov.set('quantity', qtyReserved)
+                  mov.set('sku', sku)
+                  mov.set('product_name', name)
+                  mov.set('origin', 'os')
+                  mov.set('reference', orderCode)
+                  mov.set('order_code', orderCode)
+                  mov.set('balance_after', reservedQuantity + qtyReserved)
+                  txApp.save(mov)
+                } catch (eMov) {
+                  console.log('[ORDERS-CONVERT-MOV-ERR]', String(eMov).slice(0, 140))
+                }
               }
             } catch (pErr) {
               console.log('[ORDERS-CONVERT-PROD-ERR]', 'Produto ' + productId + ': ' + String(pErr))
