@@ -30,6 +30,7 @@ import {
   Bus,
   FolderOpen,
   FileCheck2,
+  ClipboardList,
 } from 'lucide-react'
 import logoImg from '@/assets/logo-rpa-auto-parts-01-definitivo-correto-1d75c.png'
 import { useAuth } from '@/hooks/use-auth'
@@ -135,6 +136,7 @@ export default function Layout() {
         icon: TrendingUp,
         children: [
           { id: 'orcamentos', label: 'Orçamentos', path: '/orcamentos', icon: FileText },
+          { id: 'os', label: 'OS', path: '/pedidos', icon: ClipboardList },
           { id: 'funil', label: 'Funil de Vendas', path: '/funil', icon: Filter },
         ],
       },
