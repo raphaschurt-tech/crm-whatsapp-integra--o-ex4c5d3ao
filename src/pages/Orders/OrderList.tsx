@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
 import { printOrderPdf } from '@/services/orderPdfService'
+import pb from '@/lib/pocketbase/client'
 import { Order, OrderItem, OrderCommercialStatus, OrderFinancialStatus } from '@/types/crm'
 import { formatCurrency } from '@/lib/whatsapp'
 import { useRealtime } from '@/hooks/use-realtime'
@@ -59,6 +60,13 @@ export default function OrderList() {
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null)
   const [canceling, setCanceling] = useState(false)
 
+  // FATURAR (regra dele 05/12): pode reservar com estoque 0, mas a venda só
+  // efetiva com quantidade DISPONÍVEL. Se faltar, o erro diz qual peça falta.
+  const [faturando, setFaturando] = useState(false)
+  const [faltaEstoque, setFaltaEstoque] = useState<
+    { sku: string; nome: string; pedido: number; disponivel: number }[] | null
+  >(null)
+
   const loadData = async () => {
     setLoading(true)
     setLoadError(null)
@@ -97,6 +105,56 @@ export default function OrderList() {
       setOrderItems([])
     } finally {
       setLoadingItems(false)
+    }
+  }
+
+  const handleFaturar = async (order: Order) => {
+    setFaturando(true)
+    setFaltaEstoque(null)
+    try {
+      const res = await pb.send<{
+        success: boolean
+        order?: Order
+        message?: string
+        error?: string
+        detalhes?: string[]
+        faltando?: { sku: string; nome: string; pedido: number; disponivel: number }[]
+      }>('/backend/v1/orders/faturar', {
+        method: 'POST',
+        body: {
+          order_id: order.id,
+          payment_method: order.payment_method || undefined,
+          installments: order.installments || undefined,
+        },
+      })
+      if (res.success) {
+        toast({
+          title: 'Venda efetivada',
+          description: res.message || 'Estoque baixado.',
+        })
+        setDetailModalOpen(false)
+        await loadData()
+      } else {
+        setFaltaEstoque(res.faltando || [])
+        toast({
+          title: 'Não deu para faturar',
+          description: res.error || 'Falta estoque.',
+          variant: 'destructive',
+        })
+      }
+    } catch (err: any) {
+      const dados = err?.data || err?.response || {}
+      if (Array.isArray(dados?.faltando)) {
+        setFaltaEstoque(dados.faltando)
+      }
+      toast({
+        title: 'Não deu para faturar',
+        description:
+          (dados && dados.error) || err?.message || 'Falta estoque disponível para esta venda.',
+        variant: 'destructive',
+      })
+    } finally {
+      setFaturando(false)
     }
   }
 
@@ -533,6 +591,23 @@ export default function OrderList() {
             </div>
           )}
 
+          {faltaEstoque && faltaEstoque.length > 0 && (
+            <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900 mb-2">
+              <p className="font-semibold mb-1">Não dá para faturar: falta estoque.</p>
+              <ul className="list-disc pl-5 space-y-0.5">
+                {faltaEstoque.map((f, i) => (
+                  <li key={i}>
+                    {f.sku ? <strong>{f.sku}</strong> : null} {f.nome}: precisa {f.pedido}, tem{' '}
+                    {f.disponivel}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-xs text-rose-700">
+                Dá para reservar sem estoque, mas a venda só efetiva com quantidade disponível.
+              </p>
+            </div>
+          )}
+
           <DialogFooter className="gap-2 sm:gap-0">
             {selectedOrder && selectedOrder.commercial_status !== 'cancelado' && (
               <Button
@@ -563,6 +638,24 @@ export default function OrderList() {
                 Imprimir OS (via producao)
               </Button>
             )}
+
+            {/* FATURAR: efetiva a venda, baixa o estoque e libera a reserva.
+                Só funciona com quantidade disponível — se faltar, a lista
+                aparece logo abaixo. */}
+            {selectedOrder &&
+              selectedOrder.commercial_status !== 'cancelado' &&
+              selectedOrder.commercial_status !== 'faturado' &&
+              selectedOrder.commercial_status !== 'entregue' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={faturando}
+                  onClick={() => handleFaturar(selectedOrder)}
+                  className="bg-emerald-700 hover:bg-emerald-800 text-xs"
+                >
+                  {faturando ? 'Faturando...' : 'Faturar (efetivar venda)'}
+                </Button>
+              )}
 
             <Button
               type="button"
