@@ -7,7 +7,6 @@
 // NUMERACAO (pedido dele 05/12): a ordem da nota nao pode ser perdida. O numero
 // e DERIVADO do historico: max(base da SOU.IS + 1, maior numero nao-rejeitado na
 // fila). Rejeitada nao ocupa numero; autorizada fixa.
-
 routerAdd(
   'POST',
   '/backend/v1/fiscal/definir-numeracao',
@@ -219,150 +218,140 @@ routerAdd(
   $apis.requireAuth(),
 )
 
-routerAdd(
-  'POST',
-  '/backend/v1/fiscal/proximo',
-  (e) => {
-    let req = {}
+routerAdd('POST', '/backend/v1/fiscal/proximo', (e) => {
+  let req = {}
+  try {
+    req = e.requestInfo().body || {}
+  } catch (_) {
+    req = {}
+  }
+
+  let tkPedido = String(req.token || '')
+  if (!tkPedido) {
     try {
-      req = e.requestInfo().body || {}
+      tkPedido = String(e.request.header.get('X-DFe-Token') || '')
     } catch (_) {
-      req = {}
+      tkPedido = ''
     }
-
-    let tkPedido = String(req.token || '')
-    if (!tkPedido) {
-      try {
-        tkPedido = String(e.request.header.get('X-DFe-Token') || '')
-      } catch (_) {
-        tkPedido = ''
-      }
-    }
-    if (!tkPedido) {
-      try {
-        tkPedido = String(e.request.url.query().get('dfe_token') || '')
-      } catch (_) {
-        tkPedido = ''
-      }
-    }
-    let tkReal = ''
+  }
+  if (!tkPedido) {
     try {
-      const cfgL = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-      tkReal = cfgL && cfgL.length > 0 ? String(cfgL[0].getString('dfe_worker_token') || '') : ''
+      tkPedido = String(e.request.url.query().get('dfe_token') || '')
     } catch (_) {
-      tkReal = ''
+      tkPedido = ''
     }
-    if (!tkReal || String(tkPedido).trim() !== tkReal) {
-      return e.json(401, { ok: false, error: 'token invalido' })
-    }
+  }
+  let tkReal = ''
+  try {
+    const cfgL = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+    tkReal = cfgL && cfgL.length > 0 ? String(cfgL[0].getString('dfe_worker_token') || '') : ''
+  } catch (_) {
+    tkReal = ''
+  }
+  if (!tkReal || String(tkPedido).trim() !== tkReal) {
+    return e.json(401, { ok: false, error: 'token invalido' })
+  }
 
-    let fila = []
+  let fila = []
+  try {
+    fila = $app.findRecordsByFilter('fiscal_queue', 'status = "pendente"', '-updated', 5, 0)
+  } catch (err) {
+    return e.json(500, { ok: false, error: String(err) })
+  }
+  if (!fila || fila.length === 0) return e.json(200, { ok: true, vazio: true })
+
+  const rec = fila[0]
+  rec.set('status', 'processando')
+  rec.set('sent_at', new Date().toISOString())
+  rec.set('attempts', Number(rec.get('attempts') || 0) + 1)
+  $app.save(rec)
+
+  return e.json(200, {
+    ok: true,
+    trabalho: {
+      id: rec.id,
+      document_type: rec.getString('document_type'),
+      series: rec.getString('series'),
+      number: Number(rec.get('number') || 0),
+      order_code: rec.getString('order_code'),
+      payload: rec.getString('payload') || '',
+    },
+  })
+})
+
+routerAdd('POST', '/backend/v1/fiscal/resultado', (e) => {
+  let req = {}
+  try {
+    req = e.requestInfo().body || {}
+  } catch (_) {
+    req = {}
+  }
+
+  let tkPedido = String(req.token || '')
+  if (!tkPedido) {
     try {
-      fila = $app.findRecordsByFilter('fiscal_queue', 'status = "pendente"', '-updated', 5, 0)
-    } catch (err) {
-      return e.json(500, { ok: false, error: String(err) })
-    }
-    if (!fila || fila.length === 0) return e.json(200, { ok: true, vazio: true })
-
-    const rec = fila[0]
-    rec.set('status', 'processando')
-    rec.set('sent_at', new Date().toISOString())
-    rec.set('attempts', Number(rec.get('attempts') || 0) + 1)
-    $app.save(rec)
-
-    return e.json(200, {
-      ok: true,
-      trabalho: {
-        id: rec.id,
-        document_type: rec.getString('document_type'),
-        series: rec.getString('series'),
-        number: Number(rec.get('number') || 0),
-        order_code: rec.getString('order_code'),
-        payload: rec.getString('payload') || '',
-      },
-    })
-  },
-  $apis.requireAuth(),
-)
-
-routerAdd(
-  'POST',
-  '/backend/v1/fiscal/resultado',
-  (e) => {
-    let req = {}
-    try {
-      req = e.requestInfo().body || {}
+      tkPedido = String(e.request.header.get('X-DFe-Token') || '')
     } catch (_) {
-      req = {}
+      tkPedido = ''
     }
-
-    let tkPedido = String(req.token || '')
-    if (!tkPedido) {
-      try {
-        tkPedido = String(e.request.header.get('X-DFe-Token') || '')
-      } catch (_) {
-        tkPedido = ''
-      }
-    }
-    if (!tkPedido) {
-      try {
-        tkPedido = String(e.request.url.query().get('dfe_token') || '')
-      } catch (_) {
-        tkPedido = ''
-      }
-    }
-    let tkReal = ''
+  }
+  if (!tkPedido) {
     try {
-      const cfgL = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-      tkReal = cfgL && cfgL.length > 0 ? String(cfgL[0].getString('dfe_worker_token') || '') : ''
+      tkPedido = String(e.request.url.query().get('dfe_token') || '')
     } catch (_) {
-      tkReal = ''
+      tkPedido = ''
     }
-    if (!tkReal || String(tkPedido).trim() !== tkReal) {
-      return e.json(401, { ok: false, error: 'token invalido' })
+  }
+  let tkReal = ''
+  try {
+    const cfgL = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+    tkReal = cfgL && cfgL.length > 0 ? String(cfgL[0].getString('dfe_worker_token') || '') : ''
+  } catch (_) {
+    tkReal = ''
+  }
+  if (!tkReal || String(tkPedido).trim() !== tkReal) {
+    return e.json(401, { ok: false, error: 'token invalido' })
+  }
+
+  const id = String(req.id || '').trim()
+  const status = String(req.status || '').trim()
+  if (!id) return e.json(400, { ok: false, error: 'id e obrigatorio' })
+  if (status !== 'autorizada' && status !== 'rejeitada')
+    return e.json(400, { ok: false, error: 'status deve ser autorizada ou rejeitada' })
+
+  let rec = null
+  try {
+    rec = $app.findRecordById('fiscal_queue', id)
+  } catch (_) {
+    return e.json(404, { ok: false, error: 'registro da fila nao encontrado' })
+  }
+
+  rec.set('status', status)
+  rec.set('finished_at', new Date().toISOString())
+  if (req.access_key) rec.set('access_key', String(req.access_key).slice(0, 60))
+  if (req.protocol) rec.set('protocol', String(req.protocol).slice(0, 60))
+  if (req.response) rec.set('response', String(req.response).slice(0, 19000))
+  if (req.error_message) rec.set('error_message', String(req.error_message).slice(0, 990))
+  $app.save(rec)
+
+  try {
+    const oid = rec.getString('order')
+    if (oid) {
+      const o = $app.findRecordById('orders', oid)
+      o.set('fiscal_status', status === 'autorizada' ? 'autorizado' : 'rejeitado')
+      if (req.access_key) o.set('fiscal_key', String(req.access_key).slice(0, 60))
+      if (req.error_message) o.set('fiscal_note', String(req.error_message).slice(0, 490))
+      $app.save(o)
     }
+  } catch (_) {}
 
-    const id = String(req.id || '').trim()
-    const status = String(req.status || '').trim()
-    if (!id) return e.json(400, { ok: false, error: 'id e obrigatorio' })
-    if (status !== 'autorizada' && status !== 'rejeitada')
-      return e.json(400, { ok: false, error: 'status deve ser autorizada ou rejeitada' })
-
-    let rec = null
-    try {
-      rec = $app.findRecordById('fiscal_queue', id)
-    } catch (_) {
-      return e.json(404, { ok: false, error: 'registro da fila nao encontrado' })
-    }
-
-    rec.set('status', status)
-    rec.set('finished_at', new Date().toISOString())
-    if (req.access_key) rec.set('access_key', String(req.access_key).slice(0, 60))
-    if (req.protocol) rec.set('protocol', String(req.protocol).slice(0, 60))
-    if (req.response) rec.set('response', String(req.response).slice(0, 19000))
-    if (req.error_message) rec.set('error_message', String(req.error_message).slice(0, 990))
-    $app.save(rec)
-
-    try {
-      const oid = rec.getString('order')
-      if (oid) {
-        const o = $app.findRecordById('orders', oid)
-        o.set('fiscal_status', status === 'autorizada' ? 'autorizado' : 'rejeitado')
-        if (req.access_key) o.set('fiscal_key', String(req.access_key).slice(0, 60))
-        if (req.error_message) o.set('fiscal_note', String(req.error_message).slice(0, 490))
-        $app.save(o)
-      }
-    } catch (_) {}
-
-    console.log(
-      '[FISCAL-RESULTADO]',
-      JSON.stringify({
-        tipo: rec.getString('document_type'),
-        numero: Number(rec.get('number') || 0),
-        status: status,
-      }),
-    )
-    return e.json(200, { ok: true })
-  },
-  $apis.requireAuth(),
-)
+  console.log(
+    '[FISCAL-RESULTADO]',
+    JSON.stringify({
+      tipo: rec.getString('document_type'),
+      numero: Number(rec.get('number') || 0),
+      status: status,
+    }),
+  )
+  return e.json(200, { ok: true })
+})
