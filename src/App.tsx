@@ -31,6 +31,7 @@ import SettingsPage from './pages/Settings/SettingsPage'
 import PaymentPage from './pages/Payment/PaymentPage'
 import ProductionOrderList from './pages/Stock/ProductionOrderList'
 import StockAuditPage from './pages/Stock/StockAuditPage'
+import ServicesPage from './pages/Services/ServicesPage'
 import FinancialPage from './pages/Financial/FinancialPage'
 import ContasPagarPage from './pages/Financial/ContasPagarPage'
 import ContasReceberPage from './pages/Financial/ContasReceberPage'
@@ -77,6 +78,7 @@ export function App() {
                 <Route path="produtos/:id/editar" element={<ProductForm />} />
                 <Route path="estoque/auditoria" element={<StockAuditPage />} />
                 <Route path="familias" element={<FamilyList />} />
+                <Route path="servicos" element={<ServicesPage />} />
                 <Route path="ordens-producao" element={<ProductionOrderList />} />
                 <Route path="pipeline-compras" element={<PipelineCompras />} />
                 <Route
