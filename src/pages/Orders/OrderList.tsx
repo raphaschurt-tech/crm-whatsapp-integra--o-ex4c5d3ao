@@ -43,7 +43,18 @@ import {
 } from '@/components/ui/dialog'
 import { toast } from '@/hooks/use-toast'
 
-type FiscalDoc = 'romaneio' | 'nfse' | 'nfe'
+type FiscalDoc = 'romaneio' | 'nfse' | 'nfe' | 'nfse_nfe'
+
+type PagamentoItem = {
+  item_id: string
+  sku: string
+  nome: string
+  tipo: string
+  qty: number
+  unit_price: number
+  method: string
+  installments: number
+}
 
 export default function OrderList() {
   const [searchParams] = useSearchParams()
@@ -73,15 +84,25 @@ export default function OrderList() {
 
   const [faturarModal, setFaturarModal] = useState(false)
   const [faturarOrder, setFaturarOrder] = useState<Order | null>(null)
-  const [faturarPagamento, setFaturarPagamento] = useState('')
-  const [faturarParcelas, setFaturarParcelas] = useState<number>(0)
   const [faturarErro, setFaturarErro] = useState<string | null>(null)
   const [clienteAceitaBoleto, setClienteAceitaBoleto] = useState<boolean | null>(null)
-  const [taxaCartao, setTaxaCartao] = useState<string>('')
   const [enviarPixAoFaturar, setEnviarPixAoFaturar] = useState(true)
 
-  // ESCOLHA FISCAL (desenho de 03/12): romaneio | nfse | nfe.
-  // Estoque e financeiro são iguais nas três; só muda o documento.
+  // PAGAMENTO POR ITEM: cada linha da OS recebe a sua forma de pagamento, porque
+  // a taxa da maquininha muda em cada modalidade e ele precisa saber quanto de
+  // cada peça foi pago em débito, em 1x, em 4x.
+  const [faturarItens, setFaturarItens] = useState<PagamentoItem[]>([])
+  const [carregandoItensFaturar, setCarregandoItensFaturar] = useState(false)
+  const [boletoPrazo, setBoletoPrazo] = useState<number>(14)
+  const [opcoes, setOpcoes] = useState<{
+    metodos: string[]
+    cartao: { installments: number; label: string; kind: string; percent: number | null }[]
+    boleto_prazos: number[]
+    tabela: Record<string, number>
+  } | null>(null)
+
+  // ESCOLHA FISCAL: romaneio | nfse | nfe | nfse_nfe (as duas na mesma OS).
+  // Romaneio NÃO se combina com nota.
   const [faturarFiscal, setFaturarFiscal] = useState<FiscalDoc>('romaneio')
 
   // Cancelar o faturamento (a OS continua; a peça volta para reserva)
@@ -134,71 +155,183 @@ export default function OrderList() {
     }
   }
 
-  // ---------------------------------------------------------------- FATURAR
+  // Carrega a tabela de taxas e os prazos de boleto uma vez.
+  useEffect(() => {
+    let vivo = true
+    pb.send<any>('/backend/v1/payments/opcoes', { method: 'GET' })
+      .then((r) => {
+        if (vivo && r?.ok) setOpcoes(r)
+      })
+      .catch(() => {})
+    return () => {
+      vivo = false
+    }
+  }, [])
+
   const abrirFaturar = async (order: Order) => {
     setFaturarOrder(order)
-    setFaturarPagamento(order.payment_method || '')
-    setFaturarParcelas(Number(order.installments) || 0)
     setFaturarErro(null)
     setFaltaEstoque(null)
-    setTaxaCartao(String((order as any).card_fee_percent || ''))
     setEnviarPixAoFaturar(true)
-    // Herda a escolha fiscal já gravada na OS; se não houver, começa no romaneio.
-    const fd = (order as any).fiscal_document
-    setFaturarFiscal(fd === 'nfse' || fd === 'nfe' ? fd : 'romaneio')
+    setCarregandoItensFaturar(true)
     setFaturarModal(true)
+
+    const fd = (order as any).fiscal_document
+    setFaturarFiscal(
+      fd === 'nfse' || fd === 'nfe' || fd === 'nfse_nfe' ? (fd as FiscalDoc) : 'romaneio',
+    )
 
     // Boleto não é para todo cliente — confiro no cadastro.
     setClienteAceitaBoleto(null)
     const cid = (order as any).customer_id
-    if (!cid) {
+    if (cid) {
+      try {
+        const c = await pb.collection('customers').getOne(cid)
+        setClienteAceitaBoleto(Boolean((c as any).allows_boleto))
+      } catch {
+        setClienteAceitaBoleto(false)
+      }
+    } else {
       setClienteAceitaBoleto(false)
-      return
     }
+
+    // Uma linha por item, cada uma com a sua forma de pagamento.
     try {
-      const c = await pb.collection('customers').getOne(cid)
-      setClienteAceitaBoleto(Boolean((c as any).allows_boleto))
+      const its = await getOrderItems(order.id)
+      setFaturarItens(
+        its.map((it: any) => ({
+          item_id: it.id,
+          sku: it.sku || '',
+          nome: it.name || it.service_description || '',
+          tipo: it.item_type || 'produto',
+          qty: Number(it.quantity_ordered || 0),
+          unit_price: Number(it.unit_price || 0),
+          method: '',
+          installments: 1,
+        })),
+      )
     } catch {
-      setClienteAceitaBoleto(false)
+      setFaturarItens([])
+    } finally {
+      setCarregandoItensFaturar(false)
     }
   }
 
-  const liquidoPrevisto = () => {
-    const total = Number(faturarOrder?.total || 0)
-    const pct = Number(taxaCartao || 0)
-    if (!pct) return total
-    return total - (total * pct) / 100
+  const atualizarItem = (itemId: string, campo: 'method' | 'installments', valor: any) => {
+    setFaturarItens((prev) =>
+      prev.map((x) => (x.item_id === itemId ? { ...x, [campo]: valor } : x)),
+    )
+    setFaturarErro(null)
+  }
+
+  // Aplica a mesma forma em todos os itens de uma vez (o caso comum).
+  const aplicarEmTodos = (method: string, installments = 1) => {
+    setFaturarItens((prev) => prev.map((x) => ({ ...x, method, installments })))
+  }
+
+  const taxaDoMetodo = (method: string, installments: number) => {
+    if (!opcoes) return 0
+    if (method === 'debito') return Number(opcoes.tabela['1'] || 0)
+    if (method === 'credito') return Number(opcoes.tabela['credito_1'] || 0)
+    if (method === 'credito_parcelado')
+      return Number(
+        opcoes.tabela['credito_' + installments] || opcoes.tabela[String(installments)] || 0,
+      )
+    return 0
+  }
+
+  // O número que responde a pergunta dele: quanto de cada item em cada forma, e
+  // quanto cai na conta somando tudo.
+  const resumoPagamento = () => {
+    const porModalidade: Record<
+      string,
+      { rotulo: string; valor: number; taxa: number; liquido: number; itens: string[] }
+    > = {}
+    let bruto = 0
+    let liquido = 0
+    for (const it of faturarItens) {
+      if (!it.method) continue
+      const valor = Math.round(it.qty * it.unit_price * 100) / 100
+      const pct = taxaDoMetodo(it.method, it.installments)
+      const taxa = Math.round(valor * pct) / 100
+      const liq = Math.round((valor - taxa) * 100) / 100
+      bruto += valor
+      liquido += liq
+      const chave = it.method + (it.installments > 1 ? '_' + it.installments : '')
+      const rotulo =
+        it.method === 'debito'
+          ? 'Débito'
+          : it.method === 'credito'
+            ? 'Crédito 1x'
+            : it.method === 'credito_parcelado'
+              ? 'Crédito ' + it.installments + 'x'
+              : it.method === 'pix'
+                ? 'Pix'
+                : it.method === 'dinheiro'
+                  ? 'Dinheiro'
+                  : it.method === 'boleto'
+                    ? 'Boleto ' + boletoPrazo + 'd'
+                    : it.method
+      if (!porModalidade[chave])
+        porModalidade[chave] = { rotulo, valor: 0, taxa: 0, liquido: 0, itens: [] }
+      porModalidade[chave].valor = Math.round((porModalidade[chave].valor + valor) * 100) / 100
+      porModalidade[chave].taxa = Math.round((porModalidade[chave].taxa + taxa) * 100) / 100
+      porModalidade[chave].liquido = Math.round((porModalidade[chave].liquido + liq) * 100) / 100
+      porModalidade[chave].itens.push((it.sku || it.nome).slice(0, 20))
+    }
+    return {
+      porModalidade,
+      bruto: Math.round(bruto * 100) / 100,
+      liquido: Math.round(liquido * 100) / 100,
+      taxa: Math.round((bruto - liquido) * 100) / 100,
+    }
   }
 
   const confirmarFaturar = async () => {
     if (!faturarOrder) return
-    if (!faturarPagamento) {
-      setFaturarErro('Escolha a forma de pagamento antes de faturar.')
+    if (faturarItens.length === 0) {
+      setFaturarErro('Esta OS não tem itens para faturar.')
       return
     }
-    if (faturarPagamento === 'boleto' && !clienteAceitaBoleto) {
+    const semPagamento = faturarItens.filter((x) => !x.method)
+    if (semPagamento.length > 0) {
+      setFaturarErro(
+        'Falta escolher a forma de pagamento de ' +
+          semPagamento.length +
+          ' item(ns): ' +
+          semPagamento
+            .map((x) => x.sku || x.nome)
+            .slice(0, 3)
+            .join(', ') +
+          (semPagamento.length > 3 ? '...' : ''),
+      )
+      return
+    }
+    const temBoleto = faturarItens.some((x) => x.method === 'boleto')
+    if (temBoleto && !clienteAceitaBoleto) {
       setFaturarErro(
         'Este cliente não está liberado para boleto. Libere no cadastro do cliente ou fature de outra forma.',
       )
       return
     }
+
     await handleFaturar(faturarOrder, {
-      payment_method: faturarPagamento,
-      installments: faturarParcelas,
-      invoice_mode: faturarFiscal === 'romaneio' ? 'sem_nota' : 'nota',
-      card_fee_percent: Number(taxaCartao || 0),
+      payment_split: faturarItens.map((x) => ({
+        item_id: x.item_id,
+        method: x.method,
+        installments: x.installments,
+      })),
       fiscal_document: faturarFiscal,
+      boleto_term_days: boletoPrazo,
     })
   }
 
   const handleFaturar = async (
     order: Order,
     extra?: {
-      payment_method?: string
-      installments?: number
-      invoice_mode?: string
-      card_fee_percent?: number
+      payment_split?: { item_id: string; method: string; installments: number }[]
       fiscal_document?: string
+      boleto_term_days?: number
     },
   ) => {
     setFaturando(true)
@@ -209,25 +342,20 @@ export default function OrderList() {
         method: 'POST',
         body: {
           order_id: order.id,
-          payment_method: extra?.payment_method || order.payment_method || undefined,
-          installments:
-            extra?.installments !== undefined
-              ? extra.installments
-              : order.installments || undefined,
-          invoice_mode: extra?.invoice_mode || order.invoice_mode || undefined,
-          card_fee_percent: extra?.card_fee_percent || 0,
+          payment_split: extra?.payment_split || [],
           fiscal_document: extra?.fiscal_document || undefined,
+          invoice_mode: extra?.fiscal_document === 'romaneio' ? 'sem_nota' : 'nota',
+          boleto_term_days: extra?.boleto_term_days || 0,
         },
       })
       if (res.success) {
         toast({ title: 'Venda efetivada', description: res.message || 'Estoque baixado.' })
-        const metodo = extra?.payment_method || order.payment_method
+        const temPix = (extra?.payment_split || []).some((x) => x.method === 'pix')
         setDetailModalOpen(false)
         setFaturarModal(false)
         setFaturarOrder(null)
         await loadData()
-        // Pix: ele quer que o cliente já receba o código.
-        if (metodo === 'pix' && enviarPixAoFaturar) {
+        if (temPix && enviarPixAoFaturar) {
           await gerarPix(order, true)
         }
       } else {
@@ -634,7 +762,9 @@ export default function OrderList() {
                       ? 'Romaneio (sem nota)'
                       : (selectedOrder as any).fiscal_document === 'nfse'
                         ? 'NFS-e'
-                        : 'NF-e'}
+                        : (selectedOrder as any).fiscal_document === 'nfse_nfe'
+                          ? 'NFS-e + NF-e'
+                          : 'NF-e'}
                     {(selectedOrder as any).fiscal_status === 'pendente_dados'
                       ? ' — dados fiscais pendentes'
                       : ''}
@@ -778,94 +908,396 @@ export default function OrderList() {
         </DialogContent>
       </Dialog>
 
-      {/* ================= FATURAR ================= */}
-      <Dialog open={faturarModal} onOpenChange={setFaturarModal}>
+      {/* ================= CANCELAR FATURAMENTO ================= */}
+      <Dialog open={cancelarFatModal} onOpenChange={setCancelarFatModal}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-700">
+              <Undo2 className="h-5 w-5" /> Cancelar o faturamento de {cancelarFatOrder?.code}?
+            </DialogTitle>
+            <DialogDescription>
+              A OS <strong>continua</strong>. As peças voltam para reserva, os títulos são
+              cancelados e o botão <strong>Faturar</strong> volta.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5 py-1">
+            <Label className="text-sm">Motivo (opcional)</Label>
+            <Input
+              value={cancelarFatMotivo}
+              onChange={(e) => setCancelarFatMotivo(e.target.value)}
+              placeholder="ex.: cliente trocou a forma de pagamento"
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCancelarFatModal(false)}
+              disabled={cancelandoFat}
+            >
+              Não, manter faturada
+            </Button>
+            <Button
+              type="button"
+              onClick={confirmarCancelarFaturamento}
+              disabled={cancelandoFat}
+              className="bg-amber-600 hover:bg-amber-700"
+            >
+              {cancelandoFat ? 'Cancelando...' : 'Sim, cancelar o faturamento'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= PIX ================= */}
+      <Dialog open={pixModal} onOpenChange={setPixModal}>
         <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <QrCode className="h-5 w-5 text-sky-600" /> Pix de {pixOrder?.code}
+            </DialogTitle>
+            <DialogDescription>
+              {pixOrder?.client_name} — valor {formatCurrency(Number(pixOrder?.total || 0))}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            {pixGerando ? (
+              <p className="text-sm text-slate-500">Gerando o código Pix...</p>
+            ) : (
+              <>
+                {pixMsg && <p className="text-sm text-slate-700">{pixMsg}</p>}
+                {pixCode && (
+                  <>
+                    <textarea
+                      readOnly
+                      value={pixCode}
+                      className="w-full h-24 text-xs font-mono border border-slate-300 rounded-lg p-2 bg-slate-50"
+                    />
+                    <div className="flex gap-2">
+                      <Button type="button" variant="outline" size="sm" onClick={copiarPix}>
+                        <Copy className="h-3.5 w-3.5 mr-1" /> Copiar código
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="bg-sky-600 hover:bg-sky-700"
+                        onClick={() => pixOrder && gerarPix(pixOrder, true)}
+                      >
+                        <Send className="h-3.5 w-3.5 mr-1" /> Enviar no WhatsApp
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPixModal(false)}>
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= CANCELAR A OS ================= */}
+      <Dialog open={!!orderToCancel} onOpenChange={(open) => !open && setOrderToCancel(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-700">
+              <Ban className="h-5 w-5" /> Cancelar a OS {orderToCancel?.code}?
+            </DialogTitle>
+            <DialogDescription>
+              Cancela a OS inteira: as peças voltam ao estoque <strong>sem reserva</strong>. Se você
+              quer apenas desfazer a venda e manter a OS, use "Cancelar faturamento".
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOrderToCancel(null)}
+              disabled={canceling}
+            >
+              Não, manter a OS
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleConfirmCancel}
+              disabled={canceling}
+            >
+              {canceling ? 'Cancelando...' : 'Sim, cancelar a OS'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= FATURAR (pagamento por item) ================= */}
+      <Dialog open={faturarModal} onOpenChange={setFaturarModal}>
+        <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Faturar {faturarOrder?.code || 'OS'}</DialogTitle>
             <DialogDescription>
-              {faturarOrder?.client_name} — aqui a venda fecha: baixa o estoque e nasce o título a
-              receber. Pode trocar o pagamento agora.
+              {faturarOrder?.client_name} — escolha a forma de pagamento de CADA item. A taxa muda
+              por modalidade, e é assim que o líquido da conciliação fecha.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-1">
-            <div className="space-y-1.5">
-              <Label className="text-sm font-semibold">Forma de pagamento *</Label>
-              <Select
-                value={faturarPagamento || 'nao_informado'}
-                onValueChange={(v) => {
-                  setFaturarPagamento(v === 'nao_informado' ? '' : v)
-                  if (v !== 'credito_parcelado' && v !== 'boleto') setFaturarParcelas(0)
-                  setFaturarErro(null)
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Escolher..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="nao_informado">Escolher...</SelectItem>
-                  <SelectItem value="pix">Pix</SelectItem>
-                  <SelectItem value="dinheiro">Dinheiro</SelectItem>
-                  <SelectItem value="debito">Cartão de débito</SelectItem>
-                  <SelectItem value="credito">Cartão de crédito</SelectItem>
-                  <SelectItem value="credito_parcelado">Crédito parcelado</SelectItem>
-                  <SelectItem value="boleto" disabled={clienteAceitaBoleto === false}>
-                    Boleto {clienteAceitaBoleto === false ? '(cliente não liberado)' : ''}
-                  </SelectItem>
-                  <SelectItem value="transferencia">Transferência</SelectItem>
-                  <SelectItem value="outros">Outros</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <Label className="text-xs uppercase text-slate-500">Aplicar em todos os itens</Label>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('pix', 1)}
+                >
+                  Pix
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('dinheiro', 1)}
+                >
+                  Dinheiro
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('debito', 1)}
+                >
+                  Débito
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito', 1)}
+                >
+                  Crédito 1x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito_parcelado', 2)}
+                >
+                  2x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito_parcelado', 3)}
+                >
+                  3x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito_parcelado', 4)}
+                >
+                  4x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-7"
+                  disabled={clienteAceitaBoleto === false}
+                  onClick={() => aplicarEmTodos('boleto', 1)}
+                >
+                  Boleto
+                </Button>
+              </div>
               {clienteAceitaBoleto === false && (
-                <p className="text-xs text-amber-700">
-                  Boleto só para cliente liberado. Libere no cadastro do cliente.
+                <p className="text-[11px] text-amber-700">
+                  Boleto só para cliente liberado — libere no cadastro do cliente.
                 </p>
               )}
             </div>
 
-            {(faturarPagamento === 'credito_parcelado' || faturarPagamento === 'boleto') && (
-              <div className="flex items-center gap-2">
-                <Label className="text-sm">Parcelas:</Label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={faturarParcelas || ''}
-                  onChange={(e) => setFaturarParcelas(parseInt(e.target.value, 10) || 0)}
-                  className="w-20"
-                />
+            {carregandoItensFaturar ? (
+              <p className="text-sm text-slate-500">Carregando os itens...</p>
+            ) : faturarItens.length === 0 ? (
+              <p className="text-sm text-rose-700">Esta OS não tem itens.</p>
+            ) : (
+              <div className="rounded-lg border border-slate-200 overflow-hidden">
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-100 text-[11px] uppercase text-slate-500">
+                    <tr>
+                      <th className="p-2 text-left">Item</th>
+                      <th className="p-2 text-right">Valor</th>
+                      <th className="p-2 text-left">Pagamento</th>
+                      <th className="p-2 text-right">Cai na conta</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {faturarItens.map((it) => {
+                      const valor = Math.round(it.qty * it.unit_price * 100) / 100
+                      const pct = taxaDoMetodo(it.method, it.installments)
+                      const liq = Math.round((valor - (valor * pct) / 100) * 100) / 100
+                      return (
+                        <tr key={it.item_id} className="align-top">
+                          <td className="p-2">
+                            <div className="font-mono text-[11px] text-slate-500">
+                              {it.sku || (it.tipo === 'servico' ? 'SERVIÇO' : '—')}
+                            </div>
+                            <div className="text-slate-800 leading-snug">{it.nome}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {it.qty} × {formatCurrency(it.unit_price)}
+                            </div>
+                          </td>
+                          <td className="p-2 text-right font-medium whitespace-nowrap">
+                            {formatCurrency(valor)}
+                          </td>
+                          <td className="p-2">
+                            <div className="flex gap-1 items-center">
+                              <Select
+                                value={it.method || 'nao'}
+                                onValueChange={(v) => {
+                                  const m = v === 'nao' ? '' : v
+                                  atualizarItem(it.item_id, 'method', m)
+                                  atualizarItem(
+                                    it.item_id,
+                                    'installments',
+                                    m === 'credito_parcelado' ? 2 : 1,
+                                  )
+                                }}
+                              >
+                                <SelectTrigger className="h-8 text-xs">
+                                  <SelectValue placeholder="Escolher" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="nao">— escolher —</SelectItem>
+                                  <SelectItem value="pix">Pix</SelectItem>
+                                  <SelectItem value="dinheiro">Dinheiro</SelectItem>
+                                  <SelectItem value="debito">Débito</SelectItem>
+                                  <SelectItem value="credito">Crédito 1x</SelectItem>
+                                  <SelectItem value="credito_parcelado">
+                                    Crédito parcelado
+                                  </SelectItem>
+                                  <SelectItem
+                                    value="boleto"
+                                    disabled={clienteAceitaBoleto === false}
+                                  >
+                                    Boleto
+                                  </SelectItem>
+                                </SelectContent>
+                              </Select>
+                              {it.method === 'credito_parcelado' && (
+                                <Select
+                                  value={String(it.installments)}
+                                  onValueChange={(v) =>
+                                    atualizarItem(it.item_id, 'installments', Number(v))
+                                  }
+                                >
+                                  <SelectTrigger className="h-8 text-xs w-16">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="2">2x</SelectItem>
+                                    <SelectItem value="3">3x</SelectItem>
+                                    <SelectItem value="4">4x</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              )}
+                            </div>
+                            {pct > 0 && (
+                              <p className="text-[11px] text-slate-500 mt-1">
+                                taxa {pct}% = {formatCurrency(Math.round(valor * pct) / 100)}
+                              </p>
+                            )}
+                          </td>
+                          <td className="p-2 text-right whitespace-nowrap">
+                            {it.method ? (
+                              <span
+                                className={pct > 0 ? 'text-sky-700 font-medium' : 'font-medium'}
+                              >
+                                {formatCurrency(liq)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
 
-            {/* CUSTO DA MAQUININHA — o que cai na conta, base da conciliação */}
-            {(faturarPagamento === 'debito' ||
-              faturarPagamento === 'credito' ||
-              faturarPagamento === 'credito_parcelado') && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5">
-                <Label className="text-sm font-semibold">Taxa da maquininha (%)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  placeholder="ex.: 3,19"
-                  value={taxaCartao}
-                  onChange={(e) => setTaxaCartao(e.target.value)}
-                  className="w-32 bg-white"
-                />
-                <p className="text-xs text-slate-600">
-                  Cai na conta: <strong>{formatCurrency(liquidoPrevisto())}</strong> de{' '}
-                  {formatCurrency(Number(faturarOrder?.total || 0))}. É esse valor que a conciliação
-                  vai procurar no extrato.
+            {faturarItens.some((x) => x.method === 'boleto') && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <Label className="text-sm">Vencimento do boleto:</Label>
+                {(opcoes?.boleto_prazos?.length ? opcoes.boleto_prazos : [7, 10, 14, 28]).map(
+                  (d) => (
+                    <Button
+                      key={d}
+                      type="button"
+                      size="sm"
+                      variant={boletoPrazo === d ? 'default' : 'outline'}
+                      className="text-xs h-7"
+                      onClick={() => setBoletoPrazo(d)}
+                    >
+                      {d} dias
+                    </Button>
+                  ),
+                )}
+              </div>
+            )}
+
+            {faturarItens.some((x) => x.method) && (
+              <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3 space-y-1.5">
+                <p className="text-xs uppercase text-sky-700 font-semibold">
+                  Quanto de cada item em cada forma
                 </p>
+                <table className="w-full text-xs">
+                  <tbody>
+                    {Object.entries(resumoPagamento().porModalidade).map(([k, v]) => (
+                      <tr key={k}>
+                        <td className="py-0.5 font-medium">{v.rotulo}</td>
+                        <td className="text-right py-0.5 text-slate-500">
+                          {v.itens.join(', ').slice(0, 34)}
+                        </td>
+                        <td className="text-right py-0.5">{formatCurrency(v.valor)}</td>
+                        <td className="text-right py-0.5 text-rose-600">
+                          {v.taxa > 0 ? '-' + formatCurrency(v.taxa) : '—'}
+                        </td>
+                        <td className="text-right py-0.5 font-semibold">
+                          {formatCurrency(v.liquido)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="flex justify-between border-t border-sky-200 pt-1.5 text-sm">
+                  <span className="text-slate-600">
+                    Total {formatCurrency(resumoPagamento().bruto)} · taxa{' '}
+                    {formatCurrency(resumoPagamento().taxa)}
+                  </span>
+                  <span className="font-bold text-sky-900">
+                    Cai na conta {formatCurrency(resumoPagamento().liquido)}
+                  </span>
+                </div>
               </div>
             )}
 
-            {/* ESCOLHA FISCAL (desenho 03/12): as três opções fazem o MESMO
-                estoque e o MESMO financeiro. Só muda o documento que sai. */}
             <div className="space-y-1.5">
               <Label className="text-sm font-semibold">Documento</Label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <Button
                   type="button"
                   variant={faturarFiscal === 'romaneio' ? 'default' : 'outline'}
@@ -882,7 +1314,7 @@ export default function OrderList() {
                   className="text-xs h-auto py-2 flex-col gap-0.5"
                 >
                   <span className="font-semibold">NFS-e</span>
-                  <span className="text-[10px] opacity-70">serviço</span>
+                  <span className="text-[10px] opacity-70">só serviço</span>
                 </Button>
                 <Button
                   type="button"
@@ -891,17 +1323,28 @@ export default function OrderList() {
                   className="text-xs h-auto py-2 flex-col gap-0.5"
                 >
                   <span className="font-semibold">NF-e</span>
-                  <span className="text-[10px] opacity-70">produto</span>
+                  <span className="text-[10px] opacity-70">só produto</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'nfse_nfe' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('nfse_nfe')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5 border-emerald-400"
+                >
+                  <span className="font-semibold">NFS-e + NF-e</span>
+                  <span className="text-[10px] opacity-70">as duas</span>
                 </Button>
               </div>
               <p className="text-xs text-slate-500">
                 {faturarFiscal === 'romaneio'
-                  ? 'Romaneio: baixa o estoque e gera o título igual às outras, mas não emite nota.'
-                  : 'A nota fica registrada como pendente até os dados fiscais existirem. O estoque e o título são gerados agora.'}
+                  ? 'Romaneio: baixa o estoque e gera o título, mas não emite nota. Não se combina com nota.'
+                  : faturarFiscal === 'nfse_nfe'
+                    ? 'As duas notas: NFS-e para os serviços e NF-e para as peças.'
+                    : 'A nota fica pendente até os dados fiscais existirem. Estoque e título são gerados agora.'}
               </p>
             </div>
 
-            {faturarPagamento === 'pix' && (
+            {faturarItens.some((x) => x.method === 'pix') && (
               <label className="flex items-start gap-2 text-sm text-slate-700">
                 <input
                   type="checkbox"
@@ -909,12 +1352,7 @@ export default function OrderList() {
                   onChange={(e) => setEnviarPixAoFaturar(e.target.checked)}
                   className="mt-0.5"
                 />
-                <span>
-                  Enviar o código Pix no WhatsApp do cliente ao faturar
-                  <span className="block text-xs text-slate-500">
-                    Se o envio falhar, o código aparece aqui para você copiar.
-                  </span>
-                </span>
+                <span>Enviar o código Pix no WhatsApp do cliente ao faturar</span>
               </label>
             )}
 
@@ -951,141 +1389,12 @@ export default function OrderList() {
             <Button
               type="button"
               onClick={confirmarFaturar}
-              disabled={faturando || !faturarPagamento}
+              disabled={
+                faturando || faturarItens.length === 0 || faturarItens.some((x) => !x.method)
+              }
               className="bg-emerald-600 hover:bg-emerald-700"
             >
               {faturando ? 'Faturando...' : 'OK, faturar'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ================= CANCELAR FATURAMENTO ================= */}
-      <Dialog open={cancelarFatModal} onOpenChange={setCancelarFatModal}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-amber-700">
-              <Undo2 className="h-5 w-5" /> Cancelar o faturamento de {cancelarFatOrder?.code}?
-            </DialogTitle>
-            <DialogDescription>
-              A OS <strong>continua</strong> do mesmo jeito. As peças voltam para reserva, o título
-              a receber é cancelado e o botão <strong>Faturar</strong> volta — você pode mudar um
-              detalhe e faturar de novo.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-1.5 py-1">
-            <Label className="text-sm">Motivo (opcional)</Label>
-            <Input
-              value={cancelarFatMotivo}
-              onChange={(e) => setCancelarFatMotivo(e.target.value)}
-              placeholder="ex.: cliente trocou a forma de pagamento"
-            />
-          </div>
-
-          <DialogFooter className="gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setCancelarFatModal(false)}
-              disabled={cancelandoFat}
-            >
-              Não, manter faturada
-            </Button>
-            <Button
-              type="button"
-              onClick={confirmarCancelarFaturamento}
-              disabled={cancelandoFat}
-              className="bg-amber-600 hover:bg-amber-700"
-            >
-              {cancelandoFat ? 'Cancelando...' : 'Sim, cancelar o faturamento'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ================= PIX ================= */}
-      <Dialog open={pixModal} onOpenChange={setPixModal}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <QrCode className="h-5 w-5 text-sky-600" /> Pix de {pixOrder?.code}
-            </DialogTitle>
-            <DialogDescription>
-              {pixOrder?.client_name} — valor {formatCurrency(Number(pixOrder?.total || 0))}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3 py-1">
-            {pixGerando ? (
-              <p className="text-sm text-slate-500">Gerando o código...</p>
-            ) : (
-              <>
-                {pixMsg && <p className="text-sm text-slate-700">{pixMsg}</p>}
-                {pixCode && (
-                  <>
-                    <textarea
-                      readOnly
-                      value={pixCode}
-                      className="w-full h-24 text-xs font-mono border border-slate-300 rounded-lg p-2 bg-slate-50"
-                    />
-                    <div className="flex gap-2">
-                      <Button type="button" variant="outline" size="sm" onClick={copiarPix}>
-                        <Copy className="h-3.5 w-3.5 mr-1" /> Copiar código
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="bg-sky-600 hover:bg-sky-700"
-                        onClick={() => pixOrder && gerarPix(pixOrder, true)}
-                      >
-                        <Send className="h-3.5 w-3.5 mr-1" /> Enviar no WhatsApp
-                      </Button>
-                    </div>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setPixModal(false)}>
-              Fechar
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ================= CANCELAR A OS ================= */}
-      <Dialog open={!!orderToCancel} onOpenChange={(open) => !open && setOrderToCancel(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-rose-700">
-              <AlertTriangle className="h-5 w-5" /> Cancelar a OS {orderToCancel?.code}?
-            </DialogTitle>
-            <DialogDescription>
-              Isto cancela a <strong>OS inteira</strong>: as peças voltam ao estoque{' '}
-              <strong>sem reserva nenhuma</strong> e o título a receber é cancelado. Se você só quer
-              voltar a fatura, use <strong>Cancelar faturamento</strong>.
-            </DialogDescription>
-          </DialogHeader>
-
-          <DialogFooter className="gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setOrderToCancel(null)}
-              disabled={canceling}
-            >
-              Não, manter a OS
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={handleConfirmCancel}
-              disabled={canceling}
-            >
-              {canceling ? 'Cancelando...' : 'Sim, cancelar a OS'}
             </Button>
           </DialogFooter>
         </DialogContent>
