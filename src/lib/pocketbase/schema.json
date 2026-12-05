@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T02:16:02.119Z",
+  "generatedAt": "2026-12-05T14:13:05.297Z",
   "collections": [
     {
       "name": "users",
@@ -1301,6 +1301,42 @@
             "lucro_presumido",
             "lucro_real"
           ]
+        },
+        {
+          "name": "fiscal_nfse_serie",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_nfe_serie",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_next_nfse",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_next_nfe",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_cfop_venda",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_csosn",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []
@@ -2237,6 +2273,30 @@
         },
         {
           "name": "fiscal_note",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_missing",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_check_at",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_number",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_series",
           "type": "text",
           "required": false,
           "system": false
@@ -4724,6 +4784,18 @@
         {
           "name": "iss_percent",
           "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ctrib_nac",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "nbs_code",
+          "type": "text",
           "required": false,
           "system": false
         }
