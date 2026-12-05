@@ -1,80 +1,31 @@
-// Rotas de consulta: CEP, CNPJ e placa do veículo
+// Rotas de consulta: CEP, CNPJ, CPF (validacao) e placa do veiculo
 //
-//   GET  /backend/v1/lookup/cep?cep=01310200
-//   GET  /backend/v1/lookup/cnpj?cnpj=00496593000129
-//   GET  /backend/v1/lookup/placa?placa=ABC1D23
+//   GET /backend/v1/lookup/cep?cep=01310200
+//   GET /backend/v1/lookup/cnpj?cnpj=00496593000129
+//   GET /backend/v1/lookup/cpf?cpf=12345678909
+//   GET /backend/v1/lookup/placa?placa=ABC1D23
 //
-// PEDIDO DO RAPHAEL (05/12, voz):
-//   "Campo de consulta de CEP, dentro, e consulta de CNPJ... consulta de CPF, acho
-//    que não sei se tem ou se não tem."
-//   "Um campo pra colocar o carro, a quilometragem e a placa — e na placa, vê uma
-//    forma de pôr a placa e já puxar o carro, já puxar tudo."
+// REGRA DO JSVM: callback roda em pool de VM separado e NAO enxerga funcao nem
+// variavel de topo. Tudo inline, repetido em cada rota de proposito.
 //
-// O que é grátis e o que não é (testado em 05/12, não é suposição):
-//   • CEP  -> ViaCEP, grátis, sem chave. BrasilAPI estava falhando no CEP.
-//   • CNPJ -> BrasilAPI, grátis, sem chave. Traz razão social, nome fantasia,
-//             endereço, telefone e e-mail.
-//   • CPF  -> NÃO existe consulta pública. Só a Receita, e só para o titular.
-//             O que dá para fazer de graça é VALIDAR o dígito verificador.
-//   • PLACA -> não existe API pública gratuita. As que existem (APIBrasil,
-//             Falcon, WDAPI, placasws) exigem token pago com plano free
-//             limitado. A rota já está pronta: no dia que ele criar a conta e
-//             colocar o token em settings (vehicle_api_token), passa a puxar.
-//             Enquanto não houver token, responde "sem provedor" — e a tela
-//             deixa digitar o carro à mão.
+// O que e gratis (testado em 05/12 com curl): CEP = ViaCEP; CNPJ = BrasilAPI.
+// CPF nao tem consulta publica — so validacao de digito. Placa nao tem API
+// gratuita: as que existem pedem token, e a rota ja esta pronta para ele.
 
-function soDigitos(v) {
-  return String(v || '').replace(/\D/g, '')
-}
-
-function validaCpf(cpf) {
-  const n = soDigitos(cpf)
-  if (n.length !== 11) return false
-  if (/^(\d)\1{10}$/.test(n)) return false
-  let s = 0
-  for (let i = 0; i < 9; i++) s += Number(n[i]) * (10 - i)
-  let d1 = (s * 10) % 11
-  if (d1 === 10) d1 = 0
-  if (d1 !== Number(n[9])) return false
-  s = 0
-  for (let i = 0; i < 10; i++) s += Number(n[i]) * (11 - i)
-  let d2 = (s * 10) % 11
-  if (d2 === 10) d2 = 0
-  return d2 === Number(n[10])
-}
-
-function validaCnpj(cnpj) {
-  const n = soDigitos(cnpj)
-  if (n.length !== 14) return false
-  if (/^(\d)\1{13}$/.test(n)) return false
-  const calc = (base, pesos) => {
-    let s = 0
-    for (let i = 0; i < pesos.length; i++) s += Number(base[i]) * pesos[i]
-    const r = s % 11
-    return r < 2 ? 0 : 11 - r
-  }
-  const d1 = calc(n, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
-  if (d1 !== Number(n[12])) return false
-  const d2 = calc(n, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
-  return d2 === Number(n[13])
-}
-
-// GET /backend/v1/lookup/cep?cep=01310200
 routerAdd(
   'GET',
   '/backend/v1/lookup/cep',
   (e) => {
     let cep = ''
     try {
-      cep = soDigitos(e.request.url.query().get('cep') || '')
+      cep = String(e.request.url.query().get('cep') || '').replace(/\D/g, '')
     } catch (_) {
       cep = ''
     }
     if (cep.length !== 8) {
-      return e.json(400, { ok: false, error: 'Informe um CEP com 8 dígitos.' })
+      return e.json(400, { ok: false, error: 'Informe um CEP com 8 digitos.' })
     }
 
-    // ViaCEP é o gratuito que funcionou de verdade no teste.
     const tentativas = [
       'https://viacep.com.br/ws/' + cep + '/json/',
       'https://brasilapi.com.br/api/cep/v1/' + cep,
@@ -93,13 +44,8 @@ routerAdd(
         const d = res.json || {}
         if (d.erro === true || d.message) continue
 
-        // ViaCEP e BrasilAPI usam nomes diferentes para os mesmos campos.
         const logradouro = String(d.logradouro || d.street || '')
-        const bairro = String(d.bairro || d.neighborhood || '')
         const cidade = String(d.localidade || d.city || '')
-        const uf = String(d.uf || d.state || '')
-        const complemento = String(d.complemento || '')
-        const ibge = String(d.ibge || d.cityIbge || '')
         if (!logradouro && !cidade) continue
 
         console.log(
@@ -110,11 +56,11 @@ routerAdd(
           ok: true,
           cep: cep,
           logradouro: logradouro,
-          bairro: bairro,
+          bairro: String(d.bairro || d.neighborhood || ''),
           cidade: cidade,
-          uf: uf,
-          complemento: complemento,
-          ibge: ibge,
+          uf: String(d.uf || d.state || ''),
+          complemento: String(d.complemento || ''),
+          ibge: String(d.ibge || d.cityIbge || ''),
         })
       } catch (err) {
         console.log('[LOOKUP-CEP-ERR]', i, String(err).slice(0, 120))
@@ -123,28 +69,41 @@ routerAdd(
 
     return e.json(404, {
       ok: false,
-      error: 'CEP ' + cep + ' não encontrado. Confira o número ou preencha o endereço na mão.',
+      error: 'CEP ' + cep + ' nao encontrado. Confira o numero ou digite o endereco na mao.',
     })
   },
   $apis.requireAuth(),
 )
 
-// GET /backend/v1/lookup/cnpj?cnpj=00496593000129
 routerAdd(
   'GET',
   '/backend/v1/lookup/cnpj',
   (e) => {
     let cnpj = ''
     try {
-      cnpj = soDigitos(e.request.url.query().get('cnpj') || '')
+      cnpj = String(e.request.url.query().get('cnpj') || '').replace(/\D/g, '')
     } catch (_) {
       cnpj = ''
     }
     if (cnpj.length !== 14) {
-      return e.json(400, { ok: false, error: 'Informe um CNPJ com 14 dígitos.' })
+      return e.json(400, { ok: false, error: 'Informe um CNPJ com 14 digitos.' })
     }
-    if (!validaCnpj(cnpj)) {
-      return e.json(400, { ok: false, error: 'Este CNPJ não é válido (dígito verificador).' })
+
+    let soma = 0
+    const p1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    for (let i = 0; i < 12; i++) soma += Number(cnpj[i]) * p1[i]
+    let resto = soma % 11
+    const dv1 = resto < 2 ? 0 : 11 - resto
+
+    soma = 0
+    const p2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    for (let i = 0; i < 13; i++) soma += Number(cnpj[i]) * p2[i]
+    resto = soma % 11
+    const dv2 = resto < 2 ? 0 : 11 - resto
+
+    const repetido = /^(\d)\1{13}$/.test(cnpj)
+    if (repetido || dv1 !== Number(cnpj[12]) || dv2 !== Number(cnpj[13])) {
+      return e.json(400, { ok: false, error: 'Este CNPJ nao e valido (digito verificador).' })
     }
 
     try {
@@ -156,17 +115,16 @@ routerAdd(
       })
 
       if (res.statusCode === 404) {
-        return e.json(404, { ok: false, error: 'CNPJ não encontrado na Receita.' })
+        return e.json(404, { ok: false, error: 'CNPJ nao encontrado na Receita.' })
       }
       if (res.statusCode !== 200) {
         return e.json(502, {
           ok: false,
-          error: 'A consulta de CNPJ está fora do ar agora (' + res.statusCode + ').',
+          error: 'A consulta de CNPJ esta fora do ar agora (' + res.statusCode + ').',
         })
       }
 
       const d = res.json || {}
-      const cep = soDigitos(d.cep || '')
       console.log(
         '[LOOKUP-CNPJ]',
         JSON.stringify({ cnpj: cnpj, razao: String(d.razao_social || '').slice(0, 40) }),
@@ -181,45 +139,57 @@ routerAdd(
         telefone: String(d.ddd_telefone_1 || '').replace(/\D/g, ''),
         telefone2: String(d.ddd_telefone_2 || '').replace(/\D/g, ''),
         situacao: String(d.descricao_situacao_cadastral || ''),
-        // Endereço — preenche o cadastro do cliente de uma vez
         logradouro: String(d.logradouro || ''),
         numero: String(d.numero || ''),
         complemento: String(d.complemento || ''),
         bairro: String(d.bairro || ''),
         cidade: String(d.municipio || ''),
         uf: String(d.uf || ''),
-        cep: cep,
-        // MEI / Simples
+        cep: String(d.cep || '').replace(/\D/g, ''),
         mei: Boolean(d.opcao_pelo_mei),
         simples: Boolean(d.opcao_pelo_simples),
       })
     } catch (err) {
       console.log('[LOOKUP-CNPJ-ERR]', String(err).slice(0, 140))
-      return e.json(502, { ok: false, error: 'Não consegui falar com a consulta de CNPJ.' })
+      return e.json(502, { ok: false, error: 'Nao consegui falar com a consulta de CNPJ.' })
     }
   },
   $apis.requireAuth(),
 )
 
-// GET /backend/v1/lookup/cpf?cpf=12345678909
 routerAdd(
   'GET',
   '/backend/v1/lookup/cpf',
   (e) => {
     let cpf = ''
     try {
-      cpf = soDigitos(e.request.url.query().get('cpf') || '')
+      cpf = String(e.request.url.query().get('cpf') || '').replace(/\D/g, '')
     } catch (_) {
       cpf = ''
     }
     if (cpf.length !== 11) {
-      return e.json(400, { ok: false, error: 'Informe um CPF com 11 dígitos.' })
+      return e.json(400, { ok: false, error: 'Informe um CPF com 11 digitos.' })
     }
 
-    // Não existe consulta pública de CPF (é dado protegido por lei). O que dá
-    // para fazer de graça é conferir se o número é válido, que é o que evita
-    // erro de digitação no cadastro.
-    const valido = validaCpf(cpf)
+    let valido = true
+    if (/^(\d)\1{10}$/.test(cpf)) {
+      valido = false
+    } else {
+      let s = 0
+      for (let i = 0; i < 9; i++) s += Number(cpf[i]) * (10 - i)
+      let d1 = (s * 10) % 11
+      if (d1 === 10) d1 = 0
+      if (d1 !== Number(cpf[9])) {
+        valido = false
+      } else {
+        s = 0
+        for (let i = 0; i < 10; i++) s += Number(cpf[i]) * (11 - i)
+        let d2 = (s * 10) % 11
+        if (d2 === 10) d2 = 0
+        if (d2 !== Number(cpf[10])) valido = false
+      }
+    }
+
     console.log('[LOOKUP-CPF]', JSON.stringify({ valido: valido }))
     return e.json(200, {
       ok: true,
@@ -227,14 +197,13 @@ routerAdd(
       valido: valido,
       nome: '',
       observacao: valido
-        ? 'CPF válido. Não existe consulta pública de nome por CPF — o nome vem do próprio cliente.'
-        : 'Este CPF não é válido (dígito verificador).',
+        ? 'CPF valido. Nao existe consulta publica de nome por CPF — vem do proprio cliente.'
+        : 'Este CPF nao e valido (digito verificador).',
     })
   },
   $apis.requireAuth(),
 )
 
-// GET /backend/v1/lookup/placa?placa=ABC1D23
 routerAdd(
   'GET',
   '/backend/v1/lookup/placa',
@@ -273,13 +242,10 @@ routerAdd(
         sem_provedor: true,
         placa: placa,
         aviso:
-          'Não existe consulta de placa gratuita. Preencha o veículo na mão ou cadastre um token em Configurações para puxar automaticamente.',
+          'Nao existe consulta de placa gratuita. Digite o veiculo na mao — ou cadastre um token em Configuracoes e o sistema puxa sozinho.',
       })
     }
 
-    // Falcon Data Hub (tem plano grátis sem cartão) — o formato aceito é
-    // {provedor}. Se o token for de outro serviço, o campo provedor em
-    // settings decide a URL.
     let url = ''
     if (provedor === 'apibrasil') {
       url = 'https://api.apibrasil.io/consulta/placas/' + placa
@@ -319,7 +285,7 @@ routerAdd(
       })
     } catch (err) {
       console.log('[LOOKUP-PLACA-ERR]', String(err).slice(0, 140))
-      return e.json(502, { ok: false, error: 'Não consegui falar com a consulta de placa.' })
+      return e.json(502, { ok: false, error: 'Nao consegui falar com a consulta de placa.' })
     }
   },
   $apis.requireAuth(),
