@@ -1,18 +1,17 @@
 // Rotas do módulo fiscal — o CRM monta, o worker assina e transmite
 //
-// POST /backend/v1/fiscal/enfileirar     -> põe uma OS na fila (reserva o número)
-// POST /backend/v1/fiscal/proximo        -> o WORKER pega o próximo trabalho
-// POST /backend/v1/fiscal/resultado      -> o WORKER devolve o que a SEFAZ respondeu
-// GET  /backend/v1/fiscal/serie          -> situação da numeração (para a tela)
-// POST /backend/v1/fiscal/definir-numeracao -> grava até onde a SOU.IS emitiu
+// POST /backend/v1/fiscal/definir-numeracao    -> até onde a SOU.IS emitiu
+// GET  /backend/v1/fiscal/serie                -> situação da numeração
+// POST /backend/v1/fiscal/enfileirar           -> põe uma OS na fila (reserva número)
+// POST /backend/v1/fiscal/proximo (worker)     -> pega o trabalho mais antigo
+// POST /backend/v1/fiscal/resultado (worker)   -> devolve autorizada/rejeitada
 //
 // REGRA DE NUMERAÇÃO (pedido dele 05/12): a ordem da nota não pode ser perdida,
 // "senão não emite mais". Então:
-//   • o número é RESERVADO no enfileiramento (e único por modelo/série — índice);
-//   • se a nota é REJEITADA, o número é liberado e o contador NÃO avança;
-//   • se é AUTORIZADA, o contador avança para número+1;
-//   • cabeçalho "buraco" bloqueia: se o próximo número já existir como autorizado
-//     ou processando, a rota recusa e explica.
+//   • o número é RESERVADO no enfileiramento (único por modelo/série);
+//   • REJEITADA devolve o número (o contador não avança) — sem buraco;
+//   • AUTORIZADA mantém o avanço;
+//   • número já em uso na fila bloqueia o enfileiramento seguinte.
 routerAdd(
   'POST',
   '/backend/v1/fiscal/definir-numeracao',
@@ -61,11 +60,13 @@ routerAdd(
       pendentes = $app.findRecordsByFilter(
         'fiscal_queue',
         'status = "pendente"',
-        '-created',
+        '-updated',
         1,
         0,
       ).length
-    } catch (_) {}
+    } catch (_) {
+      pendentes = 0
+    }
     return e.json(200, {
       ok: true,
       nfse: {
@@ -114,9 +115,9 @@ routerAdd(
     if (!st) return e.json(400, { ok: false, error: 'settings vazio' })
 
     const campoProx = tipo === 'nfse' ? 'fiscal_next_nfse' : 'fiscal_next_nfe'
-    const campoSérie = tipo === 'nfse' ? 'fiscal_nfse_serie' : 'fiscal_nfe_serie'
+    const campoSerie = tipo === 'nfse' ? 'fiscal_nfse_serie' : 'fiscal_nfe_serie'
     const numero = Number(st.get(campoProx) || 0)
-    const serie = String(st.getString(campoSérie) || '1')
+    const serie = String(st.getString(campoSerie) || '1')
 
     if (!numero) {
       return e.json(400, {
@@ -134,7 +135,7 @@ routerAdd(
       const existentes = $app.findRecordsByFilter(
         'fiscal_queue',
         'document_type = {:t} && series = {:s} && number = {:n} && status != "rejeitada"',
-        '-created',
+        '-updated',
         1,
         0,
         { t: tipo, s: serie, n: numero },
@@ -145,18 +146,18 @@ routerAdd(
           error:
             'O número ' +
             numero +
-            ' já está em uso na fila. A numeração não pode ter buraco nem repetição — confira a série antes.',
+            ' já está em uso na fila. A numeração não pode ter buraco nem repetição.',
           numero_em_uso: numero,
         })
       }
     } catch (_) {}
 
-    // Já existe nota viva desta OS deste tipo?
+    // Nota viva desta OS deste tipo?
     try {
       const vivas = $app.findRecordsByFilter(
         'fiscal_queue',
         'order = {:o} && document_type = {:t} && status != "rejeitada" && status != "cancelada"',
-        '-created',
+        '-updated',
         1,
         0,
         { o: orderId, t: tipo },
@@ -191,7 +192,6 @@ routerAdd(
     st.set(campoProx, numero + 1)
     $app.save(st)
 
-    // Guarda na OS para a tela mostrar.
     try {
       order.set('fiscal_document', tipo)
       order.set('fiscal_status', 'pendente_dados')
@@ -244,7 +244,7 @@ routerAdd(
 
     let fila = []
     try {
-      fila = $app.findRecordsByFilter('fiscal_queue', 'status = "pendente"', 'created', 5, 0)
+      fila = $app.findRecordsByFilter('fiscal_queue', 'status = "pendente"', '-updated', 5, 0)
     } catch (err) {
       return e.json(500, { ok: false, error: String(err) })
     }
@@ -310,13 +310,11 @@ routerAdd(
     if (req.error_message) rec.set('error_message', String(req.error_message).slice(0, 990))
     $app.save(rec)
 
-    // ---- NUMERAÇÃO ----
-    // Autorizada: o contador já está em número+1 (reservado no enfileiramento).
-    // Rejeitada: devolve o número, para não deixar buraco.
     const tipo = rec.getString('document_type')
     const numero = Number(rec.get('number') || 0)
     const campoProx = tipo === 'nfse' ? 'fiscal_next_nfse' : 'fiscal_next_nfe'
 
+    // REJEITADA devolve o número: o contador NÃO avança, sem buraco.
     if (status === 'rejeitada' && st) {
       const atual = Number(st.get(campoProx) || 0)
       if (atual === numero + 1) {
@@ -326,7 +324,6 @@ routerAdd(
       }
     }
 
-    // Atualiza a OS
     try {
       const oid = rec.getString('order')
       if (oid) {
