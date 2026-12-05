@@ -204,9 +204,13 @@ routerAdd(
       return e.json(500, { ok: false, error: 'Falha ao enfileirar: ' + String(err) })
     }
 
-    // Reserva o número: o próximo só sai depois deste.
-    st.set(campoProx, numero + 1)
-    $app.save(st)
+    // A numeracao nao tem contador solto: o maior numero usado e recalculado a
+    // cada enfileiramento a partir da propria fila. Aqui so guardamos, para
+    // consulta na tela, qual foi o ultimo numero entregue a fila.
+    try {
+      st.set(tipo === 'nfse' ? 'fiscal_next_nfse' : 'fiscal_next_nfe', numero + 1)
+      $app.save(st)
+    } catch (_) {}
 
     try {
       order.set('fiscal_document', tipo)
