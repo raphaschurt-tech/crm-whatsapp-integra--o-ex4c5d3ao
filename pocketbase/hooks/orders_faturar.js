@@ -4,23 +4,17 @@
 //   "pode reservar peça com estoque 0, mas não pode efetivar a venda com
 //    estoque negativo; para efetivar a venda tem que ter quantidade disponível."
 //
-// Ou seja:
-//   • RESERVAR (abrir a OS)  -> pode, mesmo com estoque 0. A OS abre e avisa.
-//     É assim que ele trabalha: combina a peça, pede ao fornecedor, e a OS
-//     fica esperando. Nada aqui impede.
-//   • FATURAR (efetivar a venda) -> SÓ com estoque disponível para TODAS as
-//     linhas de produto. Se faltar 1 unidade, a venda não fecha e ele recebe
-//     o nome do produto que falta — nunca uma mensagem genérica.
+//   • RESERVAR (abrir a OS)  -> pode, mesmo com estoque 0.
+//   • FATURAR (efetivar)     -> SÓ com estoque disponível em TODAS as linhas de
+//     produto. Se faltar 1 unidade, a venda não fecha e a resposta diz qual
+//     peça falta — nunca mensagem genérica.
 //
-// ESTOQUE NUNCA FICA NEGATIVO: na baixa usamos Math.max(0, ...), e a conferência
-// é feita antes em transação, relendo os saldos.
+// Estoque nunca fica negativo: a baixa usa Math.max(0, ...) e a conferência é
+// feita antes, em transação, relendo os saldos.
 //
-// O que o faturar faz, na ordem:
-//   1. confere estoque disponível de cada produto (aborta se faltar)
-//   2. grava movimento `baixa` e diminui stock_quantity
-//   3. libera a reserva daquele item (a peça saiu, não está mais "reservada")
-//   4. marca commercial_status = 'faturado'
-//   5. registra forma de pagamento e parcelas (pode ter mudado na retirada)
+// Pedido de 05/12 (voz): faturar escolhendo a FORMA DE PAGAMENTO e NOTA/SEM NOTA
+// na própria tela. É a última chance de trocar, porque o cliente muda de ideia
+// na hora de retirar.
 routerAdd(
   'POST',
   '/backend/v1/orders/faturar',
@@ -57,6 +51,20 @@ routerAdd(
       })
     }
 
+    // Pagamento e documento podem vir na hora do faturamento.
+    const novoPagamento = String(req.payment_method || '').trim()
+    const novasParcelas = Number(req.installments || 0)
+    const novoDocumento = String(req.invoice_mode || '').trim()
+
+    // Sem forma de pagamento, não fatura. Ele pediu explicitamente que avisasse.
+    if (!novoPagamento && !String(order.getString('payment_method') || '').trim()) {
+      return e.json(400, {
+        success: false,
+        error: 'Escolha a forma de pagamento antes de faturar.',
+        precisa_pagamento: true,
+      })
+    }
+
     let items = []
     try {
       items = $app.findRecordsByFilter('order_items', 'order_id = {:oid}', 'created', 500, 0, {
@@ -66,14 +74,7 @@ routerAdd(
       return e.json(400, { success: false, error: 'Falha ao ler os itens: ' + String(itErr) })
     }
 
-    // forma de pagamento: pode ser trocada agora (ele disse que o cliente muda
-    // de ideia na hora de retirar)
-    const novoPagamento = String(req.payment_method || '').trim()
-    const novasParcelas = Number(req.installments || 0)
-
-    // ---------------------------------------------------------------
     // 1. CONFERÊNCIA DE ESTOQUE (antes de qualquer gravação)
-    // ---------------------------------------------------------------
     const faltando = []
     for (let i = 0; i < items.length; i++) {
       const it = items[i]
@@ -94,7 +95,6 @@ routerAdd(
           nome: it.getString('name') || '',
           pedido: qtd,
           disponivel: 0,
-          motivo: 'produto não encontrado',
         })
         continue
       }
@@ -102,7 +102,6 @@ routerAdd(
       const estoque = Number(prod.get('stock_quantity') || 0)
       const reservado = Number(prod.get('reserved_quantity') || 0)
       const reservadoNoItem = Number(it.get('quantity_reserved') || 0)
-      // o disponível para ESTA venda = estoque - (reservas de OUTRAS OS)
       const reservadoPorOutros = Math.max(0, reservado - reservadoNoItem)
       const disponivel = Math.max(0, estoque - reservadoPorOutros)
 
@@ -112,7 +111,6 @@ routerAdd(
           nome: prod.getString('name') || it.getString('name') || '',
           pedido: qtd,
           disponivel: disponivel,
-          motivo: 'estoque insuficiente',
         })
       }
     }
@@ -142,9 +140,7 @@ routerAdd(
       })
     }
 
-    // ---------------------------------------------------------------
-    // 2..5 em transação
-    // ---------------------------------------------------------------
+    // 2. BAIXA + HISTÓRICO + STATUS, em transação
     const codigoOs = order.getString('code') || ''
     try {
       $app.runInTransaction((txApp) => {
@@ -165,15 +161,11 @@ routerAdd(
           const reservado = Number(prod.get('reserved_quantity') || 0)
           const reservadoNoItem = Number(it.get('quantity_reserved') || 0)
 
-          // baixa do estoque — NUNCA negativo
           const novoEstoque = Math.max(0, estoque - qtd)
           prod.set('stock_quantity', novoEstoque)
-          // esta OS solta a própria reserva (a peça virou venda)
-          const novaReserva = Math.max(0, reservado - reservadoNoItem)
-          prod.set('reserved_quantity', novaReserva)
+          prod.set('reserved_quantity', Math.max(0, reservado - reservadoNoItem))
           txApp.save(prod)
 
-          // histórico: baixa
           try {
             const smCol = txApp.findCollectionByNameOrId('stock_movements')
             const mov = new Record(smCol)
@@ -191,7 +183,6 @@ routerAdd(
             console.log('[ORDERS-FATURAR-MOV-ERR]', String(eMov).slice(0, 140))
           }
 
-          // a reserva deste item foi consumida
           it.set('quantity_reserved', 0)
           it.set('quantity_fulfilled', qtd)
           txApp.save(it)
@@ -200,6 +191,9 @@ routerAdd(
         osTx.set('commercial_status', 'faturado')
         if (novoPagamento) osTx.set('payment_method', novoPagamento)
         if (novasParcelas > 0) osTx.set('installments', novasParcelas)
+        if (novoDocumento === 'nota' || novoDocumento === 'sem_nota') {
+          osTx.set('invoice_mode', novoDocumento)
+        }
         txApp.save(osTx)
         order = osTx
       })

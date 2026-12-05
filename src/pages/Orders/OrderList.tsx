@@ -22,6 +22,7 @@ import { formatCurrency } from '@/lib/whatsapp'
 import { useRealtime } from '@/hooks/use-realtime'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import {
   Select,
@@ -67,6 +68,15 @@ export default function OrderList() {
     { sku: string; nome: string; pedido: number; disponivel: number }[] | null
   >(null)
 
+  // MODAL DE FATURAR (pedido 05/12): faturar direto na lista, sem abrir a OS.
+  // Escolhe forma de pagamento e nota/sem nota, e só fatura com pagamento.
+  const [faturarModal, setFaturarModal] = useState(false)
+  const [faturarOrder, setFaturarOrder] = useState<Order | null>(null)
+  const [faturarPagamento, setFaturarPagamento] = useState('')
+  const [faturarParcelas, setFaturarParcelas] = useState<number>(0)
+  const [faturarNota, setFaturarNota] = useState<'nota' | 'sem_nota' | ''>('')
+  const [faturarErro, setFaturarErro] = useState<string | null>(null)
+
   const loadData = async () => {
     setLoading(true)
     setLoadError(null)
@@ -98,19 +108,47 @@ export default function OrderList() {
       setOrderItems(items)
     } catch (err: any) {
       console.error('Erro ao carregar itens do pedido:', err)
-      toast({
-        title: 'Erro ao carregar itens do pedido',
-        variant: 'destructive',
-      })
+      toast({ title: 'Erro ao carregar itens do pedido', variant: 'destructive' })
       setOrderItems([])
     } finally {
       setLoadingItems(false)
     }
   }
 
-  const handleFaturar = async (order: Order) => {
+  // Abre o modal de faturamento já preenchido com o que veio do orçamento.
+  const abrirFaturar = (order: Order) => {
+    setFaturarOrder(order)
+    setFaturarPagamento(order.payment_method || '')
+    setFaturarParcelas(Number(order.installments) || 0)
+    setFaturarNota(
+      order.invoice_mode === 'nota' || order.invoice_mode === 'sem_nota' ? order.invoice_mode : '',
+    )
+    setFaturarErro(null)
+    setFaltaEstoque(null)
+    setFaturarModal(true)
+  }
+
+  const confirmarFaturar = async () => {
+    if (!faturarOrder) return
+    // Sem forma de pagamento, não fatura: avisa em vez de fechar às cegas.
+    if (!faturarPagamento) {
+      setFaturarErro('Escolha a forma de pagamento antes de faturar.')
+      return
+    }
+    await handleFaturar(faturarOrder, {
+      payment_method: faturarPagamento,
+      installments: faturarParcelas,
+      invoice_mode: faturarNota || undefined,
+    })
+  }
+
+  const handleFaturar = async (
+    order: Order,
+    extra?: { payment_method?: string; installments?: number; invoice_mode?: string },
+  ) => {
     setFaturando(true)
     setFaltaEstoque(null)
+    setFaturarErro(null)
     try {
       const res = await pb.send<{
         success: boolean
@@ -123,8 +161,12 @@ export default function OrderList() {
         method: 'POST',
         body: {
           order_id: order.id,
-          payment_method: order.payment_method || undefined,
-          installments: order.installments || undefined,
+          payment_method: (extra && extra.payment_method) || order.payment_method || undefined,
+          installments:
+            extra && extra.installments !== undefined
+              ? extra.installments
+              : order.installments || undefined,
+          invoice_mode: (extra && extra.invoice_mode) || order.invoice_mode || undefined,
         },
       })
       if (res.success) {
@@ -133,9 +175,12 @@ export default function OrderList() {
           description: res.message || 'Estoque baixado.',
         })
         setDetailModalOpen(false)
+        setFaturarModal(false)
+        setFaturarOrder(null)
         await loadData()
       } else {
         setFaltaEstoque(res.faltando || [])
+        setFaturarErro(res.error || 'Falta estoque disponível.')
         toast({
           title: 'Não deu para faturar',
           description: res.error || 'Falta estoque.',
@@ -147,6 +192,7 @@ export default function OrderList() {
       if (Array.isArray(dados?.faltando)) {
         setFaltaEstoque(dados.faltando)
       }
+      setFaturarErro((dados && dados.error) || err?.message || 'Não deu para faturar.')
       toast({
         title: 'Não deu para faturar',
         description:
@@ -191,408 +237,295 @@ export default function OrderList() {
     }
   }
 
-  const filteredOrders = orders.filter((o) => {
-    const term = search.toLowerCase()
-    const matchSearch =
-      o.code.toLowerCase().includes(term) ||
-      (o.client_name || '').toLowerCase().includes(term) ||
-      (o.expand?.responsible?.name || '').toLowerCase().includes(term)
-    const matchCommercial = commercialFilter === 'todos' || o.commercial_status === commercialFilter
-    const matchFinancial = financialFilter === 'todos' || o.financial_status === financialFilter
-    return matchSearch && matchCommercial && matchFinancial
+  const filteredOrders = orders.filter((order) => {
+    const term = search.trim().toLowerCase()
+    const matchesSearch =
+      !term ||
+      order.code?.toLowerCase().includes(term) ||
+      order.client_name?.toLowerCase().includes(term) ||
+      order.expand?.responsible?.name?.toLowerCase().includes(term)
+
+    const matchesCommercial =
+      commercialFilter === 'todos' || order.commercial_status === commercialFilter
+    const matchesFinancial =
+      financialFilter === 'todos' || order.financial_status === financialFilter
+
+    return matchesSearch && matchesCommercial && matchesFinancial
   })
 
-  const getCommercialBadge = (status: OrderCommercialStatus) => {
-    if (status === 'cancelado') {
+  const getFinancialBadge = (status: OrderFinancialStatus) => {
+    if (status === 'pago')
       return (
-        <Badge variant="outline" className="bg-rose-50 text-rose-700 border-rose-200 font-semibold">
-          <XCircle className="h-3 w-3 mr-1 text-rose-600" /> Cancelado
+        <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 font-semibold">
+          <CheckCircle2 className="h-3 w-3 mr-1" /> Pago
         </Badge>
       )
-    }
     return (
-      <Badge
-        variant="outline"
-        className="bg-emerald-50 text-emerald-700 border-emerald-200 font-semibold"
-      >
-        <CheckCircle2 className="h-3 w-3 mr-1 text-emerald-600" /> Aberto
+      <Badge className="bg-amber-100 text-amber-800 border-amber-300 font-semibold">
+        <Clock className="h-3 w-3 mr-1" /> Pendente
       </Badge>
     )
   }
 
-  const getFinancialBadge = (status: OrderFinancialStatus) => {
-    if (status === 'pago') {
+  const getCommercialBadge = (status: OrderCommercialStatus) => {
+    if (status === 'cancelado')
       return (
-        <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">
-          Pago
+        <Badge className="bg-rose-100 text-rose-800 border-rose-300 font-semibold">
+          <XCircle className="h-3 w-3 mr-1" /> Cancelado
         </Badge>
       )
-    }
+    if (status === 'faturado' || status === 'entregue')
+      return (
+        <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 font-semibold">
+          <CheckCircle2 className="h-3 w-3 mr-1" /> Faturado
+        </Badge>
+      )
+    if (status === 'pronto')
+      return (
+        <Badge className="bg-blue-100 text-blue-800 border-blue-300 font-semibold">
+          <CheckCircle2 className="h-3 w-3 mr-1" /> Pronto
+        </Badge>
+      )
+    if (status === 'em_andamento')
+      return (
+        <Badge className="bg-violet-100 text-violet-800 border-violet-300 font-semibold">
+          <Clock className="h-3 w-3 mr-1" /> Em andamento
+        </Badge>
+      )
     return (
-      <Badge
-        variant="outline"
-        className="bg-amber-50 text-amber-800 border-amber-300 font-semibold text-[11px]"
-      >
-        Pendente
+      <Badge className="bg-slate-100 text-slate-700 border-slate-300 font-semibold">
+        <ShoppingBag className="h-3 w-3 mr-1" /> Aberto
       </Badge>
     )
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="p-6 max-w-[1600px] mx-auto space-y-4">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold text-slate-900">Pedidos</h1>
-            <Badge variant="secondary" className="font-semibold text-slate-700">
-              PCP & Vendas
-            </Badge>
-          </div>
+          <h1 className="text-2xl font-bold text-slate-900">Ordens de Serviço</h1>
           <p className="text-sm text-slate-500">
-            Gerencie os pedidos gerados a partir de orçamentos e suas reservas de estoque
+            OS abertas pelo orçamento aprovado. Reservar pode com estoque zero; faturar só com
+            quantidade disponível.
           </p>
         </div>
-        <Button
-          onClick={() => navigate('/orcamentos')}
-          variant="outline"
-          className="text-xs font-semibold"
-        >
-          <ShoppingBag className="mr-1.5 h-4 w-4 text-slate-600" /> Ver Orçamentos para Converter
-        </Button>
+        <div className="flex gap-2">
+          <Button onClick={() => loadData()} variant="outline" size="sm">
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Atualizar
+          </Button>
+          <Button onClick={() => navigate('/orcamentos')} variant="outline" size="sm">
+            Ver Orçamentos
+          </Button>
+        </div>
       </div>
 
-      <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row gap-3 items-center justify-between">
-        <div className="relative w-full sm:w-80">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+      <div className="flex flex-wrap gap-3 items-center bg-white border border-slate-200 rounded-xl p-3">
+        <div className="relative flex-1 min-w-[280px]">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
             placeholder="Buscar por código, cliente ou responsável..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 text-xs"
+            className="pl-9"
           />
         </div>
-
-        <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-          <Select value={commercialFilter} onValueChange={setCommercialFilter}>
-            <SelectTrigger className="w-full sm:w-40 text-xs">
-              <SelectValue placeholder="Status Comercial" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="todos" className="text-xs">
-                Todos Comerciais
-              </SelectItem>
-              <SelectItem value="aberto" className="text-xs">
-                Aberto
-              </SelectItem>
-              <SelectItem value="cancelado" className="text-xs">
-                Cancelado
-              </SelectItem>
-            </SelectContent>
-          </Select>
-
-          <Select value={financialFilter} onValueChange={setFinancialFilter}>
-            <SelectTrigger className="w-full sm:w-40 text-xs">
-              <SelectValue placeholder="Status Financeiro" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="todos" className="text-xs">
-                Todos Financeiros
-              </SelectItem>
-              <SelectItem value="pendente" className="text-xs">
-                Pendente
-              </SelectItem>
-              <SelectItem value="pago" className="text-xs">
-                Pago
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        <Select value={commercialFilter} onValueChange={setCommercialFilter}>
+          <SelectTrigger className="w-[190px]">
+            <SelectValue placeholder="Comercial" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="todos">Todos Comerciais</SelectItem>
+            <SelectItem value="aberto">Aberto</SelectItem>
+            <SelectItem value="em_andamento">Em andamento</SelectItem>
+            <SelectItem value="pronto">Pronto</SelectItem>
+            <SelectItem value="faturado">Faturado</SelectItem>
+            <SelectItem value="entregue">Entregue</SelectItem>
+            <SelectItem value="cancelado">Cancelado</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={financialFilter} onValueChange={setFinancialFilter}>
+          <SelectTrigger className="w-[190px]">
+            <SelectValue placeholder="Financeiro" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="todos">Todos Financeiros</SelectItem>
+            <SelectItem value="pendente">Pendente</SelectItem>
+            <SelectItem value="pago">Pago</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
       {loading ? (
-        <div className="p-8 text-center text-slate-500 flex flex-col items-center justify-center gap-3">
-          <RefreshCw className="h-6 w-6 animate-spin text-blue-600" />
-          <p className="text-sm">Carregando pedidos...</p>
-        </div>
+        <div className="p-10 text-center text-slate-500">Carregando...</div>
       ) : loadError ? (
-        <div className="bg-white p-8 rounded-xl border border-red-200 text-center space-y-3">
-          <AlertTriangle className="h-8 w-8 text-amber-500 mx-auto" />
-          <p className="text-slate-700 font-medium">Não foi possível carregar os pedidos.</p>
-          <p className="text-xs text-slate-500">{loadError}</p>
+        <div className="p-10 text-center space-y-2">
+          <AlertTriangle className="h-8 w-8 text-rose-500 mx-auto" />
+          <p className="text-sm text-rose-700">{loadError}</p>
           <Button onClick={() => loadData()} variant="outline" size="sm">
-            <RefreshCw className="mr-1.5 h-4 w-4" /> Tentar novamente
+            Tentar novamente
           </Button>
         </div>
       ) : filteredOrders.length === 0 ? (
-        <div className="bg-white p-8 rounded-xl border text-center space-y-3">
-          <ShoppingBag className="h-10 w-10 text-slate-400 mx-auto" />
-          <p className="text-slate-600 font-medium">Nenhum pedido encontrado.</p>
-          <p className="text-xs text-slate-400">
-            Abra um orçamento aprovado ou pago e clique em "Converter em Pedido" para criar um.
-          </p>
-          <Button onClick={() => navigate('/orcamentos')} variant="outline" size="sm">
-            Ir para Orçamentos
-          </Button>
+        <div className="p-12 text-center space-y-2 bg-white border border-slate-200 rounded-xl">
+          <ShoppingBag className="h-10 w-10 text-slate-300 mx-auto" />
+          <p className="text-slate-700 font-medium">Nenhuma OS encontrada</p>
+          <p className="text-sm text-slate-500">Aprove um orçamento para abrir a primeira OS.</p>
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 text-xs uppercase font-semibold text-slate-500 border-b border-slate-200">
-                  <th className="p-3.5">Código</th>
-                  <th className="p-3.5">Cliente</th>
-                  <th className="p-3.5">Prazo Prometido</th>
-                  <th className="p-3.5">Responsável</th>
-                  <th className="p-3.5">Total</th>
-                  <th className="p-3.5">Financeiro</th>
-                  <th className="p-3.5">Comercial</th>
-                  <th className="p-3.5 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredOrders.map((order) => (
-                  <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="p-3.5 font-bold font-mono text-blue-700">{order.code}</td>
-                    <td className="p-3.5 font-semibold text-slate-800">{order.client_name}</td>
-                    <td className="p-3.5 text-xs text-slate-600">
-                      {order.promised_delivery_date ? (
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                          {new Date(order.promised_delivery_date).toLocaleDateString('pt-BR')}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 italic">Não informado</span>
-                      )}
-                    </td>
-                    <td className="p-3.5 text-xs text-slate-600">
-                      {order.expand?.responsible?.name || (
-                        <span className="text-slate-400 italic">Não atribuído</span>
-                      )}
-                    </td>
-                    <td className="p-3.5 font-bold text-slate-900">
-                      {formatCurrency(order.total || 0)}
-                    </td>
-                    <td className="p-3.5">{getFinancialBadge(order.financial_status)}</td>
-                    <td className="p-3.5">{getCommercialBadge(order.commercial_status)}</td>
-                    <td className="p-3.5 text-right space-x-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openOrderDetail(order)}
-                        className="text-xs h-8"
-                      >
-                        <Eye className="h-3.5 w-3.5 mr-1" /> Detalhes
-                      </Button>
-                      {order.commercial_status !== 'cancelado' && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setOrderToCancel(order)}
-                          className="text-xs h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
-                          title="Cancelar pedido e liberar reservas"
-                        >
-                          <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="md:hidden divide-y divide-slate-100">
-            {filteredOrders.map((order) => (
-              <div key={order.id} className="p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold font-mono text-blue-700 text-sm">{order.code}</span>
-                  <div className="flex gap-1.5 items-center">
-                    {getFinancialBadge(order.financial_status)}
-                    {getCommercialBadge(order.commercial_status)}
-                  </div>
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">{order.client_name}</p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Prazo:{' '}
-                    {order.promised_delivery_date
-                      ? new Date(order.promised_delivery_date).toLocaleDateString('pt-BR')
-                      : 'Não informado'}
-                  </p>
-                  {order.expand?.responsible?.name && (
-                    <p className="text-xs text-slate-500">Resp: {order.expand.responsible.name}</p>
-                  )}
-                </div>
-                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                  <span className="text-base font-bold text-slate-900">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 border-b border-slate-200">
+              <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+                <th className="p-3.5 font-semibold">Código</th>
+                <th className="p-3.5 font-semibold">Cliente</th>
+                <th className="p-3.5 font-semibold">Prazo</th>
+                <th className="p-3.5 font-semibold">Responsável</th>
+                <th className="p-3.5 font-semibold">Total</th>
+                <th className="p-3.5 font-semibold">Financeiro</th>
+                <th className="p-3.5 font-semibold">Comercial</th>
+                <th className="p-3.5 font-semibold text-right">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredOrders.map((order) => (
+                <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
+                  <td className="p-3.5 font-bold font-mono text-blue-700">{order.code}</td>
+                  <td className="p-3.5 font-semibold text-slate-800">{order.client_name}</td>
+                  <td className="p-3.5 text-xs text-slate-600">
+                    {order.promised_delivery_date ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                        {new Date(order.promised_delivery_date).toLocaleDateString('pt-BR')}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400 italic">Não informado</span>
+                    )}
+                  </td>
+                  <td className="p-3.5 text-xs text-slate-600">
+                    {order.expand?.responsible?.name || (
+                      <span className="text-slate-400 italic">Não atribuído</span>
+                    )}
+                  </td>
+                  <td className="p-3.5 font-bold text-slate-900">
                     {formatCurrency(order.total || 0)}
-                  </span>
-                  <div className="flex gap-1">
+                  </td>
+                  <td className="p-3.5">{getFinancialBadge(order.financial_status)}</td>
+                  <td className="p-3.5">{getCommercialBadge(order.commercial_status)}</td>
+                  <td className="p-3.5 text-right space-x-1 whitespace-nowrap">
                     <Button
+                      variant="ghost"
                       size="sm"
-                      variant="outline"
                       onClick={() => openOrderDetail(order)}
                       className="text-xs h-8"
                     >
                       <Eye className="h-3.5 w-3.5 mr-1" /> Detalhes
                     </Button>
+                    {/* FATURAR direto na lista (pedido 05/12): sem abrir a OS. */}
+                    {order.commercial_status !== 'cancelado' &&
+                      order.commercial_status !== 'faturado' &&
+                      order.commercial_status !== 'entregue' && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => abrirFaturar(order)}
+                          className="text-xs h-8 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 font-semibold"
+                          title="Faturar esta OS agora"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Faturar
+                        </Button>
+                      )}
                     {order.commercial_status !== 'cancelado' && (
                       <Button
-                        size="sm"
                         variant="ghost"
+                        size="sm"
                         onClick={() => setOrderToCancel(order)}
-                        className="text-xs h-8 text-rose-600 hover:bg-rose-50"
+                        className="text-xs h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                        title="Cancelar pedido e liberar reservas"
                       >
-                        <Ban className="h-3.5 w-3.5" />
+                        <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar
                       </Button>
                     )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 
-      {/* Modal de Detalhes do Pedido com Itens e Reservas */}
+      {/* ================= MODAL DE DETALHES ================= */}
       <Dialog open={detailModalOpen} onOpenChange={setDetailModalOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="flex items-center justify-between gap-2 text-slate-900">
-              <div className="flex items-center gap-2">
-                <ShoppingBag className="h-5 w-5 text-blue-600" />
-                <span>Pedido {selectedOrder?.code}</span>
-              </div>
-              {selectedOrder && (
-                <div className="flex items-center gap-2">
-                  {getFinancialBadge(selectedOrder.financial_status)}
-                  {getCommercialBadge(selectedOrder.commercial_status)}
-                </div>
-              )}
+            <DialogTitle className="flex items-center gap-2">
+              <ShoppingBag className="h-5 w-5 text-emerald-600" />
+              {selectedOrder?.code}
             </DialogTitle>
             <DialogDescription>
-              Snapshot congelado dos itens, preços e status de reserva em estoque.
+              {selectedOrder?.client_name}
+              {selectedOrder?.vehicle ? ` — ${selectedOrder.vehicle}` : ''}
             </DialogDescription>
           </DialogHeader>
 
           {selectedOrder && (
-            <div className="space-y-4 py-2 text-xs">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-200">
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">
-                    Cliente
-                  </span>
-                  <span className="font-semibold text-slate-800">{selectedOrder.client_name}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">
-                    Prazo Prometido
-                  </span>
-                  <span className="font-semibold text-slate-800">
-                    {selectedOrder.promised_delivery_date
-                      ? new Date(selectedOrder.promised_delivery_date).toLocaleDateString('pt-BR')
-                      : 'Não definido'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">
-                    Responsável
-                  </span>
-                  <span className="font-semibold text-slate-800">
-                    {selectedOrder.expand?.responsible?.name || 'Não informado'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">
-                    Orçamento Origem
-                  </span>
-                  <Link
-                    to={`/orcamentos/${selectedOrder.quote_id}`}
-                    className="inline-flex items-center gap-1 text-blue-600 hover:underline font-semibold"
-                  >
-                    Ver Orçamento <ExternalLink className="h-3 w-3" />
-                  </Link>
-                </div>
-              </div>
-
-              <div>
-                <h4 className="font-bold text-slate-800 text-sm mb-2">
-                  Itens do Pedido & Reservas
-                </h4>
-                {loadingItems ? (
-                  <div className="p-4 text-center text-slate-500 flex items-center justify-center gap-2">
-                    <RefreshCw className="h-4 w-4 animate-spin text-blue-600" />
-                    Carregando itens...
-                  </div>
-                ) : orderItems.length === 0 ? (
-                  <p className="text-slate-500 italic p-3 text-center">Nenhum item cadastrado.</p>
-                ) : (
-                  <div className="border border-slate-200 rounded-lg overflow-hidden">
-                    <table className="w-full text-left">
-                      <thead>
-                        <tr className="bg-slate-100 text-[11px] font-semibold text-slate-600 border-b border-slate-200">
-                          <th className="p-2.5">Item / SKU</th>
-                          <th className="p-2.5 text-center">Qtd Pedida</th>
-                          <th className="p-2.5 text-center">Qtd Reservada</th>
-                          <th className="p-2.5 text-right">Preço Unit.</th>
-                          <th className="p-2.5 text-right">Total</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {orderItems.map((it) => (
-                          <tr key={it.id} className="hover:bg-slate-50/60">
-                            <td className="p-2.5">
-                              <p className="font-semibold text-slate-800">{it.name}</p>
-                              {it.sku && (
-                                <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-1 py-0.2 rounded">
-                                  {it.sku}
-                                </span>
-                              )}
-                            </td>
-                            <td className="p-2.5 text-center font-bold text-slate-700">
-                              {it.quantity_ordered}
-                            </td>
-                            <td className="p-2.5 text-center">
-                              {it.quantity_reserved >= it.quantity_ordered ? (
-                                <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-bold">
-                                  {it.quantity_reserved} un. (Total)
-                                </Badge>
-                              ) : it.quantity_reserved > 0 ? (
-                                <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-bold">
-                                  {it.quantity_reserved} de {it.quantity_ordered} un. (Parcial)
-                                </Badge>
-                              ) : (
-                                <Badge className="bg-rose-100 text-rose-800 border-rose-300 text-[10px] font-bold">
-                                  0 un. (Sem reserva)
-                                </Badge>
-                              )}
-                            </td>
-                            <td className="p-2.5 text-right text-slate-600">
-                              {formatCurrency(it.unit_price)}
-                            </td>
-                            <td className="p-2.5 text-right font-bold text-slate-900">
-                              {formatCurrency(it.line_total)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2 text-xs">
+                {getFinancialBadge(selectedOrder.financial_status)}
+                {getCommercialBadge(selectedOrder.commercial_status)}
+                {selectedOrder.invoice_mode && (
+                  <Badge className="bg-slate-100 text-slate-700 border-slate-300">
+                    {selectedOrder.invoice_mode === 'nota' ? 'Com nota' : 'Sem nota'}
+                  </Badge>
+                )}
+                {selectedOrder.payment_method && (
+                  <Badge className="bg-slate-100 text-slate-700 border-slate-300">
+                    {selectedOrder.payment_method}
+                    {selectedOrder.installments ? ` ${selectedOrder.installments}x` : ''}
+                  </Badge>
                 )}
               </div>
 
-              <div className="flex justify-between items-center pt-2 border-t border-slate-200">
-                <span className="text-sm font-semibold text-slate-700">Valor Total do Pedido:</span>
-                <span className="text-lg font-bold text-emerald-600">
-                  {formatCurrency(selectedOrder.total)}
-                </span>
-              </div>
+              {loadingItems ? (
+                <p className="text-sm text-slate-500">Carregando itens...</p>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="p-2.5 text-left">Item</th>
+                      <th className="p-2.5 text-center">Qtd</th>
+                      <th className="p-2.5 text-center">Reservado</th>
+                      <th className="p-2.5 text-right">Valor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {orderItems.map((it) => (
+                      <tr key={it.id}>
+                        <td className="p-2.5">
+                          <span className="font-mono text-xs text-slate-500">
+                            {it.sku || (it.item_type === 'servico' ? 'SERVIÇO' : '—')}
+                          </span>
+                          <div className="text-slate-800">{it.name}</div>
+                        </td>
+                        <td className="p-2.5 text-center">{it.quantity_ordered}</td>
+                        <td className="p-2.5 text-center">{it.quantity_reserved}</td>
+                        <td className="p-2.5 text-right">{formatCurrency(it.line_total || 0)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {selectedOrder.notes && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-sm text-slate-700">
+                  <p className="text-xs uppercase text-slate-400 mb-1">Observação</p>
+                  {selectedOrder.notes}
+                </div>
+              )}
             </div>
           )}
 
           {faltaEstoque && faltaEstoque.length > 0 && (
-            <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900 mb-2">
+            <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
               <p className="font-semibold mb-1">Não dá para faturar: falta estoque.</p>
               <ul className="list-disc pl-5 space-y-0.5">
                 {faltaEstoque.map((f, i) => (
@@ -602,13 +535,10 @@ export default function OrderList() {
                   </li>
                 ))}
               </ul>
-              <p className="mt-1 text-xs text-rose-700">
-                Dá para reservar sem estoque, mas a venda só efetiva com quantidade disponível.
-              </p>
             </div>
           )}
 
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter className="gap-2 flex-wrap">
             {selectedOrder && selectedOrder.commercial_status !== 'cancelado' && (
               <Button
                 type="button"
@@ -617,31 +547,27 @@ export default function OrderList() {
                 onClick={() => setOrderToCancel(selectedOrder)}
                 className="mr-auto text-xs"
               >
-                <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar Pedido
+                <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar OS
               </Button>
             )}
 
             {selectedOrder && (
               <Button
                 type="button"
-                variant="default"
+                variant="outline"
                 size="sm"
                 onClick={() =>
                   printOrderPdf({
                     order: selectedOrder,
                     items: orderItems,
-                    customer: (selectedOrder as any).expand?.customer_id || null,
                   })
                 }
-                className="bg-emerald-600 hover:bg-emerald-700 text-xs"
+                className="text-xs"
               >
-                Imprimir OS (via producao)
+                Imprimir OS (via produção)
               </Button>
             )}
 
-            {/* FATURAR: efetiva a venda, baixa o estoque e libera a reserva.
-                Só funciona com quantidade disponível — se faltar, a lista
-                aparece logo abaixo. */}
             {selectedOrder &&
               selectedOrder.commercial_status !== 'cancelado' &&
               selectedOrder.commercial_status !== 'faturado' &&
@@ -650,10 +576,13 @@ export default function OrderList() {
                   type="button"
                   size="sm"
                   disabled={faturando}
-                  onClick={() => handleFaturar(selectedOrder)}
-                  className="bg-emerald-700 hover:bg-emerald-800 text-xs"
+                  onClick={() => {
+                    setDetailModalOpen(false)
+                    abrirFaturar(selectedOrder)
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-xs"
                 >
-                  {faturando ? 'Faturando...' : 'Faturar (efetivar venda)'}
+                  {faturando ? 'Faturando...' : 'Faturar'}
                 </Button>
               )}
 
@@ -669,32 +598,137 @@ export default function OrderList() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal de Confirmação de Cancelamento de Pedido */}
-      <Dialog
-        open={Boolean(orderToCancel)}
-        onOpenChange={(open) => !open && setOrderToCancel(null)}
-      >
+      {/* ================= MODAL DE FATURAR =================
+          Pedido 05/12: faturar direto na lista, escolhendo a forma de pagamento
+          e se é com nota ou sem nota. Sem forma de pagamento, não fatura. */}
+      <Dialog open={faturarModal} onOpenChange={setFaturarModal}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Faturar {faturarOrder?.code || 'OS'}</DialogTitle>
+            <DialogDescription>
+              {faturarOrder?.client_name} — é aqui que a venda fecha: o estoque baixa e a OS vira
+              faturada. A forma de pagamento pode ser trocada agora.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-1">
+            <div className="space-y-1.5">
+              <Label className="text-sm font-semibold">Forma de pagamento *</Label>
+              <Select
+                value={faturarPagamento || 'nao_informado'}
+                onValueChange={(v) => {
+                  setFaturarPagamento(v === 'nao_informado' ? '' : v)
+                  if (v !== 'credito_parcelado') setFaturarParcelas(0)
+                  setFaturarErro(null)
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Escolher..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="nao_informado">Escolher...</SelectItem>
+                  <SelectItem value="pix">Pix</SelectItem>
+                  <SelectItem value="dinheiro">Dinheiro</SelectItem>
+                  <SelectItem value="debito">Cartão de débito</SelectItem>
+                  <SelectItem value="credito">Cartão de crédito</SelectItem>
+                  <SelectItem value="credito_parcelado">Crédito parcelado</SelectItem>
+                  <SelectItem value="boleto">Boleto</SelectItem>
+                  <SelectItem value="transferencia">Transferência</SelectItem>
+                  <SelectItem value="outros">Outros</SelectItem>
+                </SelectContent>
+              </Select>
+              {faturarPagamento === 'credito_parcelado' && (
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-sm text-slate-600">Parcelas:</span>
+                  <Input
+                    type="number"
+                    min={2}
+                    max={4}
+                    value={faturarParcelas || ''}
+                    onChange={(e) => setFaturarParcelas(parseInt(e.target.value, 10) || 0)}
+                    className="w-20"
+                  />
+                  <span className="text-xs text-slate-500">até 4x sem juros</span>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-sm font-semibold">Documento fiscal</Label>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant={faturarNota === 'sem_nota' ? 'default' : 'outline'}
+                  onClick={() => setFaturarNota('sem_nota')}
+                  className="flex-1"
+                >
+                  Sem nota
+                </Button>
+                <Button
+                  type="button"
+                  variant={faturarNota === 'nota' ? 'default' : 'outline'}
+                  onClick={() => setFaturarNota('nota')}
+                  className="flex-1"
+                >
+                  Com nota
+                </Button>
+              </div>
+              <p className="text-xs text-slate-500">
+                Vem marcado do orçamento. Sem nota ainda gera título e baixa estoque.
+              </p>
+            </div>
+
+            {faturarErro && (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                {faturarErro}
+              </div>
+            )}
+
+            {faltaEstoque && faltaEstoque.length > 0 && (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                <p className="font-semibold mb-1">Falta estoque para faturar:</p>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {faltaEstoque.map((f, i) => (
+                    <li key={i}>
+                      {f.sku ? <strong>{f.sku}</strong> : null} {f.nome}: precisa {f.pedido}, tem{' '}
+                      {f.disponivel}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setFaturarModal(false)}
+              disabled={faturando}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={confirmarFaturar}
+              disabled={faturando || !faturarPagamento}
+              className="bg-emerald-600 hover:bg-emerald-700"
+            >
+              {faturando ? 'Faturando...' : 'OK, faturar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= MODAL DE CANCELAMENTO ================= */}
+      <Dialog open={!!orderToCancel} onOpenChange={(open) => !open && setOrderToCancel(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-rose-700">
-              <Ban className="h-5 w-5 text-rose-600" />
-              Cancelar Pedido {orderToCancel?.code}?
+              <AlertTriangle className="h-5 w-5" /> Cancelar {orderToCancel?.code}?
             </DialogTitle>
             <DialogDescription>
-              Ao cancelar este pedido:
-              <ul className="list-disc pl-5 mt-2 space-y-1 text-xs text-slate-600">
-                <li>
-                  O status comercial do pedido será alterado para <strong>Cancelado</strong>.
-                </li>
-                <li>
-                  Todas as reservas de estoque (<code>reserved_quantity</code>) serão liberadas
-                  imediatamente.
-                </li>
-                <li>
-                  O saldo físico do estoque (<code>stock_quantity</code>) não será alterado.
-                </li>
-                <li>O orçamento original continuará intacto.</li>
-              </ul>
+              As reservas de estoque deste pedido serão liberadas. O estoque físico não muda.
             </DialogDescription>
           </DialogHeader>
 
@@ -706,7 +740,7 @@ export default function OrderList() {
               onClick={() => setOrderToCancel(null)}
               disabled={canceling}
             >
-              Não, manter pedido
+              Não, manter
             </Button>
             <Button
               type="button"
@@ -714,9 +748,8 @@ export default function OrderList() {
               size="sm"
               onClick={handleConfirmCancel}
               disabled={canceling}
-              className="bg-rose-600 hover:bg-rose-700 text-white font-semibold"
             >
-              {canceling ? 'Cancelando...' : 'Sim, cancelar pedido'}
+              {canceling ? 'Cancelando...' : 'Sim, cancelar'}
             </Button>
           </DialogFooter>
         </DialogContent>
