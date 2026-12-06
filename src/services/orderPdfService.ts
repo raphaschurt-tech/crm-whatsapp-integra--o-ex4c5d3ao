@@ -219,13 +219,48 @@ function wrap(text: string, max = 78): string[] {
   return out
 }
 
+/**
+ * Localização do produto para a folha de produção.
+ *
+ * PEDIDO DO RAPHAEL (06/12): "Na frente da SKU da OS deixa a localização dos produtos".
+ * A folha vai para o mecânico, que precisa saber em que prateleira pegar a peça
+ * antes de ler o código.
+ *
+ * A localização no cadastro são TRÊS campos (location_1/2/3), ex.: 2 | A | 7.
+ * A saída é 2-A-7. Se só um estiver preenchido, sai só ele. Se nenhum, sai vazio
+ * e a folha mostra apenas o SKU.
+ */
+function textoLocalizacao(item: OrderItem): string {
+  const it = item as unknown as { expand?: { product_id?: Record<string, unknown> } }
+  const prod = it.expand?.product_id
+  const limpa = (v: unknown) => String(v ?? '').trim()
+
+  const partes: string[] = []
+  if (prod) {
+    partes.push(limpa(prod.location_1), limpa(prod.location_2), limpa(prod.location_3))
+  }
+  // o próprio item também pode carregar a localização (quando o chamador preenche)
+  const proprio = item as unknown as {
+    location_1?: string
+    location_2?: string
+    location_3?: string
+    localizacao?: string
+  }
+  if (!partes.some(Boolean)) {
+    partes.push(limpa(proprio.location_1), limpa(proprio.location_2), limpa(proprio.location_3))
+  }
+  if (!partes.some(Boolean) && limpa(proprio.localizacao)) {
+    return limpa(proprio.localizacao)
+  }
+  return partes.filter(Boolean).join('-')
+}
+
 export interface OrderPdfData {
   order: Order
   items: OrderItem[]
   /** ignorado: a via de produção não mostra cliente. Mantido para não quebrar chamadas. */
   customer?: unknown
 }
-
 /**
  * Gera os bytes do PDF da FOLHA DA OS (via produção).
  *
@@ -328,8 +363,14 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
     // SKU numa linha própria, em negrito — é o que o mecânico procura primeiro
     const sku = clean(p.sku || '')
     const qtd = Number(p.quantity_ordered) || 1
-    if (sku) {
-      s += 'BT /F2 9 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc(sku) + ') Tj ET\n'
+
+    // LOCALIZAÇÃO NA FRENTE DO SKU (pedido dele 06/12): a folha vai para o
+    // mecânico na prateleira, e ele precisa saber onde pegar a peça antes de ler
+    // o código. Ex.:  2-A-7  9366
+    const local = textoLocalizacao(p)
+    const txtSku = local ? local + '  ' + sku : sku
+    if (txtSku) {
+      s += 'BT /F2 9 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc(txtSku) + ') Tj ET\n'
     }
     // quantidade à direita da mesma linha
     const txtQtd = String(qtd) + ' un.'
