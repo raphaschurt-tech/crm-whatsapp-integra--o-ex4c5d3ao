@@ -255,6 +255,28 @@ function textoLocalizacao(item: OrderItem): string {
   return partes.filter(Boolean).join('-')
 }
 
+/**
+ * Saldo em estoque do produto, para a folha.
+ *
+ * PEDIDO DELE (06/12, no mesmo áudio): "no fim, você colocaria saldo, saldo
+ * total, a quantidade, o saldo que tem no estoque... já dá para usar como
+ * conferência isso na separação do produto".
+ *
+ * Devolve null quando o produto não veio expandido — aí a folha não inventa
+ * número nenhum, só omite.
+ */
+function saldoDoProduto(item: OrderItem): number | null {
+  const it = item as unknown as {
+    expand?: { product_id?: Record<string, unknown> }
+    stock_quantity?: number
+  }
+  const prod = it.expand?.product_id
+  const bruto = prod ? prod.stock_quantity : it.stock_quantity
+  if (bruto === undefined || bruto === null || bruto === '') return null
+  const n = Number(bruto)
+  return Number.isFinite(n) ? n : null
+}
+
 export interface OrderPdfData {
   order: Order
   items: OrderItem[]
@@ -360,22 +382,48 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
   }
 
   for (const p of produtos) {
-    // SKU numa linha própria, em negrito — é o que o mecânico procura primeiro
+    // ORDEM DA LINHA, ditada por ele em 06/12 (voz):
+    //   "a quantidade que vai ser utilizada na OS fique antes do produto... vai
+    //    pôr o número do SKU e na frente vai colocar o saldo do estoque...
+    //    já dá para usar como conferência na separação do produto."
+    //
+    //   2 un.   1-A-2   6443                        saldo 12
+    //
+    // Cada pedaço é posicionado pela LARGURA MEDIDA, não por estimativa: era a
+    // estimativa que empurrava o texto por cima do outro quando o SKU era longo.
     const sku = clean(p.sku || '')
     const qtd = Number(p.quantity_ordered) || 1
-
-    // LOCALIZAÇÃO NA FRENTE DO SKU (pedido dele 06/12): a folha vai para o
-    // mecânico na prateleira, e ele precisa saber onde pegar a peça antes de ler
-    // o código. Ex.:  2-A-7  9366
     const local = textoLocalizacao(p)
-    const txtSku = local ? local + '  ' + sku : sku
-    if (txtSku) {
-      s += 'BT /F2 9 Tf 1 0 0 1 ' + marginX + ' ' + y + ' Tm (' + esc(txtSku) + ') Tj ET\n'
-    }
-    // quantidade à direita da mesma linha
+    const saldo = saldoDoProduto(p)
+
+    let cursorX = marginX
+
+    // 1) quantidade necessária, na frente de tudo
     const txtQtd = String(qtd) + ' un.'
-    const qtdW = txtQtd.length * 4.9
-    s += 'BT /F1 9 Tf 1 0 0 1 ' + (rightX - qtdW) + ' ' + y + ' Tm (' + esc(txtQtd) + ') Tj ET\n'
+    s += 'BT /F2 10 Tf 1 0 0 1 ' + cursorX + ' ' + y + ' Tm (' + esc(txtQtd) + ') Tj ET\n'
+    cursorX += larguraTexto(txtQtd, 10, true) + 16
+
+    // 2) localização, antes do código: é onde o mecânico vai com o olho primeiro
+    if (local) {
+      const txtLocal = local + '   '
+      s += 'BT /F1 9 Tf 1 0 0 1 ' + cursorX + ' ' + y + ' Tm (' + esc(txtLocal) + ') Tj ET\n'
+      cursorX += larguraTexto(txtLocal, 9, false)
+    }
+
+    // 3) SKU
+    if (sku) {
+      s += 'BT /F2 10 Tf 1 0 0 1 ' + cursorX + ' ' + y + ' Tm (' + esc(sku) + ') Tj ET\n'
+    }
+
+    // 4) saldo em estoque no fim da linha — serve de conferência na separação
+    if (saldo !== null) {
+      const txtSaldo = 'saldo ' + saldo
+      const wSaldo = larguraTexto(txtSaldo, 9, false)
+      s += '0.42 0.45 0.52 rg\n'
+      s +=
+        'BT /F1 9 Tf 1 0 0 1 ' + (rightX - wSaldo) + ' ' + y + ' Tm (' + esc(txtSaldo) + ') Tj ET\n'
+      s += '0 0 0 rg\n'
+    }
     y -= LINHA
 
     // descrição do que vai ser substituído, indentada e quebrada com folga
