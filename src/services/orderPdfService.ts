@@ -416,10 +416,15 @@ export function generateOrderPdfBytes(data: OrderPdfData, logo?: ImagePayload | 
     }
 
     // 4) saldo em estoque no fim da linha — serve de conferência na separação
+    // Quando o saldo é MENOR que o que a OS pede, o aviso fica explícito: é o
+    // caso em que alguém tem de comprar/transferir antes de separar.
     if (saldo !== null) {
-      const txtSaldo = 'saldo ' + saldo
+      const falta = saldo < qtd
+      const txtSaldo = falta
+        ? 'saldo ' + saldo + ' (falta ' + (qtd - saldo) + ')'
+        : 'saldo ' + saldo
       const wSaldo = larguraTexto(txtSaldo, 9, false)
-      s += '0.42 0.45 0.52 rg\n'
+      s += falta ? '0.65 0.10 0.10 rg\n' : '0.42 0.45 0.52 rg\n'
       s +=
         'BT /F1 9 Tf 1 0 0 1 ' + (rightX - wSaldo) + ' ' + y + ' Tm (' + esc(txtSaldo) + ') Tj ET\n'
       s += '0 0 0 rg\n'
