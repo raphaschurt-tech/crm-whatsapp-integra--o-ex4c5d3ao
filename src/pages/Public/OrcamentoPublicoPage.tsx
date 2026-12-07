@@ -86,7 +86,7 @@ export default function OrcamentoPublicoPage() {
     setEnviando(true)
     setErro('')
     try {
-      const r = await fetch(`${pb.baseUrl}/backend/v1/quotes/public/${token}`, {
+      const r = await fetch(`${pb.baseUrl}/backend/v1/quotes/aprovar/${token}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

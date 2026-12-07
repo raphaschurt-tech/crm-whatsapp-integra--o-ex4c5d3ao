@@ -11,7 +11,7 @@
 // Esta rota grava APENAS a decisao do cliente. Ela NAO marca nada como pago:
 // dinheiro so entra pelo gateway ou pelo botao do Raphael. Essa separacao e o
 // que impede o furo que existia na pagina /pagamento.
-routerAdd('POST', '/backend/v1/quotes/public/{token}', (e) => {
+routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
   let body = {}
   try {
     body = e.requestInfo().body || {}
