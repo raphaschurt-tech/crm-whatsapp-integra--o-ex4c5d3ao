@@ -1,16 +1,15 @@
-// Rota PUBLICA: POST /backend/v1/quotes/public/{token}
+// Rota PUBLICA: POST /backend/v1/quotes/aprovar/{token}
 //
 // PEDIDO DO RAPHAEL (06/12/2026, voz):
-//   "o cliente aprovou, eu queria saber como que ele ia aprovar... E ele aprovou,
-//    ai tudo bem, ai manda sozinho a OS, que a OS imprime."
+//   "o cliente aprovou... ai manda sozinho a OS, que a OS imprime."
 //   "ele coloca a forma de pagamento no orcamento e no final la o botao aprovar."
-//   "vai ter que ter um botao tambem dizendo 'definir depois e aprovar', porque as
-//    vezes o cliente nao sabe como vai pagar naquele momento."
+//   "botao dizendo 'definir depois e aprovar', porque as vezes o cliente nao sabe
+//    como vai pagar naquele momento."
+//   "nao e todos os clientes que e boleto" e "dependendo do valor, disponibiliza
+//    quantidades de boleto separado".
 //
 // SEM LOGIN: o token do orcamento e a credencial.
-// Esta rota grava APENAS a decisao do cliente. Ela NAO marca nada como pago:
-// dinheiro so entra pelo gateway ou pelo botao do Raphael. Essa separacao e o
-// que impede o furo que existia na pagina /pagamento.
+// Esta rota grava APENAS a decisao do cliente. Ela NAO marca nada como pago.
 routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
   let body = {}
   try {
@@ -33,7 +32,6 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
   } catch (err) {
     return e.json(500, { ok: false, error: 'Falha ao localizar o orcamento.' })
   }
-
   if (!quote) {
     return e.json(404, { ok: false, error: 'Orcamento nao encontrado. Peca um link novo.' })
   }
@@ -51,7 +49,6 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
   const jaAprovado = String(quote.getString('approved_at') || '').length > 0
   const jaPago = statusAtual === 'pago'
 
-  // idempotente: dois toques no botao nao criam duas OS
   if (acao === 'aprovar' && (jaAprovado || jaPago)) {
     return e.json(200, {
       ok: true,
@@ -148,6 +145,16 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
   }
   if (forma !== 'credito_parcelado' && forma !== 'boleto') parcelas = 1
 
+  // boleto: os prazos vem da faixa escolhida na tela (ex.: [7] ou [14,28])
+  const prazosBoleto = []
+  if (forma === 'boleto' && body.boleto_prazos && body.boleto_prazos.length) {
+    for (let i = 0; i < body.boleto_prazos.length; i++) {
+      const n = parseInt(body.boleto_prazos[i], 10)
+      if (!isNaN(n) && n > 0 && n <= 120) prazosBoleto.push(n)
+    }
+  }
+  if (forma === 'boleto') parcelas = prazosBoleto.length > 0 ? prazosBoleto.length : 1
+
   quote.set('status', 'aprovado')
   quote.set('approved_at', new Date().toISOString())
   quote.set('approved_how', 'link')
@@ -166,10 +173,11 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
       orcamento: numero,
       forma: definirDepois ? 'definir_depois' : forma,
       parcelas: parcelas,
+      prazos: prazosBoleto,
     }),
   )
 
-  // -------- abrir a OS agora (mesma regra do /orders/convert) --------
+  // -------- abrir (ou atualizar) a OS agora --------
   let orderCode = ''
   let jaExistia = false
   try {
@@ -183,8 +191,20 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
         { qid: quote.id },
       )
       if (existentes && existentes.length > 0) {
-        orderCode = existentes[0].getString('code')
+        // A OS ja existe: a forma escolhida agora precisa entrar nela, senao o
+        // "avisar pronto" nao sabe o que cobrar.
+        const ja = existentes[0]
+        orderCode = ja.getString('code')
         jaExistia = true
+        if (!definirDepois && forma) {
+          ja.set('payment_method', forma)
+          ja.set('installments', parcelas > 1 ? parcelas : 0)
+          if (forma === 'boleto' && prazosBoleto.length > 0) {
+            ja.set('boleto_terms', prazosBoleto.join('/'))
+            ja.set('boleto_term_days', prazosBoleto[0])
+          }
+          txApp.save(ja)
+        }
         return
       }
 
@@ -194,9 +214,7 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
         'created',
         200,
         0,
-        {
-          qid: quote.id,
-        },
+        { qid: quote.id },
       )
       if (!quoteItems || quoteItems.length === 0) return
 
@@ -225,6 +243,10 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
       if (obs) order.set('notes', obs)
       if (!definirDepois && forma) order.set('payment_method', forma)
       if (!definirDepois && parcelas > 1) order.set('installments', parcelas)
+      if (forma === 'boleto' && prazosBoleto.length > 0) {
+        order.set('boleto_terms', prazosBoleto.join('/'))
+        order.set('boleto_term_days', prazosBoleto[0])
+      }
 
       const veiculo = String(quote.getString('vehicle') || '')
       const placa = String(quote.getString('vehicle_plate') || '')
@@ -339,7 +361,9 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
     let rotuloForma = 'definir na retirada'
     if (!definirDepois) {
       if (forma === 'credito_parcelado') rotuloForma = 'credito ' + parcelas + 'x'
-      else if (forma === 'boleto') rotuloForma = 'boleto ' + parcelas + 'x'
+      else if (forma === 'boleto')
+        rotuloForma =
+          'boleto ' + (prazosBoleto.length ? prazosBoleto.join('/') + ' dias' : parcelas + 'x')
       else rotuloForma = forma
     }
 
@@ -350,9 +374,7 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
       texto += 'Valor: R$ ' + valorTotal.toFixed(2).replace('.', ',') + '\n'
       texto += 'Pagamento: ' + rotuloForma + '\n'
       texto += 'OS: ' + (orderCode || '(nao abriu - veja o log)') + '\n\n'
-      texto += orderCode
-        ? 'A OS esta aberta e pronta para imprimir.'
-        : 'A OS NAO abriu. Confira se o orcamento tem itens.'
+      texto += orderCode ? 'A OS esta aberta e pronta para imprimir.' : 'A OS NAO abriu.'
       $http.send({
         url: 'https://api.z-api.io/instances/' + inst + '/token/' + tk + '/send-text',
         method: 'POST',
