@@ -222,3 +222,39 @@ export const updateProduct = (id: string, data: Partial<Product>) =>
   pb.collection<Product>('products').update(id, data)
 
 export const deleteProduct = (id: string) => pb.collection('products').delete(id)
+
+/**
+ * CUSTO DO PRODUTO (07/12/2026) — so o administrador ve e grava.
+ * O campo `cost` (e price_110/price_130) saiu da API publica: um colaborador
+ * logado nao recebe esses campos. A tela de produto usa estas funcoes, que
+ * batem na rota /backend/v1/products/custo (ela mesma confere role=admin).
+ */
+export const getProductCost = async (
+  id: string,
+): Promise<{ cost: number; price_110: number; price_130: number } | null> => {
+  try {
+    const r = await pb.send<{ ok: boolean; cost: number; price_110: number; price_130: number }>(
+      '/backend/v1/products/custo',
+      { method: 'POST', body: { acao: 'ver', id } },
+    )
+    if (!r || !r.ok) return null
+    return { cost: r.cost || 0, price_110: r.price_110 || 0, price_130: r.price_130 || 0 }
+  } catch (_) {
+    return null
+  }
+}
+
+export const saveProductCost = async (
+  id: string,
+  dados: { cost?: number; price_110?: number; price_130?: number },
+): Promise<boolean> => {
+  try {
+    const r = await pb.send<{ ok: boolean }>('/backend/v1/products/custo', {
+      method: 'POST',
+      body: { acao: 'gravar', id, ...dados },
+    })
+    return Boolean(r && r.ok)
+  } catch (_) {
+    return false
+  }
+}

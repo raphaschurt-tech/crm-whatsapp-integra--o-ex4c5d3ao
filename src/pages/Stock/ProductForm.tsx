@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useTabState } from '@/hooks/use-tab-state'
-import { getProduct, createProduct, updateProduct, getProducts } from '@/services/products'
+import {
+  getProduct,
+  createProduct,
+  updateProduct,
+  getProducts,
+  getProductCost,
+  saveProductCost,
+} from '@/services/products'
 import { getFamilies } from '@/services/families'
 import { getCompositionsByProduct, saveProductCompositions } from '@/services/compositions'
 import { ItemFamily, Product } from '@/types/crm'
@@ -80,7 +87,14 @@ export default function ProductForm() {
           setName(p.name)
           setSku(p.sku)
           setPrice(p.price)
+          // CUSTO: campo restrito ao admin — vem pela rota, nao pela colecao
+          // (07/12/2026). Para colaborador a rota devolve 403 e o campo zera.
           setCost(p.cost || 0)
+          getProductCost(id)
+            .then((c) => {
+              if (c) setCost(c.cost || 0)
+            })
+            .catch(() => {})
           setStockQuantity(p.stock_quantity)
           setMinStock(p.min_stock || 0)
           setDescription(p.description || '')
@@ -224,7 +238,8 @@ export default function ProductForm() {
         name,
         sku,
         price,
-        cost,
+        // custo NAO vai no payload comum: campo restrito ao admin (07/12/2026).
+        // Ele e gravado logo abaixo pela rota /backend/v1/products/custo.
         stock_quantity: stockQuantity,
         min_stock: minStock,
         description,
@@ -261,6 +276,12 @@ export default function ProductForm() {
           }))
 
         await saveProductCompositions(savedProductId, selectedToSave)
+      }
+
+      // CUSTO: campo restrito — gravado pela rota do admin (07/12/2026).
+      // Se o usuario nao for admin, a rota recusa e o custo NAO e alterado.
+      if (savedProductId) {
+        await saveProductCost(savedProductId, { cost })
       }
 
       markDirty(false)
