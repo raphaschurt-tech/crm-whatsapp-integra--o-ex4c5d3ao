@@ -11,7 +11,12 @@ import {
   Send,
   Wrench,
 } from 'lucide-react'
-import { getCustomers, createCustomer, updateCustomer } from '@/services/customers'
+import {
+  getCustomers,
+  createCustomer,
+  updateCustomer,
+  findCustomerByPhone,
+} from '@/services/customers'
 import { getProducts } from '@/services/products'
 import { getSettings } from '@/services/settings'
 import {
@@ -116,6 +121,9 @@ export default function QuoteForm() {
   const [newCustomerModal, setNewCustomerModal] = useState(false)
   const [newCustName, setNewCustomerName] = useState('')
   const [newCustPhone, setNewCustomerPhone] = useState('')
+  // Erro do cadastro rapido visivel na tela (07/12/2026: o modal ficava mudo)
+  const [newCustError, setNewCustError] = useState<string | null>(null)
+  const [criandoCliente, setCriandoCliente] = useState(false)
 
   // Modal de envio pós-salvamento
   const [sendDialogQuote, setSendDialogQuote] = useState<{
@@ -410,16 +418,51 @@ export default function QuoteForm() {
 
   const handleQuickCreateCustomer = async () => {
     if (!newCustName || !newCustPhone) return
+    setNewCustError(null)
+    setCriandoCliente(true)
     try {
-      const created = await createCustomer({ name: newCustName, phone: newCustPhone })
+      const created = await createCustomer({
+        name: newCustName.trim(),
+        phone: newCustPhone.trim(),
+        customer_type: 'Cliente',
+      } as any)
       setCustomers((prev) => [...prev, created])
       setSelectedCustomer(created.id)
       setNewCustomerModal(false)
       setNewCustomerName('')
       setNewCustomerPhone('')
       toast({ title: 'Cliente criado com sucesso!' })
-    } catch (_) {
-      toast({ title: 'Erro ao criar cliente', variant: 'destructive' })
+    } catch (e: any) {
+      // ⚠️ 07/12/2026 — o modal ficava mudo e travado quando o telefone ja
+      // existia: o log pegou 6 tentativas 400 'Ja existe um cadastro com este
+      // telefone' e o catch nao mostrava nada.
+      const msg = String(e?.message || e?.data?.message || 'Nao foi possivel criar o cliente.')
+      if (e?.isDuplicate) {
+        // Telefone ja cadastrado: usar o cadastro que existe, sem criar outro.
+        try {
+          const achado = await findCustomerByPhone(newCustPhone.trim())
+          if (achado) {
+            setCustomers((prev) =>
+              prev.some((c) => c.id === achado.id) ? prev : [...prev, achado],
+            )
+            setSelectedCustomer(achado.id)
+            setNewCustomerModal(false)
+            setNewCustomerName('')
+            setNewCustomerPhone('')
+            toast({
+              title: 'Esse telefone já tem cadastro',
+              description: `Usei o cadastro de ${achado.name}.`,
+            })
+            return
+          }
+        } catch (_) {
+          /* cai no aviso abaixo */
+        }
+      }
+      setNewCustError(msg)
+      toast({ title: 'Não consegui criar o cliente', description: msg, variant: 'destructive' })
+    } finally {
+      setCriandoCliente(false)
     }
   }
 
@@ -1070,15 +1113,21 @@ export default function QuoteForm() {
               />
             </div>
           </div>
+          {newCustError && (
+            <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+              {newCustError}
+            </div>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setNewCustomerModal(false)}>
               Cancelar
             </Button>
             <Button
               onClick={handleQuickCreateCustomer}
+              disabled={criandoCliente}
               className="bg-emerald-500 hover:bg-emerald-600 text-white"
             >
-              Criar Cliente
+              {criandoCliente ? 'Criando...' : 'Criar Cliente'}
             </Button>
           </DialogFooter>
         </DialogContent>
