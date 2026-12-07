@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-07T17:12:57.386Z",
+  "generatedAt": "2026-12-07T18:36:00.911Z",
   "collections": [
     {
       "name": "users",
@@ -468,12 +468,6 @@
           "system": false
         },
         {
-          "name": "cost",
-          "type": "number",
-          "required": false,
-          "system": false
-        },
-        {
           "name": "stock_quantity",
           "type": "number",
           "required": false,
@@ -541,18 +535,6 @@
         {
           "name": "is_component",
           "type": "bool",
-          "required": false,
-          "system": false
-        },
-        {
-          "name": "price_110",
-          "type": "number",
-          "required": false,
-          "system": false
-        },
-        {
-          "name": "price_130",
-          "type": "number",
           "required": false,
           "system": false
         },
@@ -1071,8 +1053,8 @@
       "name": "settings",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != ''",
-        "view": "@request.auth.id != ''",
+        "list": "@request.auth.id != '' && @request.auth.role = 'admin'",
+        "view": "@request.auth.id != '' && @request.auth.role = 'admin'",
         "create": "@request.auth.id != '' && @request.auth.role = 'admin'",
         "update": "@request.auth.id != '' && @request.auth.role = 'admin'",
         "delete": "@request.auth.id != '' && @request.auth.role = 'admin'"
