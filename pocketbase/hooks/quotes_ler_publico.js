@@ -1,12 +1,6 @@
-// Rota PÚBLICA: GET /backend/v1/quotes/public/{token}
-//
-// O cliente abre o link do orçamento no celular e precisa ver o que está
-// comprando, sem login. O token é a credencial.
-//
-// PEDIDO DO RAPHAEL (06/12): "ele coloca a forma de pagamento no orçamento e no
-// final lá o botão aprovar". Então esta rota devolve os itens, as formas de
-// pagamento que a RPA aceita e o estado atual.
-// Ela NÃO devolve custo, margem nem dado interno de cliente.
+// Rota PUBLICA: GET /backend/v1/quotes/public/{token}
+// O cliente abre o link no celular e ve o orcamento, sem login.
+// PEDIDO DELE (06/12): o cliente escolhe a forma de pagamento e aprova no link.
 routerAdd('GET', '/backend/v1/quotes/public/{token}', (e) => {
   const token = String(e.request.pathValue('token') || '').trim()
   if (!token || token.length < 8) {
@@ -20,15 +14,15 @@ routerAdd('GET', '/backend/v1/quotes/public/{token}', (e) => {
     })
     if (found && found.length > 0) quote = found[0]
   } catch (_) {
-    return e.json(500, { ok: false, error: 'Falha ao abrir o orcamento.' })
+    return e.json(500, { ok: false, error: 'Falha ao abrir.' })
   }
 
   if (!quote) {
     return e.json(404, { ok: false, error: 'Orcamento nao encontrado. Peca um link novo.' })
   }
 
-  const customerId = quote.getString('customer')
   let nomeCliente = ''
+  const customerId = quote.getString('customer')
   if (customerId) {
     try {
       nomeCliente = $app.findRecordById('customers', customerId).getString('name') || ''
@@ -95,7 +89,6 @@ routerAdd('GET', '/backend/v1/quotes/public/{token}', (e) => {
   } catch (_) {}
 
   const status = String(quote.getString('status') || '').toLowerCase()
-  const aprovado = String(quote.getString('approved_at') || '').length > 0
 
   return e.json(200, {
     ok: true,
@@ -107,7 +100,7 @@ routerAdd('GET', '/backend/v1/quotes/public/{token}', (e) => {
       desconto: Number(quote.get('discount') || 0),
       observacao: quote.getString('notes') || '',
       status: status,
-      aprovado: aprovado,
+      aprovado: String(quote.getString('approved_at') || '').length > 0,
       pago: status === 'pago',
       recusado: status === 'rejeitado',
       define_later: Boolean(quote.getBool('define_later')),
