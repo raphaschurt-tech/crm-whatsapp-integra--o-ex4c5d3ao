@@ -72,5 +72,27 @@ routerAdd('POST', '/backend/v1/settings/publico', (e) => {
     if (saida[proibidos[i]] !== undefined) delete saida[proibidos[i]]
   }
 
-  return e.json(200, { ok: true, settings: saida })
+  // ADMIN: a tela de Configuracoes precisa da tabela inteira (inclusive chave e
+  // token). Ele decide o que mostrar; o colaborador NAO entra. Por isso: para
+  // admin, devolve todos os campos; para qualquer outro, so a lista branca.
+  const auth = e.auth
+  const ehAdmin = Boolean(auth && String(auth.getString('role') || '') === 'admin')
+  if (ehAdmin) {
+    const completo = {}
+    try {
+      const campos = st.collection().fields
+      for (let i = 0; i < campos.length; i++) {
+        const nome = campos[i].name
+        if (nome === 'id' || nome === 'created' || nome === 'updated') continue
+        try {
+          const v = st.get(nome)
+          if (v !== undefined) completo[nome] = v
+        } catch (_) {}
+      }
+    } catch (_) {}
+    completo.id = st.id
+    return e.json(200, { ok: true, admin: true, settings: completo })
+  }
+
+  return e.json(200, { ok: true, admin: false, settings: saida })
 })
