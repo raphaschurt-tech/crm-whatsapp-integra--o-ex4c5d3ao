@@ -2,7 +2,7 @@
 // O cliente abre o link no celular e ve o orcamento, sem login.
 // PEDIDO DELE (06/12): o cliente escolhe a forma de pagamento e aprova no link.
 // O token do orcamento e a credencial. Nao devolve custo nem margem.
-routerAdd('GET', '/backend/v1/quotes/public/{token}', (e) => {
+routerAdd('POST', '/backend/v1/quotes/public/ler/{token}', (e) => {
   const token = String(e.request.pathValue('token') || '').trim()
   if (!token || token.length < 8) {
     return e.json(400, { ok: false, error: 'Link invalido.' })

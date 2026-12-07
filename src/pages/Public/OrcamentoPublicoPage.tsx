@@ -61,7 +61,11 @@ export default function OrcamentoPublicoPage() {
 
   useEffect(() => {
     if (!token) return
-    fetch(`${pb.baseUrl}/backend/v1/quotes/public/${token}`)
+    fetch(`${pb.baseUrl}/backend/v1/quotes/public/ler/${token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    })
       .then((r) => r.json())
       .then((d) => {
         if (!d.ok) {
