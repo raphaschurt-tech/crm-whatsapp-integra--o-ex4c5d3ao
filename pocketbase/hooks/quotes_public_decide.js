@@ -80,6 +80,70 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
     } catch (_) {}
   }
 
+  // ⛔ TRAVA (07/12/2026) — orcamento SEM ITEM nao aprova.
+  // Caso do Pedro (ORC-2026-0035): o orcamento foi salvo sem item, o cliente
+  // aprovou "nada" e a OS nao abriu. Aqui a aprovacao e recusada na porta, com
+  // aviso imediato no WhatsApp do Raphael — ele descobre na hora, nao no fim.
+  let qtdItens = 0
+  try {
+    const itensDoOrcamento = $app.findRecordsByFilter('quote_items', 'quote = {:q}', '', 1, 0, {
+      q: quote.id,
+    })
+    qtdItens = itensDoOrcamento ? itensDoOrcamento.length : 0
+  } catch (_) {
+    qtdItens = 0
+  }
+  if (acao === 'aprovar' && qtdItens === 0) {
+    try {
+      let inst = ''
+      let tk = ''
+      let ct = ''
+      const cfgs = $app.findRecordsByFilter(
+        'settings',
+        "zapi_instance_id != '' && zapi_token != ''",
+        '-created',
+        1,
+        0,
+      )
+      if (cfgs && cfgs.length > 0) {
+        inst = String(cfgs[0].getString('zapi_instance_id') || '')
+        tk = String(cfgs[0].getString('zapi_token') || '')
+        ct = String(cfgs[0].getString('zapi_client_token') || '')
+      }
+      if (inst && tk) {
+        const texto =
+          'APROVACAO BLOQUEADA - orcamento sem item\n\n' +
+          'Cliente: ' +
+          nomeCliente +
+          '\n' +
+          'Orcamento: ' +
+          numero +
+          '\n' +
+          'Valor: R$ ' +
+          valorTotal.toFixed(2).replace('.', ',') +
+          '\n\n' +
+          'O cliente clicou em APROVAR, mas este orcamento nao tem nenhum item.\n' +
+          'A OS NAO foi aberta. Monte o orcamento de novo com os itens e mande o link.'
+        $http.send({
+          url: 'https://api.z-api.io/instances/' + inst + '/token/' + tk + '/send-text',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Client-Token': ct },
+          body: JSON.stringify({ phone: '5511947518805', message: texto }),
+          timeout: 20,
+        })
+      }
+    } catch (_) {}
+    console.log(
+      '[QUOTE-APROVADO-SEM-ITEM]',
+      JSON.stringify({ orcamento: numero, cliente: nomeCliente }),
+    )
+    return e.json(400, {
+      ok: false,
+      error:
+        'Este orçamento está sem itens — a RPA já foi avisada e vai montar de novo com você. Nada foi cobrado e nenhuma OS foi aberta.',
+    })
+  }
+
   // ------------------------------------------------------------- RECUSAR
   if (acao === 'recusar') {
     quote.set('status', 'rejeitado')

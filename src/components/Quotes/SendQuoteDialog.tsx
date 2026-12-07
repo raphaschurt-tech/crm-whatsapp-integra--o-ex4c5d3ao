@@ -169,6 +169,27 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
       return
     }
 
+    // TRAVA (07/12/2026): orcamento SEM ITEM nao sai pelo WhatsApp.
+    // Foi assim que o Pedro recebeu um orcamento de R$ 75 com a lista vazia,
+    // aprovou "nada" e a OS nao abriu. Nunca mais.
+    const itensValidos = items.filter(
+      (it) =>
+        it.quantity > 0 &&
+        (it.item_type === 'servico'
+          ? Boolean((it.service_description || '').trim())
+          : Boolean(it.product)),
+    )
+    if (itensValidos.length === 0) {
+      toast({
+        title: 'Orçamento sem itens — não enviei',
+        description:
+          'A lista de itens está vazia. Sem item o cliente não tem o que aprovar. Volte e escolha o produto.',
+        variant: 'destructive',
+        duration: 8000,
+      })
+      return
+    }
+
     setSending(true)
     setSendResultInfo(null)
 

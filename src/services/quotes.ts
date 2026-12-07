@@ -160,24 +160,59 @@ export const generateQuoteNumber = async (): Promise<string> => {
   return `ORC-${year}-${seq.toString().padStart(4, '0')}`
 }
 
+type ItemEntrada = {
+  item_type?: 'produto' | 'servico'
+  product?: string
+  service?: string
+  service_description?: string
+  quantity: number
+  unit_price: number
+  total: number
+}
+
+/**
+ * ⚠️ ORCAMENTO VAZIO (07/12/2026 — caso do Pedro, ORC-2026-0035)
+ *
+ * O que aconteceu: o item foi gravado com um id de produto que nao existia no
+ * catalogo. O PocketBase devolveu 400 em `quote_items` e o orcamento ficou
+ * salvo com total R$ 75,00 e ZERO itens. A mensagem saiu com a lista vazia, o
+ * cliente aprovou e a OS nao abriu — o erro foi engolido no save.
+ *
+ * Regra nova: orcamento NAO nasce sem itens. Antes de gravar, cada item e
+ * conferido; depois de gravar, se algum item falhar, o orcamento e APAGADO e
+ * o erro sobe escrito para a tela. Nunca mais "salvou com zero item".
+ */
+const validarItens = (items: ItemEntrada[]) => {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error(
+      'O orçamento está sem itens. Escolha o produto (ou digite o serviço) antes de salvar.',
+    )
+  }
+  items.forEach((it, i) => {
+    const linha = i + 1
+    if (it.item_type === 'servico') {
+      const desc = (it.service_description || '').trim()
+      if (!desc) {
+        throw new Error(`Item ${linha}: o serviço está sem descrição.`)
+      }
+    } else if (!it.product) {
+      throw new Error(
+        `Item ${linha}: escolha o produto no catálogo. Se a peça não existe, cadastre primeiro.`,
+      )
+    }
+    if (!(Number(it.quantity) > 0)) {
+      throw new Error(`Item ${linha}: a quantidade precisa ser maior que zero.`)
+    }
+  })
+}
+
 /**
  * Monta o corpo de um item de orcamento.
  * Produto usa a relation `product`; servico usa a descricao livre.
  * O campo do outro tipo NAO e enviado, para nao gravar um relation vazio
  * que o PocketBase recusaria.
  */
-const buildItemPayload = (
-  item: {
-    item_type?: 'produto' | 'servico'
-    product?: string
-    service?: string
-    service_description?: string
-    quantity: number
-    unit_price: number
-    total: number
-  },
-  quoteId: string,
-) => {
+const buildItemPayload = (item: ItemEntrada, quoteId: string) => {
   const tipo = item.item_type === 'servico' ? 'servico' : 'produto'
   const base: Record<string, unknown> = {
     quote: quoteId,
@@ -197,18 +232,24 @@ const buildItemPayload = (
   return base
 }
 
-export const createQuoteWithItems = async (
-  quoteData: Partial<Quote>,
-  items: Array<{
-    item_type?: 'produto' | 'servico'
-    product?: string
-    service?: string
-    service_description?: string
-    quantity: number
-    unit_price: number
-    total: number
-  }>,
-) => {
+/** Traduz o erro do PocketBase para o que aconteceu na linha. */
+const erroDeItem = (err: any, item: ItemEntrada, indice: number): string => {
+  const linha = indice + 1
+  const detalhe =
+    err?.data?.product?.message || err?.data?.quote?.message || err?.message || 'falha ao gravar'
+  if (
+    item.item_type !== 'servico' &&
+    /relation|missing_rel|Failed to find/i.test(String(detalhe))
+  ) {
+    return `Item ${linha}: o produto escolhido não existe mais no catálogo. Escolha de novo.`
+  }
+  return `Item ${linha}: ${detalhe}`
+}
+
+export const createQuoteWithItems = async (quoteData: Partial<Quote>, items: ItemEntrada[]) => {
+  // nenhum orcamento nasce vazio
+  validarItens(items)
+
   if (!quoteData.number) {
     quoteData.number = await generateQuoteNumber()
   }
@@ -218,8 +259,27 @@ export const createQuoteWithItems = async (
 
   const newQuote = await pb.collection<Quote>('quotes').create(quoteData)
 
-  for (const item of items) {
-    await pb.collection<QuoteItem>('quote_items').create(buildItemPayload(item, newQuote.id))
+  try {
+    for (let i = 0; i < items.length; i++) {
+      try {
+        await pb
+          .collection<QuoteItem>('quote_items')
+          .create(buildItemPayload(items[i], newQuote.id))
+      } catch (err: any) {
+        console.error('[QUOTE-ITEM-ERRO]', err)
+        throw new Error(
+          `${erroDeItem(err, items[i], i)} O orçamento não foi salvo — nada ficou pela metade.`,
+        )
+      }
+    }
+  } catch (err: any) {
+    // desfaz o orcamento vazio: ele nao pode existir sozinho
+    try {
+      await pb.collection('quotes').delete(newQuote.id)
+    } catch (delErr) {
+      console.error('[QUOTE-ITEM-ROLLBACK-ERRO]', delErr)
+    }
+    throw err
   }
 
   return newQuote
@@ -228,17 +288,15 @@ export const createQuoteWithItems = async (
 export const updateQuoteWithItems = async (
   quoteId: string,
   quoteData: Partial<Quote>,
-  items: Array<{
-    id?: string
-    item_type?: 'produto' | 'servico'
-    product?: string
-    service?: string
-    service_description?: string
-    quantity: number
-    unit_price: number
-    total: number
-  }>,
+  items: Array<
+    ItemEntrada & {
+      id?: string
+    }
+  >,
 ) => {
+  // editar tambem nao pode deixar orcamento sem item
+  validarItens(items)
+
   const updated = await pb.collection<Quote>('quotes').update(quoteId, quoteData)
 
   const existingItems = await pb.collection<QuoteItem>('quote_items').getFullList({
@@ -252,11 +310,19 @@ export const updateQuoteWithItems = async (
     }
   }
 
-  for (const item of items) {
-    if (item.id) {
-      await pb.collection<QuoteItem>('quote_items').update(item.id, buildItemPayload(item, quoteId))
-    } else {
-      await pb.collection<QuoteItem>('quote_items').create(buildItemPayload(item, quoteId))
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    try {
+      if (item.id) {
+        await pb
+          .collection<QuoteItem>('quote_items')
+          .update(item.id, buildItemPayload(item, quoteId))
+      } else {
+        await pb.collection<QuoteItem>('quote_items').create(buildItemPayload(item, quoteId))
+      }
+    } catch (err: any) {
+      console.error('[QUOTE-ITEM-ERRO-EDICAO]', err)
+      throw new Error(erroDeItem(err, item, i))
     }
   }
 

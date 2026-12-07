@@ -399,7 +399,9 @@ export default function QuoteForm() {
   // Servico vale pela descricao; produto vale pela escolha no catalogo.
   const isItemValido = (i: ItemRow) =>
     i.quantity > 0 &&
-    (i.item_type === 'servico' ? i.service_description.trim().length > 0 : Boolean(i.product))
+    (i.item_type === 'servico'
+      ? i.service_description.trim().length > 0
+      : Boolean(i.product) && products.some((p) => p.id === i.product))
 
   const handleQuickCreateCustomer = async () => {
     if (!newCustName || !newCustPhone) return
@@ -593,9 +595,12 @@ export default function QuoteForm() {
     }
     const validItems = items.filter(isItemValido)
     if (validItems.length === 0) {
+      setSaveError(
+        'O orçamento está sem item válido: escolha o produto no catálogo, ou digite o serviço. Sem isso o cliente não tem o que aprovar.',
+      )
       toast({
-        title: 'Adicione pelo menos um item válido',
-        description: 'Produto precisa estar escolhido; serviço precisa ter a descrição.',
+        title: 'Orçamento sem item — não vou salvar',
+        description: 'Escolha o produto (ou digite o serviço). Orçamento vazio não pode ser salvo.',
         variant: 'destructive',
       })
       return
