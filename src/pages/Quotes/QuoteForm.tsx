@@ -397,11 +397,16 @@ export default function QuoteForm() {
   const total = Math.max(0, subtotal - discount)
 
   // Servico vale pela descricao; produto vale pela escolha no catalogo.
+  // ⚠️ Risco que NAO posso criar: ao editar orcamento antigo, se a lista de
+  // produtos ainda nao carregou (ou o produto saiu do catalogo), marcar o item
+  // como invalido o faria DESAPARECER ao salvar. Regra: o item vale se tem
+  // produto escolhido; item novo (sem id) exige que o produto exista na lista.
   const isItemValido = (i: ItemRow) =>
     i.quantity > 0 &&
     (i.item_type === 'servico'
       ? i.service_description.trim().length > 0
-      : Boolean(i.product) && products.some((p) => p.id === i.product))
+      : Boolean(i.product) &&
+        (!products.length || Boolean(i.id) || products.some((p) => p.id === i.product)))
 
   const handleQuickCreateCustomer = async () => {
     if (!newCustName || !newCustPhone) return
