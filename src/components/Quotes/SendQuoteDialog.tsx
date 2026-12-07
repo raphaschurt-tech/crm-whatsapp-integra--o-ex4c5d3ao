@@ -72,6 +72,17 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
     total: it.total,
   }))
 
+  // LINK DE APROVACAO (06/12/2026) — pedido dele:
+  //   "o cliente aprovou, eu queria saber como que ele ia aprovar... ele aprovou,
+  //    ai manda sozinho a OS, que a OS imprime."
+  // O cliente abre este link no celular, escolhe a forma de pagamento e aperta
+  // APROVAR. A rota publica POST /backend/v1/quotes/public/{token} marca o
+  // orcamento como aprovado e ABRE A OS sozinha.
+  // O payment_token do orcamento e a credencial do link.
+  const approvalLink = quote.payment_token
+    ? `${window.location.origin}/orcamento/${quote.payment_token}`
+    : ''
+
   const defaultMessage = buildDetailedQuoteMessage(
     quote.number,
     resolvedCustomer?.name || 'Cliente',
@@ -81,7 +92,12 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
     quote.total,
   )
 
-  const [messageText, setMessageText] = useState(defaultMessage)
+  // o texto que sai ja leva o link: e por ele que o cliente aprova
+  const mensagemComLink = approvalLink
+    ? `${defaultMessage}\n\nPara aprovar, é só tocar no link, escolher a forma de pagamento e confirmar:\n${approvalLink}`
+    : defaultMessage
+
+  const [messageText, setMessageText] = useState(mensagemComLink)
   const [includePdf, setIncludePdf] = useState(true)
   const [sending, setSending] = useState(false)
   const [hasPaymentLinkTemplate, setHasPaymentLinkTemplate] = useState<boolean | null>(null)
@@ -344,6 +360,18 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
             </div>
           </div>
 
+          {approvalLink && (
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5">
+              <p className="text-[11px] font-semibold text-emerald-800 mb-0.5">
+                Link de aprovação incluído na mensagem
+              </p>
+              <p className="text-[11px] text-emerald-700 break-all">{approvalLink}</p>
+              <p className="text-[10px] text-emerald-600 mt-1">
+                O cliente abre, escolhe a forma de pagamento e aperta APROVAR. A OS abre sozinha.
+              </p>
+            </div>
+          )}
+
           {/* Alerta preventivo visível caso molde de link de pagamento esteja vazio */}
           {hasPaymentLinkTemplate === false && (
             <Alert className="border-amber-300 bg-amber-50/80 text-amber-900 py-2.5 px-3">
@@ -406,7 +434,7 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
               <Label className="text-xs font-semibold">Mensagem em Texto Formatado</Label>
               <button
                 type="button"
-                onClick={() => setMessageText(defaultMessage)}
+                onClick={() => setMessageText(mensagemComLink)}
                 className="text-[11px] text-emerald-700 hover:underline font-medium"
               >
                 Restaurar texto padrão

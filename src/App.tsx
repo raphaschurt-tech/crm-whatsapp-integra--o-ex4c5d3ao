@@ -29,6 +29,7 @@ import RHRecibosPage from './pages/RH/RHRecibosPage'
 import UserList from './pages/Users/UserList'
 import SettingsPage from './pages/Settings/SettingsPage'
 import PaymentPage from './pages/Payment/PaymentPage'
+import OrcamentoPublicoPage from './pages/Public/OrcamentoPublicoPage'
 import ProductionOrderList from './pages/Stock/ProductionOrderList'
 import StockAuditPage from './pages/Stock/StockAuditPage'
 import ServicesPage from './pages/Services/ServicesPage'
@@ -51,6 +52,7 @@ export function App() {
             <Routes>
               <Route path="/login" element={<Login />} />
               <Route path="/pagamento/:id" element={<PaymentPage />} />
+              <Route path="/orcamento/:token" element={<OrcamentoPublicoPage />} />
 
               <Route
                 path="/"

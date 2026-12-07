@@ -15,6 +15,7 @@ import {
   QrCode,
   Copy,
   Send,
+  BellRing,
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
 import { printOrderPdf } from '@/services/orderPdfService'
@@ -24,6 +25,7 @@ import { formatCurrency } from '@/lib/whatsapp'
 import { useRealtime } from '@/hooks/use-realtime'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -71,6 +73,17 @@ export default function OrderList() {
   const [orderItems, setOrderItems] = useState<OrderItem[]>([])
   const [loadingItems, setLoadingItems] = useState(false)
   const [detailModalOpen, setDetailModalOpen] = useState(false)
+
+  // AVISAR QUE ESTA PRONTO (06/12): manda no WhatsApp do cliente sem abrir a OS
+  const [avisoOrder, setAvisoOrder] = useState<Order | null>(null)
+  const [avisoPrevia, setAvisoPrevia] = useState('')
+  const [avisoTelefone, setAvisoTelefone] = useState('')
+  const [avisoNome, setAvisoNome] = useState('')
+  const [avisoPago, setAvisoPago] = useState(false)
+  const [avisoEnviarLink, setAvisoEnviarLink] = useState(true)
+  const [avisoCarregando, setAvisoCarregando] = useState(false)
+  const [avisoEnviando, setAvisoEnviando] = useState(false)
+  const [avisoErro, setAvisoErro] = useState('')
 
   // Cancelar a OS (a OS toda: devolve ao estoque sem reserva)
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null)
@@ -139,6 +152,65 @@ export default function OrderList() {
   useRealtime('orders', () => {
     loadData()
   })
+
+  // PEDIDO DELE (06/12): "qualquer OS, pum, mando a pessoa pelo nome... seu
+  // servico aqui na RPA ficou pronto... manda o horario de funcionamento e o
+  // link de pagamento." A previa aparece primeiro: ele le antes de mandar.
+  const abrirAviso = async (order: Order) => {
+    setAvisoOrder(order)
+    setAvisoPrevia('')
+    setAvisoTelefone('')
+    setAvisoNome('')
+    setAvisoPago(false)
+    setAvisoEnviarLink(true)
+    setAvisoErro('')
+    setAvisoCarregando(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/orders/avisar-pronto', {
+        method: 'POST',
+        body: { order_id: order.id, enviar_link: true },
+      })
+      if (r && r.previa) {
+        setAvisoPrevia(r.previa)
+        setAvisoTelefone(r.telefone || '')
+        setAvisoNome(r.nome || '')
+        setAvisoPago(Boolean(r.pago))
+      } else {
+        setAvisoErro(r?.error || 'Nao consegui montar a mensagem.')
+      }
+    } catch (err: any) {
+      setAvisoErro(err?.data?.error || err?.message || 'Falha ao montar a mensagem.')
+    } finally {
+      setAvisoCarregando(false)
+    }
+  }
+
+  const enviarAviso = async () => {
+    if (!avisoOrder) return
+    setAvisoEnviando(true)
+    setAvisoErro('')
+    try {
+      const r = await pb.send<any>('/backend/v1/orders/avisar-pronto', {
+        method: 'POST',
+        body: {
+          order_id: avisoOrder.id,
+          enviar: true,
+          enviar_link: avisoEnviarLink,
+          telefone: avisoTelefone,
+        },
+      })
+      if (r && r.enviado) {
+        toast({ title: 'Aviso enviado', description: r.message || 'Cliente avisado no WhatsApp.' })
+        setAvisoOrder(null)
+      } else {
+        setAvisoErro(r?.error || r?.erro || 'Nao consegui enviar.')
+      }
+    } catch (err: any) {
+      setAvisoErro(err?.data?.error || err?.message || 'Falha ao enviar.')
+    } finally {
+      setAvisoEnviando(false)
+    }
+  }
 
   const openOrderDetail = async (order: Order) => {
     setSelectedOrder(order)
@@ -678,6 +750,19 @@ export default function OrderList() {
                       <Eye className="h-3.5 w-3.5 mr-1" /> Detalhes
                     </Button>
 
+                    {/* AVISAR QUE ESTA PRONTO - sem abrir a OS */}
+                    {order.commercial_status !== 'cancelado' && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => abrirAviso(order)}
+                        className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
+                        title="Avisar o cliente no WhatsApp que o servico esta pronto"
+                      >
+                        <BellRing className="h-3.5 w-3.5 mr-1" /> Avisar
+                      </Button>
+                    )}
+
                     {/* PIX — botão pequeno para mandar o código ao cliente */}
                     {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
                       <Button
@@ -736,6 +821,95 @@ export default function OrderList() {
           </table>
         </div>
       )}
+
+      {/* ================= AVISO DE PRONTO ================= */}
+      <Dialog open={Boolean(avisoOrder)} onOpenChange={(o) => !o && setAvisoOrder(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <BellRing className="h-5 w-5 text-indigo-600" />
+              Avisar {avisoNome || avisoOrder?.client_name} — {avisoOrder?.code}
+            </DialogTitle>
+            <DialogDescription>
+              A mensagem abaixo vai pelo WhatsApp do CRM. Pode editar o texto antes de enviar.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label className="text-xs">WhatsApp do cliente</Label>
+              <Input
+                value={avisoTelefone}
+                onChange={(e) => setAvisoTelefone(e.target.value)}
+                placeholder="5511999999999"
+                className="text-xs"
+              />
+              <p className="text-[10px] text-slate-500">
+                Se estiver vazio, o cliente nao tem telefone no cadastro - digite aqui.
+              </p>
+            </div>
+
+            {!avisoPago ? (
+              <label className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={avisoEnviarLink}
+                  onChange={(e) => setAvisoEnviarLink(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span className="text-[11px] text-emerald-900 leading-tight">
+                  Incluir o link de pagamento (o cliente pode adiantar e escolher a forma)
+                </span>
+              </label>
+            ) : (
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5">
+                <p className="text-[11px] text-emerald-800">
+                  Esta OS ja esta paga - o aviso vai sem cobranca.
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <Label className="text-xs">Mensagem</Label>
+              <Textarea
+                value={avisoPrevia}
+                onChange={(e) => setAvisoPrevia(e.target.value)}
+                rows={12}
+                className="text-xs font-mono"
+                disabled={avisoCarregando}
+              />
+            </div>
+
+            {avisoErro && (
+              <div className="rounded-lg bg-red-50 border border-red-200 p-2.5">
+                <p className="text-[11px] text-red-700">{avisoErro}</p>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setAvisoOrder(null)}>
+              Fechar
+            </Button>
+            <Button
+              size="sm"
+              onClick={enviarAviso}
+              disabled={avisoEnviando || avisoCarregando || !avisoTelefone.trim()}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+            >
+              {avisoEnviando ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 mr-1 animate-spin" /> Enviando...
+                </>
+              ) : (
+                <>
+                  <Send className="h-3.5 w-3.5 mr-1" /> Enviar no WhatsApp
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ================= DETALHES ================= */}
       <Dialog open={detailModalOpen} onOpenChange={setDetailModalOpen}>
