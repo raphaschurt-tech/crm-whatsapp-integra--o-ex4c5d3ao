@@ -430,7 +430,7 @@ export function ProductQuoteModal({
       const savedQuote = await persistQuoteRecord('enviado')
 
       // 2. Monta o link de pagamento do projeto
-      const paymentLink = `${window.location.origin}/pagamento/${savedQuote.id}?token=${savedQuote.payment_token}`
+      const paymentLink = `${window.location.origin}/orcamento/${savedQuote.payment_token}`
 
       // 3. Monta o texto detalhado formatado para o WhatsApp
       const itemsListForMsg = selectedItems.map((it) => ({
@@ -524,7 +524,7 @@ export function ProductQuoteModal({
     try {
       // 1. Salva o orçamento com status 'enviado'
       const savedQuote = await persistQuoteRecord('enviado')
-      const paymentLink = `${window.location.origin}/pagamento/${savedQuote.id}?token=${savedQuote.payment_token}`
+      const paymentLink = `${window.location.origin}/orcamento/${savedQuote.payment_token}`
 
       // 2. Monta o corpo do texto
       const itemsListForMsg = selectedItems.map((it) => ({
@@ -599,7 +599,7 @@ export function ProductQuoteModal({
     try {
       // 1. Salva orçamento no banco com status 'enviado' (ou aprovado dependendo do fluxo)
       const savedQuote = await persistQuoteRecord('enviado')
-      const paymentLink = `${window.location.origin}/pagamento/${savedQuote.id}?token=${savedQuote.payment_token}`
+      const paymentLink = `${window.location.origin}/orcamento/${savedQuote.payment_token}`
 
       setGeneratedLink(paymentLink)
       setGeneratedQuoteNumber(savedQuote.number)

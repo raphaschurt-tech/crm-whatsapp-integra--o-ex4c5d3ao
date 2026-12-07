@@ -154,7 +154,7 @@ export default function QuoteDetail() {
 
   if (!quote) return <div className="p-8 text-center text-slate-500">Orçamento não encontrado.</div>
 
-  const paymentLink = `${window.location.origin}/pagamento/${quote.id}?token=${quote.payment_token}`
+  const paymentLink = `${window.location.origin}/orcamento/${quote.payment_token}`
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(paymentLink)

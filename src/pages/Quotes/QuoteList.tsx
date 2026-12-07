@@ -108,7 +108,7 @@ export default function QuoteList() {
 
   const handleCopyLink = (quote: Quote) => {
     const origin = window.location.origin
-    const link = `${origin}/pagamento/${quote.id}?token=${quote.payment_token}`
+    const link = `${origin}/orcamento/${quote.payment_token}`
     navigator.clipboard.writeText(link)
     setCopiedId(quote.id)
     toast({
@@ -121,7 +121,7 @@ export default function QuoteList() {
   const handleSendWhatsApp = (quote: Quote) => {
     const phone = quote.expand?.customer?.phone || whatsappNumber
     const origin = window.location.origin
-    const link = `${origin}/pagamento/${quote.id}?token=${quote.payment_token || ''}`
+    const link = `${origin}/orcamento/${quote.payment_token || ''}`
     const msg = buildQuoteMessage(
       quote.number || 'Orçamento',
       quote.expand?.customer?.name || 'Cliente',
