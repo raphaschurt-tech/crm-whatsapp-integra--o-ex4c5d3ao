@@ -20,7 +20,7 @@ import {
   SyncContactsResult,
 } from '@/services/customers'
 import { Customer } from '@/types/crm'
-import { matchCustomerSearch } from '@/lib/fuzzySearch'
+import { matchCustomerSearch, normalizeSearchText } from '@/lib/fuzzySearch'
 import { openWhatsApp } from '@/lib/whatsapp'
 import { useAuth } from '@/hooks/use-auth'
 import { useRealtime } from '@/hooks/use-realtime'
@@ -40,6 +40,10 @@ export default function CustomerList() {
   const [syncing, setSyncing] = useState(false)
   const [search, setSearch] = useState('')
   const [deletingId, setDeletingId] = useState<string | null>(null)
+
+  // PEDIDO DELE (08/12): a tela desenhava 8.621 linhas de uma vez, cada uma com
+  // varios botoes — era isso que travava. Agora desenha em partes de 100.
+  const [limite, setLimite] = useState(100)
 
   const loadCustomers = async () => {
     setLoading(true)
@@ -100,14 +104,40 @@ export default function CustomerList() {
     }
   }
 
+  // PEDIDO DELE (08/12): buscando "Pedro", tem que vir primeiro quem COMECA com
+  // Pedro ("Pedro Lima"), não "AUTO CENTER DOM PEDRO". A busca antiga filtrava
+  // mas mantinha a ordem alfabetica do banco.
   const filtered = useMemo(() => {
     if (!search.trim()) return customers
-    return customers.filter((c) => matchCustomerSearch(c, search))
+    const termo = normalizeSearchText(search)
+    const peso = (c: Customer) => {
+      const nome = normalizeSearchText(c.name)
+      if (nome.startsWith(termo)) return 0
+      if (nome.split(/\s+/).some((p) => p.startsWith(termo))) return 1
+      const contato = normalizeSearchText(c.contact_name)
+      if (contato.startsWith(termo)) return 2
+      if (nome.includes(termo)) return 3
+      return 4
+    }
+    return customers
+      .filter((c) => matchCustomerSearch(c, search))
+      .sort(
+        (a, b) =>
+          peso(a) - peso(b) ||
+          normalizeSearchText(a.name).localeCompare(normalizeSearchText(b.name)),
+      )
   }, [customers, search])
 
   useEffect(() => {
     if (updateTabTitle) updateTabTitle(`Clientes (${customers.length})`)
   }, [customers.length])
+
+  // Volta para 100 ao trocar a busca, para nao desenhar tudo de novo.
+  useEffect(() => {
+    setLimite(100)
+  }, [search])
+
+  const visiveis = useMemo(() => filtered.slice(0, limite), [filtered, limite])
 
   return (
     <div className="space-y-4">
@@ -164,7 +194,7 @@ export default function CustomerList() {
                 </td>
               </tr>
             ) : (
-              filtered.map((c) => {
+              visiveis.map((c) => {
                 const resolvedType = c.type || (c.cnpj ? 'PJ' : 'PF')
                 const doc = resolvedType === 'PF' ? c.cpf : c.cnpj
                 return (
@@ -279,6 +309,17 @@ export default function CustomerList() {
           </tbody>
         </table>
       </div>
+
+      {filtered.length > limite && (
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <span className="text-sm text-slate-500">
+            Mostrando {visiveis.length} de {filtered.length}
+          </span>
+          <Button variant="outline" onClick={() => setLimite((n) => n + 100)}>
+            Mostrar mais 100
+          </Button>
+        </div>
+      )}
     </div>
   )
 }
