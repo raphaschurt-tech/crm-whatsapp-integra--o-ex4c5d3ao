@@ -1162,23 +1162,31 @@ export default function OrderList() {
                 </Button>
               )}
 
-            {/* CANCELAR TUDO (nota + títulos + faturamento + OS) — só admin. */}
-            {selectedOrder && selectedOrder.commercial_status !== 'cancelado' && isAdmin && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setCancelTudoAvisos([])
-                  setCancelTudoMotivo('')
-                  setOrderToCancelarTudo(selectedOrder)
-                }}
-                className="text-xs border-rose-300 text-rose-800 hover:bg-rose-50"
-                title="Desfaz a venda: cancela nota, títulos, faturamento e a OS"
-              >
-                <XCircle className="h-3.5 w-3.5 mr-1" /> Cancelar tudo
-              </Button>
-            )}
+            {/* CANCELAR TUDO = cancelar a VENDA (nota + títulos + estoque + OS).
+                Só faz sentido depois de FATURAR — antes disso não há venda para
+                desfazer, e quem manda aqui é "Cancelar faturamento" ou "Voltar
+                para orçamento". Pedido dele 08/12: "tinha que aparecer esse botão
+                só quando já tivesse feito a venda, né? já tivesse faturado".
+                Só admin. */}
+            {selectedOrder &&
+              selectedOrder.commercial_status !== 'cancelado' &&
+              isAdmin &&
+              estaFaturada(selectedOrder) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setCancelTudoAvisos([])
+                    setCancelTudoMotivo('')
+                    setOrderToCancelarTudo(selectedOrder)
+                  }}
+                  className="text-xs border-rose-300 text-rose-800 hover:bg-rose-50"
+                  title="Desfaz a venda: cancela nota, títulos, faturamento e a OS"
+                >
+                  <XCircle className="h-3.5 w-3.5 mr-1" /> Cancelar tudo
+                </Button>
+              )}
 
             {selectedOrder && selectedOrder.commercial_status !== 'cancelado' && (
               <Button
