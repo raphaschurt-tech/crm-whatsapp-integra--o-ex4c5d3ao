@@ -408,13 +408,21 @@ export default function WhatsAppAtendimento() {
       const currentT0 = new Date().toISOString()
       setFrozenT0Iso(currentT0)
 
-      const [data, custList] = await Promise.all([
-        loadWhatsAppConversations({
-          daysWindow: DEFAULT_WHATSAPP_DAYS_WINDOW,
-          frozenT0Iso: currentT0,
-        }),
-        getCustomers().catch(() => [] as Customer[]),
-      ])
+      // PEDIDO DELE (08/12): a tela levava muito para abrir. A causa medida era a
+      // carga COMPLETA dos 8.621 clientes (10 MB, 18 paginas) rodando ANTES de
+      // qualquer coisa aparecer. Agora a lista de conversas entra sozinha e os
+      // clientes chegam logo depois (cache em memoria nas proximas aberturas).
+      const data = await loadWhatsAppConversations({
+        daysWindow: DEFAULT_WHATSAPP_DAYS_WINDOW,
+        frozenT0Iso: currentT0,
+      })
+
+      let custList: Customer[] = []
+      try {
+        custList = await getCustomers()
+      } catch {
+        custList = []
+      }
 
       // Se a busca de conversas retornar vazia por falha transitória ou 429,
       // NUNCA apagar as conversas que já estavam na tela
