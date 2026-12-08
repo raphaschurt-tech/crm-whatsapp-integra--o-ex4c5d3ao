@@ -394,8 +394,18 @@ export async function loadPipelineBoardData(): Promise<{
     //   'outbound' -> a última foi nossa -> sem bolinha
     // Confirmado contra o banco: 220 conversas inbound, todas com conversa real.
     const hasConversation = Boolean(summary && summary.tem_mensagens)
+    const inboundUltima = String(summary?.last_message_direction || '').toLowerCase() === 'inbound'
+    // Janela: mensagem de mais de 30 dias não é "mensagem nova". Medido em 08/12:
+    // das 220 conversas com a última mensagem do cliente, 83 eram de mais de 30
+    // dias (conversa fria) e 21 tinham menos de 24h.
+    const BOLINHA_JANELA_DIAS = 30
+    let recente = true
+    const ultimaEm = summary?.last_message_at ? new Date(summary.last_message_at).getTime() : 0
+    if (ultimaEm > 0) {
+      recente = Date.now() - ultimaEm <= BOLINHA_JANELA_DIAS * 24 * 60 * 60 * 1000
+    }
     const hasUnreadFromClient =
-      hasConversation && String(summary?.last_message_direction || '').toLowerCase() === 'inbound'
+      Boolean(summary && summary.tem_mensagens) && inboundUltima && recente
 
     return {
       customer,
