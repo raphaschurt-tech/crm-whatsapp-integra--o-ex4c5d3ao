@@ -2,6 +2,7 @@ import pb from '@/lib/pocketbase/client'
 import { withRetry } from '@/lib/retry'
 import { Customer, Quote } from '@/types/crm'
 import {
+  getCustomersByPhones,
   getCustomers,
   populateCustomerCache,
   getLastKnownCustomer,
@@ -897,18 +898,45 @@ export async function loadWhatsAppConversations(
  * Paginação leve de 1 a 2 páginas (até 500 resumos), sem varrer dezenas de milhares de mensagens
  */
 export async function loadWhatsAppConversationsFromSummaries(): Promise<WhatsAppCustomer[]> {
-  const [summariesList, customersList, allQuotesList] = await Promise.all([
-    withRetry(
-      () =>
-        pb.collection<ChatSummaryRecord>('chat_summaries').getList(1, 500, {
-          filter: 'tem_mensagens = true',
-          sort: '-last_message_at',
-        }),
-      { retries: 3, delayMs: 400 },
-    ).catch(() => ({ items: [] as ChatSummaryRecord[] })),
-    getCustomers().catch(() => [] as Customer[]),
-    getQuotes().catch(() => [] as Quote[]),
-  ])
+  // 1) Resumos primeiro: sao 631 e chegam rapido.
+  const summariesList = await withRetry(
+    () =>
+      pb.collection<ChatSummaryRecord>('chat_summaries').getList(1, 500, {
+        filter: 'tem_mensagens = true',
+        sort: '-last_message_at',
+      }),
+    { retries: 3, delayMs: 400 },
+  ).catch(() => ({ items: [] as ChatSummaryRecord[] }))
+
+  // 2) Clientes: PEDIDO DELE (08/12) — a tela demorava porque baixava os 8.621
+  // clientes (10 MB) antes de desenhar. Agora busca so os telefones que estao nos
+  // resumos (~600), e cai na carga completa apenas se nao achar quase ninguem —
+  // garantindo que nunca fique sem nome.
+  const telefones: string[] = []
+  for (const rec of summariesList.items) {
+    const cp = String(rec.canonical_phone || '').replace(/\D/g, '')
+    if (cp.length >= 10) telefones.push(cp)
+  }
+
+  let customersList: Customer[] = []
+  try {
+    customersList = await withRetry(() => getCustomersByPhones(telefones), {
+      retries: 2,
+      delayMs: 300,
+    })
+  } catch {
+    customersList = []
+  }
+
+  const achouPouco = telefones.length > 0 && customersList.length < telefones.length * 0.4
+  if (customersList.length === 0 || achouPouco) {
+    console.log(
+      `[CONV-LOAD] carga por telefone insuficiente (${customersList.length}/${telefones.length}); usando getCustomers() completo`,
+    )
+    customersList = await getCustomers().catch(() => [] as Customer[])
+  }
+
+  const allQuotesList = await getQuotes().catch(() => [] as Quote[])
 
   if (customersList.length > 0) {
     populateCustomerCache(customersList)

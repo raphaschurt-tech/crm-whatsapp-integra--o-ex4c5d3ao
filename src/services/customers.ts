@@ -154,6 +154,48 @@ export const getCustomer = (id: string) =>
   pb.collection<Customer>('customers').getOne(id, { expand: 'item_families' })
 
 /**
+ * PEDIDO DELE (08/12): a tela de Atendimento baixava os 8.621 clientes (10 MB)
+ * antes de desenhar. Esta funcao busca so os telefones presentes nos resumos de
+ * conversa (~600), em blocos, aproveitando o indice de `phones_all`.
+ * Nao popula o cache global: quem chama decide (populateCustomerCache) se vale.
+ */
+export async function getCustomersByPhones(telefones: string[]): Promise<Customer[]> {
+  const limpos = Array.from(
+    new Set(
+      (telefones || [])
+        .map((t) => String(t || '').replace(/\D/g, ''))
+        .filter((t) => t.length >= 10 && t.length <= 13),
+    ),
+  )
+  if (limpos.length === 0) return []
+
+  const vistos = new Map<string, Customer>()
+  const TAMANHO_BLOCO = 40
+
+  for (let i = 0; i < limpos.length; i += TAMANHO_BLOCO) {
+    const bloco = limpos.slice(i, i + TAMANHO_BLOCO)
+    const condicoes: string[] = []
+    for (const t of bloco) {
+      // canonical (DDD+numero) e com DDI 55
+      condicoes.push(`phones_all ~ "${t}"`)
+      if (t.length === 10 || t.length === 11) condicoes.push(`phones_all ~ "55${t}"`)
+    }
+    const filtro = `deleted != true && (${condicoes.join(' || ')})`
+    try {
+      const lista = await withRetry(
+        () => pb.collection<Customer>('customers').getFullList({ filter: filtro }),
+        { retries: 2, delayMs: 300 },
+      )
+      for (const c of lista) vistos.set(c.id, c)
+    } catch (err) {
+      console.warn('[getCustomersByPhones] bloco falhou:', err)
+    }
+  }
+
+  return Array.from(vistos.values())
+}
+
+/**
  * Normaliza documento removendo todos os caracteres não numéricos.
  */
 export const cleanDocument = (doc?: string): string => {

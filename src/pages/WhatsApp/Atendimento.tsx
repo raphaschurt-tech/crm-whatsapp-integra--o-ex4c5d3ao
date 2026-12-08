@@ -1384,6 +1384,30 @@ export default function WhatsAppAtendimento() {
         return Math.max(conv.lastTimestamp || 0, msgTs)
       }
 
+      // PEDIDO DELE (08/12): buscando "Pedro", o Pedro tem que vir antes de
+      // "Cesar Augusto Pedroso". Quem comeca com o termo vem primeiro; quem tem no
+      // meio ou no fim vem depois. Dentro de cada grupo: alfabetica quando ha busca
+      // ativa (antes era por data da ultima mensagem, e o resultado exato se perdia).
+      if (trimmedSearch) {
+        const termo = trimmedSearch.toLowerCase()
+        const normaliza = (s: string) =>
+          (s || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+        const peso = (conv: WhatsAppCustomer) => {
+          const nome = normaliza(conv.name)
+          const empresa = normaliza(conv.company || '')
+          if (nome.startsWith(termo)) return 0
+          if (empresa.startsWith(termo)) return 1
+          if (nome.split(/\s+/).some((p) => p.startsWith(termo))) return 2
+          if (nome.includes(termo)) return 3
+          if (empresa.includes(termo)) return 4
+          return 5
+        }
+        return peso(a) - peso(b) || normaliza(a.name).localeCompare(normaliza(b.name))
+      }
+
       switch (statusFilter) {
         case 'todos':
         case 'novo': {
