@@ -52,10 +52,11 @@ routerAdd(
     }
 
     // ---- TRAVA DE ADMIN (pedido dele 08/12) ----
+    // `e.get('authRecord')` NÃO existe nesta versão: o registro autenticado é `e.auth`
+    // (mesmo padrão das outras rotas do projeto, ex. /dfe/token/manage).
     let papel = ''
     try {
-      const authRec = e.get('authRecord')
-      if (authRec) papel = String(authRec.getString('role') || '')
+      if (e.auth) papel = String(e.auth.getString('role') || '')
     } catch (_) {
       papel = ''
     }
