@@ -20,8 +20,13 @@
 //   3. ESTOQUE: devolve o que foi baixado (entrada de estorno).
 //   4. OS: volta para aberta, com a forma de pagamento mantida para ele conferir.
 //
-// ⚠️ ADMIN ONLY: o requireAdmin abaixo é o que ele pediu — "só quem pode cancelar
-// a nota seria o ADM". O papel vem de users.role = 'admin'.
+// ⚠️ ADMIN ONLY: é o que ele pediu — "só quem pode cancelar a nota seria o ADM
+// ou alguém com acesso". O papel vem de users.role = 'admin'.
+//
+// ATENCAO: `$apis.requireAdmin` NAO EXISTE no PocketBase novo (v0.23+) — lá só há
+// requireAuth/requireSuperuserAuth. Por isso o login é exigido pelo middleware e o
+// papel é conferido aqui dentro, com a role do registro autenticado.
+// (Descoberto em 08/12: publicar com requireAdmin derrubaria a rota.)
 //
 // ⚠️ O ESTORNO NO CARTÃO NÃO É FEITO AQUI: o CRM não tem credencial do Mercado
 // Pago e o dinheiro volta para a fatura do cliente, não para a conta da RPA.
@@ -44,6 +49,22 @@ routerAdd(
       .slice(0, 300)
     if (!orderId) {
       return e.json(400, { success: false, error: 'order_id é obrigatório' })
+    }
+
+    // ---- TRAVA DE ADMIN (pedido dele 08/12) ----
+    let papel = ''
+    try {
+      const authRec = e.get('authRecord')
+      if (authRec) papel = String(authRec.getString('role') || '')
+    } catch (_) {
+      papel = ''
+    }
+    if (papel !== 'admin') {
+      console.log('[CANCELAR-TUDO-SEM-PERMISSAO]', JSON.stringify({ papel: papel }))
+      return e.json(403, {
+        success: false,
+        error: 'Só o administrador pode cancelar nota e faturamento.',
+      })
     }
 
     let order = null
@@ -327,5 +348,5 @@ routerAdd(
         '. A OS voltou para aberta.',
     })
   },
-  $apis.requireAdmin(),
+  $apis.requireAuth(),
 )
