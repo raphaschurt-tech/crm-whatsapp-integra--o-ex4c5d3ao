@@ -360,10 +360,11 @@ routerAdd('POST', '/backend/v1/quotes/aprovar/{token}', (e) => {
             const pr = txApp.findRecordById('products', pid)
             sku = pr.getString('sku') || ''
             nomeProd = pr.getString('name') || 'Produto'
-            const estoque = Number(pr.get('stock_quantity') || 0)
+            // ⭐ REGRA DO RAPHAEL (08/12): reserva a quantidade CHEIA, mesmo com
+            // estoque zero. Antes Math.min(qtd, disponivel) deixava a OS sem
+            // reserva nenhuma quando faltava peca, e outro cliente levava.
             const reserv = Number(pr.get('reserved_quantity') || 0)
-            const disponivel = Math.max(0, estoque - reserv)
-            reservado = Math.min(qtd, disponivel)
+            reservado = qtd
             if (reservado > 0) {
               pr.set('reserved_quantity', reserv + reservado)
               txApp.save(pr)

@@ -10,8 +10,14 @@ import {
   RefreshCw,
   AlertTriangle,
   Trash2,
+  CheckCircle2,
+  Loader2,
 } from 'lucide-react'
-import { getQuotes, deleteQuote } from '@/services/quotes'
+import { getQuotes, deleteQuote, updateQuoteStatus } from '@/services/quotes'
+import { convertQuoteToOrder } from '@/services/ordersService'
+import { getOrderItems } from '@/services/ordersService'
+import { printOrderPdf } from '@/services/orderPdfService'
+import pb from '@/lib/pocketbase/client'
 import { getSettings } from '@/services/settings'
 import { Quote } from '@/types/crm'
 import { formatCurrency, openWhatsApp, buildQuoteMessage } from '@/lib/whatsapp'
@@ -56,6 +62,9 @@ export default function QuoteList() {
   const [whatsappNumber, setWhatsappNumber] = useState('')
   const [quoteToDelete, setQuoteToDelete] = useState<Quote | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  // APROVAR DIRETO NA LISTA (pedido dele 08/12): aprova o orcamento e abre a OS
+  // sem precisar entrar no orcamento. Mesma logica do "Aprovado no balcao".
+  const [aprovandoId, setAprovandoId] = useState<string | null>(null)
   const { isAdmin } = useAuth()
 
   const loadData = async () => {
@@ -129,6 +138,63 @@ export default function QuoteList() {
       link,
     )
     openWhatsApp(phone, msg)
+  }
+
+  // ══ APROVAR NA LISTA → ABRE A OS (pedido dele 08/12) ══
+  // Mesmo efeito do botao dentro do orcamento: marca aprovado, converte em OS e
+  // imprime a folha. Aqui ele ve a lista inteira e resolve sem abrir um por um.
+  const handleAprovar = async (quote: Quote) => {
+    if (aprovandoId) return
+    setAprovandoId(quote.id)
+    try {
+      if (quote.status !== 'aprovado' && quote.status !== 'pago') {
+        await updateQuoteStatus(quote.id, 'aprovado')
+        await pb.collection('quotes').update(quote.id, {
+          approved_at: new Date().toISOString(),
+          approved_how: 'balcao',
+        })
+      }
+
+      const res = await convertQuoteToOrder({ quoteId: quote.id })
+
+      if (res.success && res.order) {
+        toast({
+          title: res.idempotent ? 'OS já existente' : 'OS aberta!',
+          description: `Código da OS: ${res.order.code}`,
+        })
+        try {
+          const itens = await getOrderItems(res.order.id)
+          await printOrderPdf({
+            order: res.order,
+            items: itens,
+            customer: quote.expand?.customer || null,
+          })
+        } catch (printErr) {
+          console.error('Falha ao imprimir a OS:', printErr)
+          toast({
+            title: 'OS aberta, mas a impressão não abriu',
+            description: 'Use o botão "Imprimir OS" na tela da OS.',
+            variant: 'destructive',
+          })
+        }
+        await loadData()
+        navigate('/pedidos')
+      } else {
+        toast({
+          title: 'Erro ao abrir a OS',
+          description: res.error || 'Falha na operação.',
+          variant: 'destructive',
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao aprovar',
+        description: err?.data?.error || err?.message || 'Falha na operação.',
+        variant: 'destructive',
+      })
+    } finally {
+      setAprovandoId(null)
+    }
   }
 
   const handleConfirmDelete = async () => {
@@ -285,6 +351,23 @@ export default function QuoteList() {
                       </div>
                     </td>
                     <td className="p-4 text-right space-x-1">
+                      {(quote.status === 'enviado' || quote.status === 'rascunho') && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={aprovandoId === quote.id}
+                          onClick={() => handleAprovar(quote)}
+                          className="text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 font-semibold"
+                          title="Aprovar e abrir a OS agora"
+                        >
+                          {aprovandoId === quote.id ? (
+                            <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-4 w-4 mr-1" />
+                          )}
+                          Aprovar
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"
@@ -352,6 +435,21 @@ export default function QuoteList() {
                     {formatCurrency(quote.total || 0)}
                   </span>
                   <div className="flex gap-1">
+                    {(quote.status === 'enviado' || quote.status === 'rascunho') && (
+                      <Button
+                        size="sm"
+                        disabled={aprovandoId === quote.id}
+                        onClick={() => handleAprovar(quote)}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                        title="Aprovar e abrir a OS"
+                      >
+                        {aprovandoId === quote.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4" />
+                        )}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"

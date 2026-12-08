@@ -248,10 +248,16 @@ routerAdd(
               sku = prodRec.getString('sku') || ''
               name = prodRec.getString('name') || 'Produto'
 
-              const stockQuantity = Number(prodRec.get('stock_quantity') || 0)
+              // ⭐ REGRA DITADA PELO RAPHAEL (08/12): reserva a quantidade CHEIA, mesmo
+              // com estoque zero. Antes era Math.min(qtyOrdered, available) — com
+              // estoque 0 a OS segurava ZERO e a peca ficava livre para outro cliente
+              // comprar enquanto a reposicao nao chegava.
+              //
+              // Com a reserva cheia: estoque 0 e reservado 2 -> disponivel = max(0, 0-2)
+              // = 0 (nada livre, que e o certo). Chegam 4 -> estoque 4, reservado 2,
+              // disponivel 2. NENHUM numero precisa ficar negativo.
               const reservedQuantity = Number(prodRec.get('reserved_quantity') || 0)
-              const available = Math.max(0, stockQuantity - reservedQuantity)
-              qtyReserved = Math.min(qtyOrdered, available)
+              qtyReserved = qtyOrdered
 
               if (qtyReserved > 0) {
                 prodRec.set('reserved_quantity', reservedQuantity + qtyReserved)

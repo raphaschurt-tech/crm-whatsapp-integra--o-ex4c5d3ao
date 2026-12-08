@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Loader2,
+  Lock,
 } from 'lucide-react'
 import { getQuote, getQuoteItems, updateQuoteStatus, deleteQuote } from '@/services/quotes'
 import { getPaymentsForQuote, createPayment } from '@/services/payments'
@@ -156,6 +157,10 @@ export default function QuoteDetail() {
   if (!quote) return <div className="p-8 text-center text-slate-500">Orçamento não encontrado.</div>
 
   const paymentLink = `${window.location.origin}/orcamento/${quote.payment_token}`
+
+  // ⭐ TRAVA (decisão dele 08/12): orçamento que já virou OS não se edita mais.
+  // Editar por aqui deixaria orçamento e OS com valores diferentes.
+  const bloqueadoPorOs = Boolean(existingOrder)
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(paymentLink)
@@ -560,13 +565,29 @@ export default function QuoteDetail() {
             <Download className="h-4 w-4 mr-1 text-emerald-600" /> Baixar PDF
           </Button>
 
-          <Button
-            variant="outline"
-            onClick={() => navigate(`/orcamentos/${quote.id}/editar`)}
-            className="text-xs text-slate-700"
-          >
-            <Edit className="h-4 w-4 mr-1" /> Editar
-          </Button>
+          {/* ⭐ TRAVA (decisão dele 08/12): aprovou e virou OS, o orçamento NÃO pode
+              mais ser editado — senão ele e a OS ficam diferentes. Para mexer, ele
+              cancela a OS: ela volta para o orçamento em aberto, ele edita e aprova
+              de novo. Forma de pagamento continua editável na OS até o faturamento. */}
+          {!bloqueadoPorOs && (
+            <Button
+              variant="outline"
+              onClick={() => navigate(`/orcamentos/${quote.id}/editar`)}
+              className="text-xs text-slate-700"
+            >
+              <Edit className="h-4 w-4 mr-1" /> Editar
+            </Button>
+          )}
+          {bloqueadoPorOs && (
+            <Button
+              variant="outline"
+              onClick={() => navigate('/pedidos')}
+              className="text-xs text-amber-800 border-amber-300 bg-amber-50/60 hover:bg-amber-100"
+              title="Orçamento travado porque já virou OS. Cancele a OS para voltar a editar."
+            >
+              <Lock className="h-4 w-4 mr-1" /> Travado pela OS — cancelar OS para editar
+            </Button>
+          )}
 
           {Boolean(quote.payment_token) && (
             <Button

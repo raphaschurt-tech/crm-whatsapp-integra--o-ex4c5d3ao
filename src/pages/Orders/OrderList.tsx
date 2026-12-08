@@ -18,6 +18,7 @@ import {
   BellRing,
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
+import { useAuth } from '@/hooks/use-auth'
 import { printOrderPdf } from '@/services/orderPdfService'
 import pb from '@/lib/pocketbase/client'
 import { Order, OrderItem, OrderCommercialStatus, OrderFinancialStatus } from '@/types/crm'
@@ -87,6 +88,18 @@ export default function OrderList() {
 
   // Cancelar a OS (a OS toda: devolve ao estoque sem reserva)
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null)
+  // VOLTAR PARA ORCAMENTO (decisão dele 08/12): cancela a OS e devolve o
+  // orçamento ao estado aberto, para ele corrigir e aprovar de novo.
+  const [orderToReabrir, setOrderToReabrir] = useState<Order | null>(null)
+  const [reabrindo, setReabrindo] = useState(false)
+  const [reabrirMotivo, setReabrirMotivo] = useState('')
+  const [reabrirErro, setReabrirErro] = useState('')
+  // CANCELAR TUDO: nota + títulos + faturamento + OS. Só admin.
+  const [orderToCancelarTudo, setOrderToCancelarTudo] = useState<Order | null>(null)
+  const [cancelandoTudo, setCancelandoTudo] = useState(false)
+  const [cancelTudoMotivo, setCancelTudoMotivo] = useState('')
+  const [cancelTudoAvisos, setCancelTudoAvisos] = useState<string[]>([])
+  const { isAdmin } = useAuth()
   const [canceling, setCanceling] = useState(false)
 
   // Faturar
@@ -490,6 +503,69 @@ export default function OrderList() {
       })
     } finally {
       setCancelandoFat(false)
+    }
+  }
+
+  // ══ VOLTAR PARA ORÇAMENTO (decisão dele 08/12) ══
+  // Cancela a OS e devolve o orçamento ao estado aberto. Serve para o caso
+  // normal de "preciso mudar uma peça": não perde nada, só recomeça a OS.
+  const handleConfirmReabrir = async () => {
+    if (!orderToReabrir) return
+    setReabrindo(true)
+    setReabrirErro('')
+    try {
+      const r = await pb.send<any>('/backend/v1/orders/cancelar-e-reabrir-orcamento', {
+        method: 'POST',
+        body: { order_id: orderToReabrir.id, reason: reabrirMotivo },
+      })
+      if (r && r.success) {
+        toast({
+          title: 'OS cancelada',
+          description: r.message || 'O orçamento voltou a ficar aberto para edição.',
+        })
+        setOrderToReabrir(null)
+        setReabrirMotivo('')
+        setDetailModalOpen(false)
+        await loadData()
+        if (r.quote_id) navigate(`/orcamentos/${r.quote_id}/editar`)
+        else navigate('/orcamentos')
+      } else {
+        setReabrirErro(r?.error || 'Não consegui cancelar a OS.')
+      }
+    } catch (err: any) {
+      setReabrirErro(err?.data?.error || err?.message || 'Falha na operação.')
+    } finally {
+      setReabrindo(false)
+    }
+  }
+
+  // ══ CANCELAR TUDO (nota + títulos + faturamento + OS) — só admin ══
+  const handleConfirmCancelarTudo = async () => {
+    if (!orderToCancelarTudo) return
+    setCancelandoTudo(true)
+    setCancelTudoAvisos([])
+    try {
+      const r = await pb.send<any>('/backend/v1/orders/cancelar-tudo', {
+        method: 'POST',
+        body: { order_id: orderToCancelarTudo.id, reason: cancelTudoMotivo },
+      })
+      if (r && r.success) {
+        toast({ title: 'Cancelado', description: r.message || 'A venda foi desfeita.' })
+        const lista = Array.isArray(r.avisos) ? r.avisos : []
+        if (lista.length > 0) {
+          setCancelTudoAvisos(lista)
+        } else {
+          setOrderToCancelarTudo(null)
+          setCancelTudoMotivo('')
+        }
+        await loadData()
+      } else {
+        setCancelTudoAvisos([r?.error || 'Não consegui cancelar.'])
+      }
+    } catch (err: any) {
+      setCancelTudoAvisos([err?.data?.error || err?.message || 'Falha na operação.'])
+    } finally {
+      setCancelandoTudo(false)
     }
   }
 
@@ -1064,6 +1140,45 @@ export default function OrderList() {
               </Button>
             )}
 
+            {/* VOLTAR PARA ORÇAMENTO (decisão dele 08/12): o caminho normal de
+                "preciso mudar uma peça". Só aparece antes de faturar. */}
+            {selectedOrder &&
+              selectedOrder.commercial_status !== 'cancelado' &&
+              !estaFaturada(selectedOrder) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setReabrirErro('')
+                    setReabrirMotivo('')
+                    setOrderToReabrir(selectedOrder)
+                  }}
+                  className="text-xs border-amber-300 text-amber-800 hover:bg-amber-50"
+                  title="Cancela a OS e devolve o orçamento para editar e aprovar de novo"
+                >
+                  <Undo2 className="h-3.5 w-3.5 mr-1" /> Voltar para orçamento
+                </Button>
+              )}
+
+            {/* CANCELAR TUDO (nota + títulos + faturamento + OS) — só admin. */}
+            {selectedOrder && selectedOrder.commercial_status !== 'cancelado' && isAdmin && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setCancelTudoAvisos([])
+                  setCancelTudoMotivo('')
+                  setOrderToCancelarTudo(selectedOrder)
+                }}
+                className="text-xs border-rose-300 text-rose-800 hover:bg-rose-50"
+                title="Desfaz a venda: cancela nota, títulos, faturamento e a OS"
+              >
+                <XCircle className="h-3.5 w-3.5 mr-1" /> Cancelar tudo
+              </Button>
+            )}
+
             {selectedOrder && selectedOrder.commercial_status !== 'cancelado' && (
               <Button
                 type="button"
@@ -1180,6 +1295,135 @@ export default function OrderList() {
       </Dialog>
 
       {/* ================= CANCELAR A OS ================= */}
+      {/* VOLTAR PARA ORÇAMENTO */}
+      <Dialog
+        open={!!orderToReabrir}
+        onOpenChange={(open) => {
+          if (!open && !reabrindo) {
+            setOrderToReabrir(null)
+            setReabrirErro('')
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-700">
+              <Undo2 className="h-5 w-5" /> Voltar {orderToReabrir?.code} para orçamento?
+            </DialogTitle>
+            <DialogDescription className="pt-1 text-slate-600 text-sm leading-relaxed">
+              A OS é cancelada e a reserva das peças volta ao estoque. O orçamento que a gerou abre
+              de novo para edição — você ajusta o que precisa, salva e aprova outra vez, e uma OS
+              nova nasce.
+              <br />
+              <br />
+              <strong>Nada é perdido.</strong> Só não dá para fazer isso depois de faturar.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-600">
+              Motivo (opcional, fica gravado)
+            </label>
+            <textarea
+              value={reabrirMotivo}
+              onChange={(e) => setReabrirMotivo(e.target.value)}
+              rows={2}
+              placeholder="Ex.: furou estoque, cliente trocou a marca da peça..."
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            />
+            {reabrirErro && (
+              <p className="rounded-md bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800">
+                {reabrirErro}
+              </p>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOrderToReabrir(null)}
+              disabled={reabrindo}
+            >
+              Não, manter a OS
+            </Button>
+            <Button
+              type="button"
+              onClick={handleConfirmReabrir}
+              disabled={reabrindo}
+              className="bg-amber-600 hover:bg-amber-700 text-white"
+            >
+              {reabrindo ? 'Cancelando...' : 'Sim, voltar para orçamento'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* CANCELAR TUDO */}
+      <Dialog
+        open={!!orderToCancelarTudo}
+        onOpenChange={(open) => {
+          if (!open && !cancelandoTudo) {
+            setOrderToCancelarTudo(null)
+            setCancelTudoAvisos([])
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-700">
+              <XCircle className="h-5 w-5" /> Cancelar tudo de {orderToCancelarTudo?.code}?
+            </DialogTitle>
+            <DialogDescription className="pt-1 text-slate-600 text-sm leading-relaxed">
+              Desfaz a venda inteira, nesta ordem:
+            </DialogDescription>
+          </DialogHeader>
+          <ol className="list-decimal pl-5 text-sm text-slate-700 space-y-1">
+            <li>cancela a nota fiscal (se já foi emitida)</li>
+            <li>cancela os títulos a receber — boleto, cartão, pix</li>
+            <li>devolve as peças ao estoque</li>
+            <li>a OS volta para aberta</li>
+          </ol>
+          <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+            Se o cliente pagou no <strong>cartão</strong>, o estorno é feito por você na maquininha
+            do Mercado Pago — o CRM não consegue devolver o dinheiro no cartão.
+          </div>
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-600">Motivo</label>
+            <textarea
+              value={cancelTudoMotivo}
+              onChange={(e) => setCancelTudoMotivo(e.target.value)}
+              rows={2}
+              placeholder="Ex.: cliente desistiu do serviço..."
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            />
+            {cancelTudoAvisos.length > 0 && (
+              <div className="rounded-md bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-800 space-y-1">
+                {cancelTudoAvisos.map((a, i) => (
+                  <p key={i}>• {a}</p>
+                ))}
+              </div>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOrderToCancelarTudo(null)}
+              disabled={cancelandoTudo}
+            >
+              Fechar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleConfirmCancelarTudo}
+              disabled={cancelandoTudo}
+            >
+              {cancelandoTudo ? 'Cancelando...' : 'Sim, cancelar tudo'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!orderToCancel} onOpenChange={(open) => !open && setOrderToCancel(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>

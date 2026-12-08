@@ -140,6 +140,11 @@ export default function QuoteForm() {
 
   const isEditing = Boolean(id)
 
+  // ⭐ TRAVA (decisão dele 08/12): orçamento aprovado / que já virou OS NÃO se
+  // edita mais. Só abre para edição enquanto está em rascunho/enviado/rejeitado.
+  // Para mexer depois de aprovado: cancelar a OS -> o orçamento volta a aberto.
+  const [travadoPorAprovacao, setTravadoPorAprovacao] = useState(false)
+
   const [loadError, setLoadError] = useState<string | null>(null)
 
   // Marca que os itens vieram do rascunho (evita que a gravação automática
@@ -184,6 +189,10 @@ export default function QuoteForm() {
 
       if (id) {
         const q = await getQuote(id)
+        // Orçamento já aprovado ou já com OS é somente leitura. A tela avisa e
+        // manda cancelar a OS; também bloqueia o salvar.
+        const st = String((q as any).status || '').toLowerCase()
+        setTravadoPorAprovacao(st === 'aprovado' || st === 'pago')
         setSelectedCustomer(q.customer)
         setDiscount(q.discount || 0)
         setNotes(q.notes || '')
@@ -487,6 +496,16 @@ export default function QuoteForm() {
   // criar o cadastro pelo telefone, e a variável local dele não existe aqui.
   const executeSave = async (andSendWhatsApp: boolean, clienteId: string) => {
     const validItems = items.filter(isItemValido)
+    // TRAVA (08/12): aprovado já virou OS — não grava por cima.
+    if (travadoPorAprovacao) {
+      toast({
+        title: 'Orçamento travado',
+        description:
+          'Este orçamento já foi aprovado e virou OS. Cancele a OS para voltar a editar.',
+        variant: 'destructive',
+      })
+      return
+    }
     setSaving(true)
     setSaveError(null)
     try {
@@ -704,6 +723,20 @@ export default function QuoteForm() {
           Cancelar
         </Button>
       </div>
+
+      {travadoPorAprovacao && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-bold mb-1">Orçamento travado</p>
+          <p>
+            Ele já foi aprovado e virou OS, então não pode mais ser alterado aqui — se alterasse, o
+            orçamento e a OS ficariam com valores diferentes.
+          </p>
+          <p className="mt-1">
+            Para mudar alguma coisa: volte para a tela da OS, cancele a OS, e este orçamento volta a
+            ficar aberto para edição.
+          </p>
+        </div>
+      )}
 
       <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-6">
         <div className="space-y-2">
