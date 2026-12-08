@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T18:18:03.172Z",
+  "generatedAt": "2026-12-08T18:19:53.596Z",
   "collections": [
     {
       "name": "users",
@@ -691,7 +691,7 @@
       "type": "base",
       "apiRules": {
         "list": "@request.auth.id != ''",
-        "view": "@request.auth.id != '' || payment_token != ''",
+        "view": "@request.auth.id != ''",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
         "delete": "@request.auth.id != '' && @request.auth.role = 'admin'"
