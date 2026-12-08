@@ -27,6 +27,7 @@ import {
 import { Quote, QuoteItem, Payment, PurchaseRequest, Order, User } from '@/types/crm'
 import { convertQuoteToOrder, getActiveOrderByQuoteId } from '@/services/ordersService'
 import { getUsers } from '@/services/users'
+import pb from '@/lib/pocketbase/client'
 import { useAuth } from '@/hooks/use-auth'
 import {
   Dialog,
@@ -311,6 +312,69 @@ export default function QuoteDetail() {
   }
 
   // Ação de conversão em pedido (Slice 1A)
+  // ══ APROVAR NO BALCAO E VIRAR OS (pedido dele 08/12) ══
+  // O cliente veio no balcao e aprovou o servico de boca. Ele cria o orcamento,
+  // marca "aprovado" e abre a OS na hora — sem enviar link e sem o cliente clicar
+  // em botao nenhum. O status vira 'aprovado', `approved_how` guarda que foi no
+  // balcao (nao confundir com aprovacao pelo link, que tem `approved_at` do cliente).
+  const handleAprovarNoBalcao = async () => {
+    if (!quote) return
+    setConvertingOrder(true)
+    try {
+      if (quote.status !== 'aprovado' && quote.status !== 'pago') {
+        await updateQuoteStatus(quote.id, 'aprovado')
+        await pb.collection('quotes').update(quote.id, {
+          approved_at: new Date().toISOString(),
+          approved_how: 'balcao',
+        })
+      }
+
+      const res = await convertQuoteToOrder({
+        quoteId: quote.id,
+        promisedDeliveryDate: promisedDeliveryDate || undefined,
+        responsibleUserId: responsibleUserId || (currentUser ? currentUser.id : undefined),
+      })
+
+      if (res.success && res.order) {
+        toast({
+          title: res.idempotent ? 'OS já existente' : 'OS aberta no balcão!',
+          description: `Código da OS: ${res.order.code}`,
+        })
+        try {
+          const itens = await getOrderItems(res.order.id)
+          await printOrderPdf({
+            order: res.order,
+            items: itens,
+            customer: quote.expand?.customer || null,
+          })
+        } catch (printErr) {
+          console.error('Falha ao imprimir a OS:', printErr)
+          toast({
+            title: 'OS aberta, mas a impressão não abriu',
+            description: 'Use o botão "Imprimir OS" na tela da OS.',
+            variant: 'destructive',
+          })
+        }
+        await loadData()
+        navigate('/pedidos')
+      } else {
+        toast({
+          title: 'Erro ao abrir a OS',
+          description: res.error || 'Falha na operação.',
+          variant: 'destructive',
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao aprovar no balcão',
+        description: err?.message || 'Falha na operação.',
+        variant: 'destructive',
+      })
+    } finally {
+      setConvertingOrder(false)
+    }
+  }
+
   const handleOpenConvertModal = () => {
     if (existingOrder) {
       navigate('/pedidos')
@@ -531,6 +595,29 @@ export default function QuoteDetail() {
               className="bg-emerald-500 hover:bg-emerald-600 text-white text-xs"
             >
               <FileCheck className="h-4 w-4 mr-1" /> Enviar Comprovante
+            </Button>
+          )}
+
+          {/* APROVAR NO BALCAO (pedido dele 08/12): o cliente aprovou de boca, no
+              balcao. Um clique marca o orcamento como aprovado e abre a OS, sem
+              depender de o cliente abrir o link e clicar em aprovar. */}
+          {!existingOrder && quote.status !== 'aprovado' && quote.status !== 'pago' && (
+            <Button
+              onClick={handleAprovarNoBalcao}
+              disabled={convertingOrder || items.length === 0}
+              className="text-xs font-bold text-white shadow-xs bg-amber-600 hover:bg-amber-700"
+              title={
+                items.length === 0
+                  ? 'Adicione ao menos um item antes de virar OS'
+                  : 'Cliente aprovou no balcão: abre a OS agora'
+              }
+            >
+              {convertingOrder ? (
+                <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+              ) : (
+                <CheckCircle className="h-4 w-4 mr-1.5" />
+              )}
+              Aprovado no balcão → abrir OS
             </Button>
           )}
 
