@@ -158,6 +158,44 @@ routerAdd(
         orderInTx.set('commercial_status', 'cancelado')
         txApp.save(orderInTx)
         order = orderInTx
+
+        // 5. ⭐ ORÇAMENTO VOLTA A FICAR EDITÁVEL (correção 08/12)
+        // Ele reclamou, com razão: cancelou a OS em Pedidos e o orçamento
+        // continuou 'aprovado' — travado, sem poder editar. A expectativa dele é
+        // óbvia: "quando cancelar a OS, ela tem que retornar como orçamento e eu
+        // alterar o que eu quiser". Sem este trecho, cancelar a OS deixava o
+        // orçamento num limbo: nem OS viva, nem orçamento editável.
+        const qidCancel = String(orderInTx.getString('quote_id') || '')
+        if (qidCancel) {
+          try {
+            // Se outra OS viva ainda usa este orçamento, não mexe no status.
+            const outras = txApp.findRecordsByFilter(
+              'orders',
+              "quote_id = {:q} && commercial_status != 'cancelado'",
+              '-created',
+              1,
+              0,
+              { q: qidCancel },
+            )
+            if (outras && outras.length > 0) {
+              console.log('[ORDERS-CANCEL-QUOTE-MANTIDO]', JSON.stringify({ quote: qidCancel }))
+            } else {
+              const qCancel = txApp.findRecordById('quotes', qidCancel)
+              qCancel.set('status', 'enviado')
+              qCancel.set('approved_at', null)
+              qCancel.set('approved_how', '')
+              qCancel.set('rejected_at', null)
+              qCancel.set('rejection_reason', '')
+              txApp.save(qCancel)
+              console.log(
+                '[ORDERS-CANCEL-QUOTE-REABERTO]',
+                JSON.stringify({ orcamento: qCancel.getString('number') || qidCancel }),
+              )
+            }
+          } catch (qErrCancel) {
+            console.log('[ORDERS-CANCEL-QUOTE-ERR]', String(qErrCancel).slice(0, 160))
+          }
+        }
       })
     } catch (txErr) {
       console.log('[ORDERS-CANCEL-TX-ERROR]', String(txErr))

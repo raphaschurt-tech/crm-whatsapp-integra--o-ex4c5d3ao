@@ -578,7 +578,8 @@ export default function OrderList() {
       if (res.success) {
         toast({
           title: res.idempotent ? 'OS já cancelada' : 'OS cancelada',
-          description: 'As peças voltaram ao estoque sem reserva.',
+          description:
+            'As peças voltaram ao estoque sem reserva. O orçamento voltou a ficar aberto para edição.',
         })
         setOrderToCancel(null)
         if (selectedOrder && selectedOrder.id === orderToCancel.id) setDetailModalOpen(false)
@@ -1431,8 +1432,9 @@ export default function OrderList() {
               <Ban className="h-5 w-5" /> Cancelar a OS {orderToCancel?.code}?
             </DialogTitle>
             <DialogDescription>
-              Cancela a OS inteira: as peças voltam ao estoque <strong>sem reserva</strong>. Se você
-              quer apenas desfazer a venda e manter a OS, use "Cancelar faturamento".
+              Cancela a OS inteira: as peças voltam ao estoque <strong>sem reserva</strong> e o
+              orçamento que a gerou <strong>volta a ficar aberto para edição</strong>. Se você quer
+              apenas desfazer a venda e manter a OS, use "Cancelar faturamento".
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">
