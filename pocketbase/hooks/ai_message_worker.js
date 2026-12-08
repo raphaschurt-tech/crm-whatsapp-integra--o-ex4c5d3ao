@@ -1065,7 +1065,12 @@ onRecordAfterCreateSuccess((e) => {
     }
     let mensagensDoAtendente = 0
     try {
-      const corteConversa = new Date(Date.now() - 6 * 3600 * 1000).toISOString()
+      // ⚠️ POCKETBASE NAO ACEITA DATA COM 'T' NO FILTRO (provado 08/12):
+      //   created >= '2026-12-08T14:32:00Z'  -> 0 registros
+      //   created >= '2026-12-08 14:32:00Z'  -> 8 registros
+      // Com toISOString() o filtro vinha vazio e a IA respondia SEM HISTÓRICO
+      // (caso Juliano Corsa Montana, 17:20). Formato correto: espaco, sem 'T'.
+      const corteConversa = new Date(Date.now() - 6 * 3600 * 1000).toISOString().replace('T', ' ')
       const foneSql = String(phone || '').replace(/'/g, "\\'")
       const conversaRecente = $app.findRecordsByFilter(
         'webhook_received',
