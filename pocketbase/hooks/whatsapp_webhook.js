@@ -2702,10 +2702,11 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       // recente da IA para este telefone, não é o atendente: é a própria IA.
       let ehEcoDaPropriaIa = false
       if (!enviadaPeloCrm) {
-        try {
-          const textoEco = String(incomingText || '').trim()
-          if (textoEco) {
-            const corteEco = new Date(Date.now() - 10 * 60 * 1000).toISOString()
+        const textoEco = String(incomingText || '').trim()
+        if (textoEco) {
+          // (1) resposta registrada pelo worker da IA
+          try {
+            const corteEco = new Date(Date.now() - 15 * 60 * 1000).toISOString()
             const respostasIa = $app.findRecordsByFilter(
               'message_processing',
               'phone = {:phone} && replySent = true && created >= {:corte}',
@@ -2720,9 +2721,39 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
                 break
               }
             }
+          } catch (ecoErr) {
+            console.log('[IA-ECO-CHECK-ERR]', String(ecoErr).slice(0, 120))
           }
-        } catch (ecoErr) {
-          console.log('[IA-ECO-CHECK-ERR]', String(ecoErr).slice(0, 120))
+
+          // (2) saida recente IDENTICA pelo numero conectado. Só a IA/CRM escreve por
+          // ele; se o texto acabou de sair igual, não é o atendente digitando no celular.
+          if (!ehEcoDaPropriaIa) {
+            try {
+              const corteSaida = new Date(Date.now() - 2 * 60 * 1000).toISOString()
+              const saidas = $app.findRecordsByFilter(
+                'webhook_received',
+                'fromMe = true && created >= {:corte}',
+                '-created',
+                25,
+                0,
+                { corte: corteSaida },
+              )
+              for (let i = 0; i < (saidas || []).length; i++) {
+                const donoFone = String(saidas[i].getString('phone') || '')
+                if (donoFone.indexOf(normalizedPhone) < 0) continue
+                let textoOut = saidas[i].get('text')
+                if (typeof textoOut === 'object' && textoOut !== null) {
+                  textoOut = textoOut.message || textoOut.text || ''
+                }
+                if (String(textoOut || '').trim() === textoEco) {
+                  ehEcoDaPropriaIa = true
+                  break
+                }
+              }
+            } catch (saidaErr) {
+              console.log('[IA-ECO-SAIDA-ERR]', String(saidaErr).slice(0, 120))
+            }
+          }
         }
       }
       // BUG CORRIGIDO (26/11 18:33 BRT, caso DWS 5511991744145): a mensagem
