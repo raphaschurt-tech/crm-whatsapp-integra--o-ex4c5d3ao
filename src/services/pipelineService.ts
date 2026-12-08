@@ -387,17 +387,15 @@ export async function loadPipelineBoardData(): Promise<{
     // Regra: a última mensagem da conversa é do CLIENTE (inbound) e ele ainda não
     // respondeu/resolveu. `last_message_direction` é gravado no chat_summaries pelo
     // hook webhook_collection_received.js a cada mensagem que chega.
+    // A bolinha NÃO usa unread_count: medido em 08/12, 122 das 257 conversas com
+    // badge tinham last_message_direction = 'outbound' (badge velho que nunca
+    // zerou). O critério confiável é o sentido da última mensagem:
+    //   'inbound'  -> o cliente falou por último e ainda não foi respondido -> bolinha
+    //   'outbound' -> a última foi nossa -> sem bolinha
+    // Confirmado contra o banco: 220 conversas inbound, todas com conversa real.
     const hasConversation = Boolean(summary && summary.tem_mensagens)
-    // A bolinha some exatamente quando o badge some: abrir no Atendimento aqui no
-    // CRM, ou ler no celular (webhook READ_BY_ME) — os dois zeram unread_count.
-    // Se o campo nunca foi preenchido, cai no sentido da última mensagem.
-    const unreadBruto = summary ? summary.unread_count : undefined
-    const temContador = typeof unreadBruto === 'number'
-    const hasUnreadFromClient = !hasConversation
-      ? false
-      : temContador
-        ? Number(unreadBruto) > 0
-        : String(summary?.last_message_direction || '').toLowerCase() === 'inbound'
+    const hasUnreadFromClient =
+      hasConversation && String(summary?.last_message_direction || '').toLowerCase() === 'inbound'
 
     return {
       customer,
