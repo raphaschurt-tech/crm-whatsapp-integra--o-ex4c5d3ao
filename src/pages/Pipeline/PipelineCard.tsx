@@ -56,7 +56,10 @@ export const PipelineCard: React.FC<PipelineCardProps> = ({
   // Card na coluna Lead não visto pisca com borda vermelha
   const isUnseenLead = columnId === 'novo_lead' && customer.lead_viewed === false
 
-  // Nome da pessoa de contato: só exibe se preenchido e não for apenas o número de telefone
+  // Bordinha verde discreta: o cliente mandou a última mensagem e ela ainda não
+  // foi respondida (pedido dele 08/12 — trabalhar tudo pelo funil).
+  const hasNewMessage = Boolean(card.hasUnreadFromClient)
+
   const rawContactName = customer.contact_name?.trim() || ''
   const cleanPhone = (customer.phone || '').replace(/\D/g, '')
   const cleanContact = rawContactName.replace(/\D/g, '')
@@ -86,6 +89,16 @@ export const PipelineCard: React.FC<PipelineCardProps> = ({
       {/* Top Header: Tipo + Origem + Nome + Grip */}
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-1 min-w-0">
+          {hasNewMessage && (
+            <span
+              className="relative flex h-2 w-2 shrink-0"
+              title="Mensagem nova do cliente — ainda sem resposta"
+              aria-label="Mensagem nova do cliente"
+            >
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500 ring-1 ring-white" />
+            </span>
+          )}
           {isSupplier && (
             <span
               className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 bg-amber-100 text-amber-800"

@@ -97,6 +97,16 @@ export interface PipelineCardData {
   whatsappConversation: WhatsAppCustomer | null
   activePurchaseCount?: number
   firstActivePurchaseId?: string
+  /**
+   * Última mensagem recebida é do cliente e ainda não respondida.
+   * Alimenta a bolinha verde do card no funil (pedido dele 08/12).
+   */
+  hasUnreadFromClient?: boolean
+  /**
+   * Cliente tem conversa de WhatsApp conhecida (chat_summaries).
+   * Usado para saber se a bolinha pode existir naquele card.
+   */
+  hasConversation?: boolean
 }
 
 /**
@@ -373,6 +383,22 @@ export async function loadPipelineBoardData(): Promise<{
 
     const custPurchases = activePurchasesByCustomer.get(customer.id) || []
 
+    // ---- Bolinha de mensagem nova (pedido dele 08/12) ----
+    // Regra: a última mensagem da conversa é do CLIENTE (inbound) e ele ainda não
+    // respondeu/resolveu. `last_message_direction` é gravado no chat_summaries pelo
+    // hook webhook_collection_received.js a cada mensagem que chega.
+    const hasConversation = Boolean(summary && summary.tem_mensagens)
+    // A bolinha some exatamente quando o badge some: abrir no Atendimento aqui no
+    // CRM, ou ler no celular (webhook READ_BY_ME) — os dois zeram unread_count.
+    // Se o campo nunca foi preenchido, cai no sentido da última mensagem.
+    const unreadBruto = summary ? summary.unread_count : undefined
+    const temContador = typeof unreadBruto === 'number'
+    const hasUnreadFromClient = !hasConversation
+      ? false
+      : temContador
+        ? Number(unreadBruto) > 0
+        : String(summary?.last_message_direction || '').toLowerCase() === 'inbound'
+
     return {
       customer,
       columnId,
@@ -387,6 +413,8 @@ export async function loadPipelineBoardData(): Promise<{
       whatsappConversation: null,
       activePurchaseCount: custPurchases.length,
       firstActivePurchaseId: custPurchases[0]?.id,
+      hasUnreadFromClient,
+      hasConversation,
     }
   })
 

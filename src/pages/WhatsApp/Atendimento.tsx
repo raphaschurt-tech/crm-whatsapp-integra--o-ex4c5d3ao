@@ -1205,6 +1205,17 @@ export default function WhatsAppAtendimento() {
     }
   }, [activeCustomer?.id, activeCustomer?.messages?.length, activeCustomer?.summaryId])
 
+  // Abrir a conversa AQUI também marca o lead como visto (pedido dele 08/12):
+  // antes só clicar no card do funil apagava a borda vermelha, obrigando a clicar
+  // duas vezes na mesma pessoa (uma no Atendimento, outra no funil).
+  useEffect(() => {
+    const cid = activeCustomer?.customerId
+    if (!cid) return
+    pb.collection('customers')
+      .update(cid, { lead_viewed: true })
+      .catch(() => {})
+  }, [activeCustomer?.customerId])
+
   const checkIfNearBottom = () => {
     const el = chatContainerRef.current
     if (!el) return true
