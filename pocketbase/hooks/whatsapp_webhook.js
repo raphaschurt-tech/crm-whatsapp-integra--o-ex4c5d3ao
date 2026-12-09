@@ -1867,6 +1867,13 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
       } else if (!textoFinal && isAudio) {
         // ÁUDIO: registrar que existe, para a IA não fingir que entendeu
         textoFinal = '[ÁUDIO RECEBIDO] mensagem de voz — conteúdo não transcrito'
+      } else if (!textoFinal && attachmentType === 'image') {
+        // FOTO SEM LEGENDA (caso Daniel Sales, 09/12 10:53): o cliente MANDOU as
+        // fotos que a IA pediu e o registro ia com texto vazio. A IA não sabia
+        // que a foto chegou e pedia a foto de novo.
+        textoFinal = '[FOTO RECEBIDA] o cliente enviou uma imagem'
+      } else if (!textoFinal && attachmentType === 'video') {
+        textoFinal = '[VÍDEO RECEBIDO] o cliente enviou um vídeo'
       }
       // O texto FINAL já resolve contato/áudio; body.text vem vazio nesses casos.
       const _temTextoNoBody = String((body.text && (body.text.message || body.text)) || '').trim()
