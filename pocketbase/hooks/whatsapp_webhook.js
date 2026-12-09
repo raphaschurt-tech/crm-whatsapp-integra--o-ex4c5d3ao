@@ -2434,32 +2434,49 @@ routerAdd('POST', '/backend/v1/whatsapp/webhook', (e) => {
               { o: OWNER_PHONE, s: 'aguardando' },
             )
             const vinculo = outs && outs.length > 0 ? outs[0] : null
+
+            // ============================================================
+            // FIX 09/12 — VAZAMENTO PARA O LÚCIO.
+            // ------------------------------------------------------------
+            // O dono agendou "teste teste" para si mesmo. O disparo programado
+            // entregou certo no número dele; o ECO dessa mensagem voltou ao
+            // webhook e o /r usou o vínculo ABERTO do Lúcio (escalado 10 min
+            // antes, motivo cobrança) para mandar "Teste, teste." AO CLIENTE.
+            //
+            // Duas causas somadas:
+            //  (a) sem `referenceMessageId` o /r aceitava qualquer texto do dono
+            //      desde que existisse vínculo "aguardando" — adivinhação;
+            //  (b) o cálculo da idade do vínculo estava QUEBRADO:
+            //      '2026-12-09 13:25:40.611Z'.replace(' ','T') + 'Z' gerava
+            //      '...611ZZ', new Date() = NaN, idadeMin sempre 99999 — ou seja
+            //      a janela de 30 min nunca valeu e TODO vínculo antigo passava.
+            //
+            // Agora, SEM referência ao aviso, não envia nada. A resposta citada
+            // continua funcionando pelo caminho com `refId` acima, que confere o
+            // `notice_message_id` e loga [R-REPLY-CONFIRMADO].
+            // ============================================================
             const criadoEm = vinculo
               ? new Date(
-                  String(vinculo.getString('created') || '').replace(' ', 'T') + 'Z',
+                  String(vinculo.getString('created') || '')
+                    .trim()
+                    .replace(' ', 'T')
+                    .replace(/Z+$/, '') + 'Z',
                 ).getTime()
               : 0
-            const idadeMin = criadoEm > 0 ? (Date.now() - criadoEm) / 60000 : 99999
-            // Sem referência, só aceita se o aviso saiu há pouco (30 min): é a janela
-            // real de alguém ler o aviso e responder. Fora dela, é conversa interna.
-            // 02/12: era 5 min e não dava tempo de ler o aviso e responder.
-            if (vinculo && idadeMin <= 30) {
-              destino = vinculo
-              console.log(
-                '[R-JANELA-RECENTE]',
-                JSON.stringify({ destino: vinculo.id, idadeMin: Math.round(idadeMin) }),
-              )
-            } else {
-              console.log(
-                '[R-BLOQUEADO-SEM-REFERENCIA]',
-                JSON.stringify({
-                  textSample: rawCmdText.slice(0, 70),
-                  idadeMin: Math.round(idadeMin),
-                  reason: 'Nao e resposta a um aviso de escalada',
-                }),
-              )
-              return e.json(200, { status: 'r_blocked_not_a_reply' })
-            }
+            const idadeMin =
+              criadoEm > 0 && !isNaN(criadoEm) ? (Date.now() - criadoEm) / 60000 : 99999
+
+            console.log(
+              '[R-BLOQUEADO-SEM-REFERENCIA]',
+              JSON.stringify({
+                textSample: rawCmdText.slice(0, 70),
+                idadeMin: Math.round(idadeMin),
+                tinhaVinculo: Boolean(vinculo),
+                reason:
+                  'Sem citacao do aviso de escalada nao ha como saber a quem o dono quis responder',
+              }),
+            )
+            return e.json(200, { status: 'r_blocked_not_a_reply' })
           }
         } catch (refErr) {
           // NUNCA engolir: se a busca do vinculo falhar, o /r nao envia e ele
