@@ -16,16 +16,49 @@
 //   tentativa vira `erro` e PARA — nada de laço tentando para sempre.
 // - NUNCA reenvia o que já foi marcado `enviado`.
 //
-// ⚠️ O agendamento é gravado em BRASÍLIA e o `send_at` é comparado já convertido.
-// Ou seja: se ele marcar 10:00 no CRM, sai 10:00 daqui — não 10:00 UTC (que
-// seria 07:00 daqui). Foi exatamente o erro do lembrete de 31/12.
+// ⚠️ ARMADILHA RESOLVIDA EM 09/12 — DISPARO ADIANTADO
+// Uma mensagem marcada para 09:39 saiu às 09:35, na hora em que foi salva.
+// Causa: a busca por data não devolvia o registro e o código caía num plano B
+// que comparava TEXTO:
+//     '2026-12-09 12:39:00' <= '2026-12-09T09:35:00'   -> VERDADEIRO
+// (no 11º caractere, espaço 0x20 é MENOR que a letra 'T' 0x54). Ou seja:
+// qualquer horário do mesmo dia passava, independente da hora.
+// Agora o vencimento é comparado em DATA (milissegundos), nunca como texto.
+//
+// REPETIÇÃO E CONTAS (09/12)
+// - repeat_rule semanal/mensal/anual: depois de enviar, o próprio cron cria a
+//   próxima ocorrência (mesma hora do dia; dia 31 vira o último dia do mês).
+// - due_date + lead_days: aviso de vencimento de conta (luz, telefone, o que
+//   não vem no DDA). Depois de avisar, agenda o aviso do mês seguinte.
 //
 // COMO O CÁLCULO DO VALE TRANSPORTE SE LIGA A ISTO
 // O vale transporte não precisa de uma regra própria aqui: basta criar uma
 // scheduled_messages com kind='vale_transporte' e o texto já montado. O hook
 // que calcula o vale (financial_module.js) pode gravar essa linha no mesmo
-// momento em que gera os lançamentos. Assim, "calcular" e "avisar quem paga"
-// passam a ser o mesmo evento, sem ninguém no meio.
+// momento em que gera os lançamentos.
+
+// ---------- auxiliares (fora do callback: o JSVM não garante escopo por ciclo) ----------
+
+// Converte a data do registro em milissegundos.
+// Aceita 'AAAA-MM-DD HH:MM:SS.sssZ' (UTC, como o PocketBase devolve)
+// e 'AAAA-MM-DDTHH:MM:SS-03:00' (como a tela grava).
+function schedParaMs(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return null
+  const iso = s.indexOf('T') >= 0 ? s : s.replace(' ', 'T')
+  const ms = new Date(iso).getTime()
+  return isNaN(ms) ? null : ms
+}
+
+// Último dia do mês (mes 0..11). Usado para vencimento dia 31 / 29-02:
+// o dia nunca "vaza" para o mês seguinte.
+function schedUltimoDia(ano, mes) {
+  return new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate()
+}
+
+function sched2(n) {
+  return n < 10 ? '0' + n : String(n)
+}
 
 cronAdd('scheduled-messages-dispatcher', '*/5 * * * *', () => {
   console.log('[SCHED-MSG-CRON-START]', new Date().toISOString())
@@ -59,42 +92,35 @@ cronAdd('scheduled-messages-dispatcher', '*/5 * * * *', () => {
     'Client-Token': zapiClientToken,
   }
 
-  // ---------- o que já venceu ----------
-  // Compara em horário de Brasília: o send_at gravado já é local, então
-  // o "agora" também precisa ser local para a conta fechar.
-  const agoraBr = new Date(Date.now() - 3 * 3600 * 1000)
-  const agoraIso = agoraBr.toISOString().replace('Z', '')
+  // ---------- o que já venceu (comparado em DATA, nunca em texto) ----------
+  const agoraMs = Date.now()
 
   let pendentes = []
   try {
-    pendentes = $app.findRecordsByFilter(
+    const todos = $app.findRecordsByFilter(
       'scheduled_messages',
-      "status = 'pendente' && send_at <= {:agora}",
+      "status = 'pendente'",
       'send_at',
-      50,
+      200,
       0,
-      { agora: agoraIso },
     )
-  } catch (errBusca) {
-    // Fallback: alguns filtros de data recusam string; busca simples e compara aqui
-    try {
-      const todos = $app.findRecordsByFilter(
-        'scheduled_messages',
-        "status = 'pendente'",
-        'send_at',
-        100,
-        0,
-      )
-      pendentes = []
-      for (let i = 0; i < todos.length; i++) {
-        const raw = String(todos[i].getString('send_at') || '')
-        const limpo = raw.replace('T', ' ').replace('Z', '').slice(0, 19)
-        if (limpo && limpo <= agoraIso.slice(0, 19)) pendentes.push(todos[i])
+    for (let i = 0; i < todos.length; i++) {
+      const ms = schedParaMs(todos[i].getString('send_at'))
+      if (ms === null) {
+        // data ilegível: não dispara e avisa no painel em vez de mandar errado
+        try {
+          const m = todos[i]
+          m.set('status', 'erro')
+          m.set('last_error', 'Data de envio ilegível: ' + String(m.getString('send_at') || ''))
+          $app.save(m)
+        } catch (_) {}
+        continue
       }
-    } catch (errBusca2) {
-      console.log('[SCHED-MSG-CRON-ABORT]', 'Falha ao buscar pendentes: ' + String(errBusca2))
-      return
+      if (ms <= agoraMs) pendentes.push(todos[i])
     }
+  } catch (errBusca) {
+    console.log('[SCHED-MSG-CRON-ABORT]', 'Falha ao buscar pendentes: ' + String(errBusca))
+    return
   }
 
   if (!pendentes || pendentes.length === 0) {
@@ -229,6 +255,178 @@ cronAdd('scheduled-messages-dispatcher', '*/5 * * * *', () => {
         '[SCHED-MSG-ENVIADO]',
         JSON.stringify({ id: msgId, destino: nomeDestino, http: httpStatus }),
       )
+
+      // ==============================================================
+      // REPETIÇÃO (09/12): semanal / mensal / anual.
+      // Gerar a PRÓXIMA ocorrência aqui, depois do envio confirmado, é o que
+      // faz a repetição sobreviver sem ninguém reabrir a tela.
+      // Falha aqui NUNCA desfaz o envio já feito — só loga.
+      // ==============================================================
+      try {
+        const regra = String(msg.getString('repeat_rule') || '')
+        if (regra === 'semanal' || regra === 'mensal' || regra === 'anual') {
+          const feitas = Number(msg.getInt('repeat_done') || 0) + 1
+          const limiteQtd = Number(msg.getInt('repeat_count') || 0)
+          const podeGerar = limiteQtd <= 0 || feitas < limiteQtd
+
+          // data base = o próprio envio desta ocorrência
+          const baseRaw = String(msg.getString('send_at') || '')
+          const baseIso = baseRaw.indexOf('T') >= 0 ? baseRaw : baseRaw.replace(' ', 'T')
+          const baseMs = new Date(baseIso).getTime()
+
+          let limitMs = 0
+          const untilRaw = String(msg.getString('repeat_until') || '')
+          if (untilRaw) {
+            const ui = untilRaw.indexOf('T') >= 0 ? untilRaw : untilRaw.replace(' ', 'T')
+            limitMs = new Date(ui).getTime() || 0
+          }
+
+          if (isNaN(baseMs)) {
+            console.log('[SCHED-MSG-REPETICAO] data base ilegível, sem próxima:', baseRaw)
+          } else if (!podeGerar) {
+            console.log('[SCHED-MSG-REPETICAO] limite de repetições atingido:', feitas)
+          } else {
+            // Dia 31 no mês seguinte: somar mês em 31/01 cai em 03/03.
+            // Regra do negócio: vencimento dia 31 repete no ÚLTIMO dia do mês
+            // seguinte (28/29 de fevereiro, 30 de abril...), nunca "vaza".
+            const baseAno = Number(baseIso.slice(0, 4))
+            const baseMes = Number(baseIso.slice(5, 7)) - 1
+            const baseDia = Number(baseIso.slice(8, 10))
+            const horaHH = baseIso.slice(11, 16)
+
+            let ano2 = baseAno
+            let mes2 = baseMes
+            let dia2 = baseDia
+
+            if (regra === 'semanal') {
+              const dSem = new Date(baseMs + 7 * 24 * 3600 * 1000)
+              ano2 = dSem.getUTCFullYear()
+              mes2 = dSem.getUTCMonth()
+              dia2 = dSem.getUTCDate()
+            } else if (regra === 'mensal') {
+              mes2 = baseMes + 1
+              if (mes2 > 11) {
+                mes2 = 0
+                ano2 = baseAno + 1
+              }
+              dia2 = Math.min(baseDia, schedUltimoDia(ano2, mes2))
+            } else {
+              ano2 = baseAno + 1
+              dia2 = Math.min(baseDia, schedUltimoDia(ano2, mes2))
+            }
+
+            const proximaIso =
+              String(ano2) +
+              '-' +
+              sched2(mes2 + 1) +
+              '-' +
+              sched2(dia2) +
+              'T' +
+              horaHH +
+              ':00.000-03:00'
+
+            const proximaMs = new Date(proximaIso).getTime()
+
+            if (limitMs > 0 && proximaMs > limitMs) {
+              console.log('[SCHED-MSG-REPETICAO] próxima passaria do limite, parando.')
+            } else {
+              const colSched = $app.findCollectionByNameOrId('scheduled_messages')
+              const nova = new Record(colSched)
+              nova.set('phone', phone)
+              nova.set('recipient_name', msg.getString('recipient_name') || '')
+              nova.set('message', texto)
+              nova.set('send_at', proximaIso)
+              nova.set('status', 'pendente')
+              nova.set('attempts', 0)
+              nova.set('kind', msg.getString('kind') || '')
+              if (msg.getString('customer')) nova.set('customer', msg.getString('customer'))
+              nova.set('repeat_rule', regra)
+              if (msg.getString('repeat_until'))
+                nova.set('repeat_until', msg.getString('repeat_until'))
+              if (limiteQtd > 0) nova.set('repeat_count', limiteQtd)
+              nova.set('repeat_done', feitas)
+              nova.set('group_id', msg.getString('group_id') || msgId)
+              $app.save(nova)
+              console.log(
+                '[SCHED-MSG-REPETICAO] próxima criada:',
+                JSON.stringify({ regra: regra, id: nova.id, send_at: proximaIso }),
+              )
+            }
+          }
+
+          // marca quantas já foram feitas nesta ocorrência que acabou de sair
+          msg.set('repeat_done', feitas)
+          if (!msg.getString('group_id')) msg.set('group_id', msgId)
+          try {
+            $app.save(msg)
+          } catch (_) {}
+        }
+      } catch (errRep) {
+        console.log('[SCHED-MSG-REPETICAO-ERR]', String(errRep).slice(0, 200))
+      }
+
+      // ==============================================================
+      // CONTA A PAGAR (09/12): aviso de vencimento.
+      // Serve para o que NÃO vem no DDA e ninguém lembra — luz, telefone.
+      // Depois de avisar, agenda o aviso do mês seguinte:
+      //   vencimento seguinte = mesmo dia do mês (dia 31 cai no último dia),
+      //   disparo = vencimento menos lead_days (a mesma antecedência).
+      // ==============================================================
+      try {
+        const dueRaw = String(msg.getString('due_date') || '')
+        const leadDias = Number(msg.getInt('lead_days') || 0)
+        if (dueRaw && leadDias >= 0) {
+          const dueIso = dueRaw.indexOf('T') >= 0 ? dueRaw : dueRaw.replace(' ', 'T')
+          const dueMs = new Date(dueIso).getTime()
+          if (!isNaN(dueMs)) {
+            const dAno = Number(dueIso.slice(0, 4))
+            const dMes = Number(dueIso.slice(5, 7)) - 1
+            const dDia = Number(dueIso.slice(8, 10))
+            let a2 = dAno
+            let m2 = dMes + 1
+            if (m2 > 11) {
+              m2 = 0
+              a2 = dAno + 1
+            }
+            const dia2 = Math.min(dDia, schedUltimoDia(a2, m2))
+            const novoDue =
+              String(a2) + '-' + sched2(m2 + 1) + '-' + sched2(dia2) + 'T12:00:00-03:00'
+            const novoDueMs = new Date(novoDue).getTime()
+            const novoEnvioMs = novoDueMs - leadDias * 24 * 3600 * 1000
+            const envIso =
+              new Date(novoEnvioMs - 3 * 3600 * 1000)
+                .toISOString()
+                .replace('T', ' ')
+                .replace('Z', '')
+                .slice(0, 19) + '-03:00'
+
+            const colSched2 = $app.findCollectionByNameOrId('scheduled_messages')
+            const prox = new Record(colSched2)
+            prox.set('phone', phone)
+            prox.set('recipient_name', msg.getString('recipient_name') || '')
+            prox.set('message', texto)
+            prox.set('send_at', envIso)
+            prox.set('status', 'pendente')
+            prox.set('attempts', 0)
+            prox.set('kind', msg.getString('kind') || '')
+            if (msg.getString('customer')) prox.set('customer', msg.getString('customer'))
+            prox.set('due_date', novoDue)
+            prox.set('lead_days', leadDias)
+            prox.set('group_id', msg.getString('group_id') || msgId)
+            $app.save(prox)
+            msg.set('group_id', msg.getString('group_id') || msgId)
+            try {
+              $app.save(msg)
+            } catch (_) {}
+            console.log(
+              '[SCHED-MSG-VENCIMENTO] próxima criada:',
+              JSON.stringify({ id: prox.id, due_date: novoDue, send_at: envIso }),
+            )
+          }
+        }
+      } catch (errVenc) {
+        console.log('[SCHED-MSG-VENCIMENTO-ERR]', String(errVenc).slice(0, 200))
+      }
     } else {
       const tentativas = Number(msg.getInt('attempts') || 0) + 1
       msg.set('attempts', tentativas)

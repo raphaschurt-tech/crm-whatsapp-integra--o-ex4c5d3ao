@@ -9,6 +9,9 @@ import {
   Clock,
   AlertCircle,
   Plus,
+  PenLine,
+  Repeat,
+  Receipt,
 } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
@@ -31,8 +34,15 @@ import { toast } from '@/hooks/use-toast'
 // programados?" — aqui está. O registro fica no CRM e um hook do servidor
 // dispara sozinho, sem depender de ninguém acordar naquele dia.
 //
+// PEDIDOS DE 09/12 (por áudio):
+//   • botão Editar na linha, sem abrir nada — mensagem salva não podia mais ser aberta
+//   • repetir semanalmente / mensalmente / anualmente
+//   • aviso de vencimento de conta (luz, telefone, o que não vem no DDA)
+//
 // ⚠️ HORÁRIO: o que se digita aqui é horário de BRASÍLIA. A gravação leva o
 // fuso junto (-03:00), então 10:00 sai 10:00 — não 10:00 UTC.
+// O banco devolve em UTC ('...12:39Z'); a tela converte para Brasília na
+// exibição e ao abrir para editar.
 
 interface ScheduledMessage {
   id: string
@@ -46,6 +56,13 @@ interface ScheduledMessage {
   last_error?: string
   sent_at?: string
   created: string
+  repeat_rule?: string
+  repeat_until?: string
+  repeat_count?: number
+  repeat_done?: number
+  group_id?: string
+  due_date?: string
+  lead_days?: number
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -103,16 +120,38 @@ function toServerDate(localValue: string): string {
 }
 
 // E o contrário, para editar um registro que já existe.
+// FIX 09/12: o valor do banco vem em UTC ('...12:39Z'); o input datetime-local
+// mostra hora LOCAL. Antes o 'Z' era removido e 12:39 caía no formulário como se
+// fosse 12:39 daqui. Agora converte de verdade para Brasília.
 function toInputValue(serverDate: string): string {
   if (!serverDate) return ''
-  const limpo = serverDate.replace('Z', '').replace(' ', 'T')
-  return limpo.slice(0, 16)
+  const bruto = String(serverDate).trim()
+  let iso = bruto.indexOf('T') >= 0 ? bruto : bruto.replace(' ', 'T')
+  if (iso.indexOf('Z') < 0 && iso.indexOf('+') < 0 && iso.length <= 19) iso = `${iso}-03:00`
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return bruto.slice(0, 16).replace(' ', 'T')
+  // desloca para o fuso de Brasília (-03:00) e fatia no formato do input
+  const br = new Date(d.getTime() - 3 * 3600 * 1000)
+  return br.toISOString().slice(0, 16)
 }
 
 function formatarBR(serverDate: string): string {
   if (!serverDate) return '—'
-  const limpo = serverDate.replace('Z', '')
-  const d = new Date(limpo.length <= 19 ? `${limpo.replace(' ', 'T')}-03:00` : limpo)
+  // FIX 09/12: antes o 'Z' era REMOVIDO da data e ela era relida como se já fosse
+  // hora local — por isso 09:39 de Brasília aparecia 12:39 na lista.
+  // Agora o formato do banco ('AAAA-MM-DD HH:MM:SS.sssZ', em UTC) é convertido
+  // para Brasília de verdade.
+  const bruto = String(serverDate).trim()
+  let limpo = bruto
+  if (limpo.indexOf(' ') >= 0 && limpo.indexOf('T') < 0) {
+    // 'AAAA-MM-DD HH:MM:SS.sssZ'  -> 'AAAA-MM-DDTHH:MM:SS.sssZ'
+    limpo = limpo.replace(' ', 'T')
+  }
+  if (limpo.indexOf('Z') < 0 && limpo.indexOf('+') < 0 && limpo.length <= 19) {
+    // data sem fuso nenhum: assumimos Brasília
+    limpo = `${limpo}-03:00`
+  }
+  const d = new Date(limpo)
   if (isNaN(d.getTime())) return limpo.slice(0, 16).replace('T', ' ')
   return d.toLocaleString('pt-BR', {
     day: '2-digit',
@@ -131,10 +170,19 @@ export default function MensagensProgramadasPage() {
   const [salvando, setSalvando] = useState(false)
 
   // formulário
+  const [editandoId, setEditandoId] = useState<string | null>(null)
   const [telefone, setTelefone] = useState('')
   const [nome, setNome] = useState('')
   const [texto, setTexto] = useState('')
   const [quando, setQuando] = useState('')
+  // repetição (09/12)
+  const [repetir, setRepetir] = useState('') // '' | semanal | mensal | anual
+  const [repetirAte, setRepetirAte] = useState('') // AAAA-MM-DD, opcional
+  const [repetirVezes, setRepetirVezes] = useState('') // opcional
+  // conta a pagar (09/12)
+  const [modoConta, setModoConta] = useState(false)
+  const [vencimento, setVencimento] = useState('') // AAAA-MM-DD
+  const [diasAntes, setDiasAntes] = useState('5')
 
   const carregar = async () => {
     setLoading(true)
@@ -171,13 +219,39 @@ export default function MensagensProgramadasPage() {
   }, [lista])
 
   const abrirNovo = () => {
+    setEditandoId(null)
     setTelefone('')
     setNome('')
     setTexto('')
-    // sugere daqui a 1 hora, no horário local
-    const d = new Date(Date.now() + 3600 * 1000)
-    const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
-    setQuando(local.toISOString().slice(0, 16))
+    setRepetir('')
+    setRepetirAte('')
+    setRepetirVezes('')
+    setModoConta(false)
+    setVencimento('')
+    setDiasAntes('5')
+    // sugere daqui a 1 hora, no horário de Brasília (mesma conta do toInputValue)
+    const d = new Date(Date.now() + 3600 * 1000 - 3 * 3600 * 1000)
+    setQuando(d.toISOString().slice(0, 16))
+    setModalOpen(true)
+  }
+
+  // Botão Editar, fora do modal (pedido de 09/12): abre o disparo já preenchido.
+  const abrirEdicao = (m: ScheduledMessage) => {
+    setEditandoId(m.id)
+    const digits = String(m.phone || '').replace(/\D/g, '')
+    // tira o DDI 55 para o campo mostrar DDD + número
+    const semDdi = digits.startsWith('55') && digits.length > 11 ? digits.slice(2) : digits
+    setTelefone(semDdi)
+    setNome(m.recipient_name || '')
+    setTexto(m.message || '')
+    setQuando(toInputValue(m.send_at))
+    setRepetir(m.repeat_rule || '')
+    setRepetirAte(m.repeat_until ? String(m.repeat_until).slice(0, 10) : '')
+    setRepetirVezes(m.repeat_count ? String(m.repeat_count) : '')
+    const temVenc = Boolean(m.due_date)
+    setModoConta(temVenc)
+    setVencimento(m.due_date ? String(m.due_date).slice(0, 10) : '')
+    setDiasAntes(m.lead_days !== undefined && m.lead_days !== null ? String(m.lead_days) : '5')
     setModalOpen(true)
   }
 
@@ -214,20 +288,65 @@ export default function MensagensProgramadasPage() {
       const comDdi =
         soDigitos.length === 10 || soDigitos.length === 11 ? `55${soDigitos}` : soDigitos
 
-      await pb.collection('scheduled_messages').create({
+      // Quando é aviso de conta, o envio é calculado: vencimento - N dias.
+      let envioStr = toServerDate(quando)
+      let vencStr = ''
+      if (modoConta) {
+        if (!vencimento) {
+          toast({
+            title: 'Falta o vencimento',
+            description: 'Informe o dia em que a conta vence.',
+            variant: 'destructive',
+          })
+          setSalvando(false)
+          return
+        }
+        const dias = Number(diasAntes || '0')
+        // 12:00 no dia do vencimento, em Brasília — longe da virada de dia
+        const vencMs = new Date(`${vencimento}T12:00:00-03:00`).getTime()
+        const envioMs = vencMs - dias * 24 * 3600 * 1000
+        envioStr = new Date(envioMs).toISOString()
+        vencStr = `${vencimento}T12:00:00-03:00`
+        if (envioMs < Date.now() - 24 * 3600 * 1000) {
+          toast({
+            title: 'Data no passado',
+            description: `Com ${dias} dia(s) de antecedência o aviso cairia antes de hoje. Ajuste o vencimento.`,
+            variant: 'destructive',
+          })
+          setSalvando(false)
+          return
+        }
+      }
+
+      const corpo: Record<string, any> = {
         phone: comDdi,
         recipient_name: nome.trim(),
         message: texto.trim(),
-        send_at: toServerDate(quando),
+        send_at: envioStr,
         status: 'pendente',
         attempts: 0,
-      })
+        repeat_rule: modoConta ? '' : repetir,
+        repeat_until: repetirAte ? `${repetirAte}T23:59:00-03:00` : '',
+        repeat_count: repetirVezes ? Number(repetirVezes) : 0,
+        due_date: modoConta ? vencStr : '',
+        lead_days: modoConta ? Number(diasAntes || '0') : 0,
+      }
 
-      toast({
-        title: 'Disparo programado',
-        description: `Sai em ${formatarBR(toServerDate(quando))}.`,
-      })
+      if (editandoId) {
+        await pb.collection('scheduled_messages').update(editandoId, corpo)
+        toast({
+          title: 'Disparo atualizado',
+          description: `Sai em ${formatarBR(envioStr)}.`,
+        })
+      } else {
+        await pb.collection('scheduled_messages').create(corpo)
+        toast({
+          title: 'Disparo programado',
+          description: `Sai em ${formatarBR(envioStr)}.`,
+        })
+      }
       setModalOpen(false)
+      setEditandoId(null)
       carregar()
     } catch (err: any) {
       console.error(err)
@@ -307,16 +426,16 @@ export default function MensagensProgramadasPage() {
       </div>
 
       {/* Resumo */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
-        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-          <p className="text-[11px] text-amber-700 font-semibold">Aguardando</p>
+      <div className="grid grid-cols-3 gap-3">
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
+          <p className="text-[11px] text-amber-700 font-semibold">Pendentes</p>
           <p className="text-lg font-extrabold text-amber-800">{resumo.pendentes}</p>
         </div>
-        <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3">
-          <p className="text-[11px] text-emerald-700 font-semibold">Enviadas</p>
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+          <p className="text-[11px] text-emerald-700 font-semibold">Enviados</p>
           <p className="text-lg font-extrabold text-emerald-800">{resumo.enviados}</p>
         </div>
-        <div className="bg-rose-50 border border-rose-200 rounded-lg p-3">
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-3">
           <p className="text-[11px] text-rose-700 font-semibold">Com erro</p>
           <p className="text-lg font-extrabold text-rose-800">{resumo.erros}</p>
         </div>
@@ -356,6 +475,22 @@ export default function MensagensProgramadasPage() {
                         ? `Enviado em ${formatarBR(m.sent_at)}`
                         : `Programado: ${formatarBR(m.send_at)}`}
                     </span>
+                    {m.repeat_rule ? (
+                      <span className="text-emerald-700 font-semibold">
+                        repete{' '}
+                        {m.repeat_rule === 'semanal'
+                          ? 'toda semana'
+                          : m.repeat_rule === 'mensal'
+                            ? 'todo mês'
+                            : 'todo ano'}
+                      </span>
+                    ) : null}
+                    {m.due_date ? (
+                      <span className="text-amber-700 font-semibold">
+                        vence {String(m.due_date).slice(8, 10)}/{String(m.due_date).slice(5, 7)}
+                        {m.lead_days ? ` · avisa ${m.lead_days}d antes` : ''}
+                      </span>
+                    ) : null}
                     {m.attempts ? <span>{m.attempts} tentativa(s)</span> : null}
                   </div>
                   {m.last_error && (
@@ -366,6 +501,20 @@ export default function MensagensProgramadasPage() {
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
+                  {/* Editar direto na linha, sem abrir nada (pedido de 09/12).
+                      Só faz sentido enquanto não saiu: enviado não se edita. */}
+                  {(m.status === 'pendente' || m.status === 'erro') && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => abrirEdicao(m)}
+                      className="h-7 text-[11px] text-emerald-700"
+                      title="Abrir para editar"
+                    >
+                      <PenLine className="w-3 h-3 mr-1" />
+                      Editar
+                    </Button>
+                  )}
                   {m.status === 'pendente' && (
                     <Button
                       variant="ghost"
@@ -405,13 +554,13 @@ export default function MensagensProgramadasPage() {
         </div>
       )}
 
-      {/* Modal de criação */}
+      {/* Modal de criação/edição */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <CalendarClock className="w-5 h-5 text-emerald-600" />
-              Novo disparo programado
+              {editandoId ? 'Editar disparo programado' : 'Novo disparo programado'}
             </DialogTitle>
           </DialogHeader>
 
@@ -447,6 +596,106 @@ export default function MensagensProgramadasPage() {
               />
             </div>
 
+            {/* ---------- repetição (pedido de 09/12) ---------- */}
+            <div className="border border-slate-200 rounded-lg p-3 space-y-2 bg-slate-50/60">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={modoConta}
+                  onChange={(e) => {
+                    setModoConta(e.target.checked)
+                    if (e.target.checked) setRepetir('')
+                  }}
+                  className="accent-emerald-600"
+                />
+                <Receipt className="w-3.5 h-3.5 text-amber-600" />
+                <span className="text-xs font-semibold text-slate-700">
+                  É aviso de vencimento de conta
+                </span>
+              </label>
+
+              {modoConta ? (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <Label className="text-[11px] font-semibold">Vence em</Label>
+                    <Input
+                      type="date"
+                      value={vencimento}
+                      onChange={(e) => setVencimento(e.target.value)}
+                      className="mt-1 h-9 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-[11px] font-semibold">Avisar quantos dias antes</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={diasAntes}
+                      onChange={(e) => setDiasAntes(e.target.value)}
+                      className="mt-1 h-9 text-sm"
+                    />
+                    <p className="text-[10px] text-slate-400 mt-1">
+                      Repete todo mês no mesmo dia, sozinho.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center gap-2">
+                    <Repeat className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="text-xs font-semibold text-slate-700">Repetir</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[
+                      ['', 'Não repetir'],
+                      ['semanal', 'Toda semana'],
+                      ['mensal', 'Todo mês'],
+                      ['anual', 'Todo ano'],
+                    ].map(([v, rotulo]) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setRepetir(v)}
+                        className={`text-[11px] font-semibold rounded-md border px-2 py-1.5 ${
+                          repetir === v
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'bg-white text-slate-600 border-slate-300 hover:border-emerald-400'
+                        }`}
+                      >
+                        {rotulo}
+                      </button>
+                    ))}
+                  </div>
+                  {repetir ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-[11px] font-semibold">Repetir até (opcional)</Label>
+                        <Input
+                          type="date"
+                          value={repetirAte}
+                          onChange={(e) => setRepetirAte(e.target.value)}
+                          className="mt-1 h-9 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-[11px] font-semibold">
+                          Quantas vezes (opcional)
+                        </Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          value={repetirVezes}
+                          onChange={(e) => setRepetirVezes(e.target.value)}
+                          placeholder="sem limite"
+                          className="mt-1 h-9 text-sm"
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
             <div>
               <Label className="text-xs font-semibold">Mensagem</Label>
               <Textarea
@@ -469,7 +718,7 @@ export default function MensagensProgramadasPage() {
               disabled={salvando}
               className="bg-emerald-600 hover:bg-emerald-700 text-white"
             >
-              {salvando ? 'Agendando...' : 'Agendar disparo'}
+              {salvando ? 'Salvando...' : editandoId ? 'Salvar alterações' : 'Agendar disparo'}
             </Button>
           </DialogFooter>
         </DialogContent>
