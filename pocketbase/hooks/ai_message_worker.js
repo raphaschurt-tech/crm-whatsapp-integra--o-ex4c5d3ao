@@ -842,13 +842,15 @@ onRecordAfterCreateSuccess((e) => {
       'Regras do bloco: o SKU é sempre o campo `sku` retornado pela ferramenta (nunca invente, nunca use id do banco). ' +
       'O Valor vem SEMPRE de `preco_texto`. A Disponibilidade vem SEMPRE de `disponibilidade_texto`. ' +
       'NUNCA copie o texto de disponibilidade para o campo Valor, nem o de Valor para a Disponibilidade.\n' +
+      'FOTO DO PRODUTO (09/12): se o produto tem foto (campo tem_foto = true), ENVIE a foto com a ferramenta enviar_foto_produto quando o cliente pedir para ver, ou quando estiver escolhendo entre duas pecas parecidas. Se tem_foto = false, NAO chame a ferramenta e NAO prometa foto: siga a conversa normalmente.\n' +
+      'DESCRICAO CURTA (09/12): a legenda da foto e a descricao do produto devem ser CURTAS. Muitas pecas servem em varios carros, mas o cliente so precisa saber do carro que ELE citou. Escreva: nome da peca + o veiculo perguntado com os anos + as medidas, e pare. Nao liste os outros carros. Ex.: cliente perguntou da Santa Fe -> "Bucha da bandeja Santa Fe 2013 a 2016 - 22 mm". Nunca acrescente marca nem preco.\n' +
       'MARCA — REGRA DO DONO (09/12): a marca NUNCA vai para o cliente. Nem "RPA", nem DPA, Jahu, Axios ou qualquer fornecedor. O fornecedor é parceiro nosso e o cliente não tem nada com isso. Apresente só o nome da peça, o SKU, o valor e a disponibilidade. Se o nome que veio da ferramenta terminar com a marca (ex.: "BUCHA ... JUMELO DPA"), corte a marca do nome.\n' +
       'UMA OPÇÃO POR PEÇA: o cliente se confunde se receber a mesma peça em várias marcas. Quando a ferramenta devolver a mesma peça em marcas diferentes, apresente UMA só — a RPA quando existir. Só apresente duas opções de propósito quando as duas vierem sem marca RPA (o mais barato e a alternativa), e nesse caso diga o preço de cada uma em uma linha.\n' +
       'Máximo de 3 produtos por mensagem; se houver mais, apresente os 3 mais relevantes e diga que há outras opções. Nunca escreva dois produtos na mesma linha. Separe a resposta em: lista de produtos, e depois UMA frase de fechamento ou pergunta.\n' +
       '4. TABELA DE DISPONIBILIDADE E PREÇOS (OBRIGATÓRIO):\n' +
       '- "Sob consulta" se aplica SOMENTE ao valor. Se a peça tem 1 unidade, a Disponibilidade é "1 un." e NUNCA "sob consulta";\n' +
       '- Estoque 0 (ou sem estoque): NUNCA use a palavra "indisponível" ou "sem estoque". Responda sempre: "disponível em até 48 horas" (pedido sob encomenda). O preço de venda deve ser informado normalmente se price > 0;\n' +
-      '- PREÇO AUSENTE (price = 0 ou vazio): NUNCA invente, NUNCA escreva "Sob consulta" e NUNCA chute valor. Nesse caso responda "Vou pedir o preço dessa peça para o Raphael e já te retorno" e acrescente [TRANSFERIR-HUMANO] e [MOTIVO: preco] na MESMA resposta;\n' +
+      '- PREÇO AUSENTE (price = 0 ou vazio): NUNCA invente, NUNCA escreva "Sob consulta" e NUNCA chute valor. Nesse caso responda "Vou pedir o preço dessa peça e já te retorno" e acrescente [TRANSFERIR-HUMANO] e [MOTIVO: preco] na MESMA resposta;\n' +
       '- Se vieram VÁRIAS peças e só ALGUMAS têm preço: apresente só as que TÊM preço e acrescente [TRANSFERIR-HUMANO] [MOTIVO: preco] para as demais;\n' +
       '- Caso composto (Preço 0 E Estoque 0): os dois avisos saem juntos: "Sob consulta" e "disponível em até 48 horas";\n' +
       '- Estoque > 0 e Preço > 0: informe o preço em R$ e a quantidade (ex.: "6 un.");\n' +
@@ -1404,6 +1406,26 @@ onRecordAfterCreateSuccess((e) => {
               },
             },
             required: ['termo'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'enviar_foto_produto',
+          description:
+            'Envia ao cliente a FOTO de um produto do catalogo pelo WhatsApp, com uma legenda curta. Use SOMENTE quando o produto tiver foto (campo tem_foto = true na busca). Se tem_foto for false, NAO chame esta ferramenta: apenas responda com o texto.',
+          parameters: {
+            type: 'object',
+            properties: {
+              sku: { type: 'string', description: 'SKU exato do produto, como veio da busca' },
+              legenda: {
+                type: 'string',
+                description:
+                  'Legenda curta em UMA linha: nome da peca + aplicacao do veiculo que o cliente citou + anos + medidas. Sem marca, sem preco.',
+              },
+            },
+            required: ['sku'],
           },
         },
       },
@@ -2106,6 +2128,19 @@ onRecordAfterCreateSuccess((e) => {
             status_consulta: status,
           }
           if (pDesc && !pDesc.startsWith('Produto SOU.IS sincronizado')) obj.description = pDesc
+          // FOTO (09/12): a IA precisa saber que a foto existe para poder manda-la.
+          try {
+            const imgsRec = rec.get('images')
+            let primeiraFoto = ''
+            if (Array.isArray(imgsRec) && imgsRec.length > 0) primeiraFoto = String(imgsRec[0])
+            else if (typeof imgsRec === 'string' && imgsRec.length > 0)
+              primeiraFoto = imgsRec.split(',')[0]
+            obj.tem_foto = Boolean(primeiraFoto)
+            obj.foto_arquivo = primeiraFoto
+          } catch (_) {
+            obj.tem_foto = false
+            obj.foto_arquivo = ''
+          }
           const mm = /\b(\d{2}|\d{4})\s*[/-]\s*(\d{2}|\d{4})\b/.exec(pName)
           if (mm) {
             let y1 = mm[1]
@@ -2460,7 +2495,7 @@ onRecordAfterCreateSuccess((e) => {
         preFoundList.join('\n') +
         '\n\nREGRA MANDATÓRIA: Os produtos acima EXISTEM em nosso estoque/catálogo. NUNCA responda "não encontrei", "não temos" ou "não trabalho com isso". Estoque 0 significa "disponível em até 48 horas". ' +
         (preSearchTemSemPreco
-          ? 'ATENÇÃO: uma ou mais peças acima estão SEM PREÇO cadastrado. Para essas NUNCA escreva "Sob consulta" nem invente valor: diga "Vou pedir o preço dessa peça para o Raphael e já te retorno" e acrescente [TRANSFERIR-HUMANO] e [MOTIVO: preco] na mesma resposta. As que TÊM preço podem ser apresentadas normalmente.'
+          ? 'ATENÇÃO: uma ou mais peças acima estão SEM PREÇO cadastrado. Para essas NUNCA escreva "Sob consulta" nem invente valor: diga "Vou pedir o preço dessa peça e já te retorno" e acrescente [TRANSFERIR-HUMANO] e [MOTIVO: preco] na mesma resposta. As que TÊM preço podem ser apresentadas normalmente.'
           : 'Todas as peças acima têm preço cadastrado: apresente o valor em R$ normalmente.') +
         ' Nunca junte os dois avisos quando houver estoque.'
       chatMessages.push({
@@ -2505,6 +2540,132 @@ onRecordAfterCreateSuccess((e) => {
           )
           console.log('[WORKER-STEP] 4. Tool buscar_produtos ERROR caught safely')
           return []
+        }
+      }
+      if (toolName === 'enviar_foto_produto') {
+        const skuFoto = toolArgs && toolArgs.sku ? String(toolArgs.sku).trim() : ''
+        const legenda = toolArgs && toolArgs.legenda ? String(toolArgs.legenda).trim() : ''
+        console.log('[FOTO-PRODUTO] inicio sku=' + skuFoto)
+        try {
+          let prodRec = null
+          try {
+            const achados = $app.findRecordsByFilter('products', 'sku = {:s}', '', 1, 0, {
+              s: skuFoto,
+            })
+            if (achados && achados.length > 0) prodRec = achados[0]
+          } catch (_) {}
+          if (!prodRec) {
+            console.log('[FOTO-PRODUTO] produto nao encontrado sku=' + skuFoto)
+            return { enviado: false, motivo: 'produto_nao_encontrado' }
+          }
+          let arquivoFoto = ''
+          try {
+            const imgsRec = prodRec.get('images')
+            if (Array.isArray(imgsRec) && imgsRec.length > 0) arquivoFoto = String(imgsRec[0])
+            else if (typeof imgsRec === 'string' && imgsRec.length > 0)
+              arquivoFoto = imgsRec.split(',')[0]
+          } catch (_) {}
+          if (!arquivoFoto) {
+            console.log('[FOTO-PRODUTO] sem foto cadastrada sku=' + skuFoto)
+            return { enviado: false, motivo: 'sem_foto' }
+          }
+          const chave = prodRec.baseFilesPath() + '/' + arquivoFoto
+          let bytes = null
+          let fsys = null
+          let reader = null
+          try {
+            fsys = $app.newFilesystem()
+            reader = fsys.getReader(chave)
+            if (typeof toBytes !== 'undefined') bytes = toBytes(reader)
+          } finally {
+            try {
+              reader && reader.close()
+            } catch (_) {}
+            try {
+              fsys && fsys.close()
+            } catch (_) {}
+          }
+          if (!bytes || !bytes.length) {
+            console.log('[FOTO-PRODUTO] falha ao ler arquivo ' + arquivoFoto)
+            return { enviado: false, motivo: 'arquivo_ilegivel' }
+          }
+          const ALFABETO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+          let b64 = ''
+          let i = 0
+          for (; i + 2 < bytes.length; i += 3) {
+            const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2]
+            b64 +=
+              ALFABETO[(n >> 18) & 63] +
+              ALFABETO[(n >> 12) & 63] +
+              ALFABETO[(n >> 6) & 63] +
+              ALFABETO[n & 63]
+          }
+          if (i < bytes.length) {
+            const r = bytes.length - i
+            const n2 = (bytes[i] << 16) | (r > 1 ? bytes[i + 1] << 8 : 0)
+            b64 +=
+              ALFABETO[(n2 >> 18) & 63] +
+              ALFABETO[(n2 >> 12) & 63] +
+              (r > 1 ? ALFABETO[(n2 >> 6) & 63] : '=') +
+              '='
+          }
+          const extMenor = arquivoFoto.toLowerCase()
+          let mime = 'image/jpeg'
+          if (extMenor.indexOf('.png') >= 0) mime = 'image/png'
+          else if (extMenor.indexOf('.webp') >= 0) mime = 'image/webp'
+          else if (extMenor.indexOf('.gif') >= 0) mime = 'image/gif'
+          const inst = String(validConfigRec.get('zapi_instance_id') || '')
+          const tok = String(validConfigRec.get('zapi_token') || '')
+          const clTok = String(validConfigRec.get('zapi_client_token') || '')
+          if (!inst || !tok || !clTok) {
+            console.log('[FOTO-PRODUTO] credenciais zapi ausentes')
+            return { enviado: false, motivo: 'sem_credenciais' }
+          }
+          const resFoto = $http.send({
+            url:
+              'https://api.z-api.io/instances/' +
+              encodeURIComponent(inst) +
+              '/token/' +
+              encodeURIComponent(tok) +
+              '/send-image',
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Client-Token': clTok },
+            body: JSON.stringify({
+              phone: phone,
+              image: 'data:' + mime + ';base64,' + b64,
+              caption: legenda.slice(0, 300),
+            }),
+            timeout: 40,
+          })
+          const enviouFoto = resFoto.statusCode >= 200 && resFoto.statusCode < 300
+          console.log(
+            '[FOTO-PRODUTO-ENVIADA]',
+            JSON.stringify({
+              sku: skuFoto,
+              arquivo: arquivoFoto,
+              bytes: bytes.length,
+              http: resFoto.statusCode,
+              enviado: enviouFoto,
+            }),
+          )
+          if (enviouFoto) {
+            try {
+              const colW = $app.findCollectionByNameOrId('webhook_received')
+              const w = new Record(colW)
+              w.set('phone', phone)
+              w.set('text', { message: '[FOTO ENVIADA] ' + legenda })
+              w.set('fromMe', true)
+              w.set('status', 'agent_sent')
+              w.set('messageId', 'agent_foto_' + Date.now())
+              w.set('type', 'image')
+              $app.save(w)
+            } catch (_) {}
+            return { enviado: true, sku: skuFoto, tem_legenda: Boolean(legenda) }
+          }
+          return { enviado: false, motivo: 'zapi_' + resFoto.statusCode }
+        } catch (fotoErr) {
+          console.log('[FOTO-PRODUTO-ERRO]', String(fotoErr).slice(0, 200))
+          return { enviado: false, motivo: 'erro' }
         }
       }
       if (toolName === 'consultar_estoque_ao_vivo') {
