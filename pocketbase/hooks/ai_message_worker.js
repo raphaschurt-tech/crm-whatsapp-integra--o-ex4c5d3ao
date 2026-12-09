@@ -842,7 +842,7 @@ onRecordAfterCreateSuccess((e) => {
       'Regras do bloco: o SKU é sempre o campo `sku` retornado pela ferramenta (nunca invente, nunca use id do banco). ' +
       'O Valor vem SEMPRE de `preco_texto`. A Disponibilidade vem SEMPRE de `disponibilidade_texto`. ' +
       'NUNCA copie o texto de disponibilidade para o campo Valor, nem o de Valor para a Disponibilidade.\n' +
-      'MARCA — REGRA DO DONO: NUNCA escreva a marca no orçamento quando for a marca "RPA". A peça RPA é a nossa: apresente sem marca, só nome, valor e disponibilidade. Se a peça apresentada for de outra marca (DPA, Jahu, etc.) porque não existe RPA dela, aí sim pode citar a marca uma vez no nome.\n' +
+      'MARCA — REGRA DO DONO (09/12): a marca NUNCA vai para o cliente. Nem "RPA", nem DPA, Jahu, Axios ou qualquer fornecedor. O fornecedor é parceiro nosso e o cliente não tem nada com isso. Apresente só o nome da peça, o SKU, o valor e a disponibilidade. Se o nome que veio da ferramenta terminar com a marca (ex.: "BUCHA ... JUMELO DPA"), corte a marca do nome.\n' +
       'UMA OPÇÃO POR PEÇA: o cliente se confunde se receber a mesma peça em várias marcas. Quando a ferramenta devolver a mesma peça em marcas diferentes, apresente UMA só — a RPA quando existir. Só apresente duas opções de propósito quando as duas vierem sem marca RPA (o mais barato e a alternativa), e nesse caso diga o preço de cada uma em uma linha.\n' +
       'Máximo de 3 produtos por mensagem; se houver mais, apresente os 3 mais relevantes e diga que há outras opções. Nunca escreva dois produtos na mesma linha. Separe a resposta em: lista de produtos, e depois UMA frase de fechamento ou pergunta.\n' +
       '4. TABELA DE DISPONIBILIDADE E PREÇOS (OBRIGATÓRIO):\n' +
@@ -2023,12 +2023,78 @@ onRecordAfterCreateSuccess((e) => {
             status = 'PREÇO NÃO CADASTRADO - disponível em até 48 horas'
           else if (pStock <= 0) status = 'R$ ' + pPrice.toFixed(2) + ' - disponível em até 48 horas'
           else status = 'PREÇO NÃO CADASTRADO (' + pStock + ' un.)'
+          // ==========================================================
+          // PREÇO TRAVADO (decisão do dono, 09/12)
+          // ----------------------------------------------------------
+          // "não tô confiando ainda nos preços que estão vindo da DPA no
+          // sistema... é bom não pôr preço". Até ele liberar, o VALOR vai
+          // SEMPRE como consulta — mesmo quando existe preço no cadastro.
+          // A disponibilidade continua sendo informada normalmente.
+          // Para voltar a mostrar preço, trocar PRECO_TRAVADO para false
+          // (é a ÚNICA linha a mudar — o resto do fluxo já está pronto).
+          // ==========================================================
+          const PRECO_TRAVADO = true
           const precoTexto =
-            pPrice > 0 ? 'R$ ' + pPrice.toFixed(2).replace('.', ',') : 'PREÇO NÃO CADASTRADO'
+            !PRECO_TRAVADO && pPrice > 0
+              ? 'R$ ' + pPrice.toFixed(2).replace('.', ',')
+              : 'sob consulta'
           const disponibilidadeTexto = pStock > 0 ? pStock + ' un.' : 'disponível em até 48 horas'
+          // Marca sai do nome entregue à IA (09/12): o fornecedor não aparece
+          // para o cliente. "BUCHA DOBLO ... STRADA JUMELO DPA" -> sem o "DPA".
+          // Strada, Doblô e similares NÃO são marca: só corta palavra da lista.
+          const MARCAS_PROIBIDAS = [
+            'rpa',
+            'rpa auto pecas',
+            'dpa',
+            'jahu',
+            'axios',
+            'perfect',
+            'iapi',
+            'pdx',
+            'mec lan',
+            'mh cardoso',
+            'brokit',
+            'bry',
+            'wurth',
+            'psk',
+            'nakata',
+            'monroe',
+            'cofap',
+            'sachs',
+            'skf',
+            'fag',
+            'ntn',
+            'timken',
+            'gates',
+            'contitech',
+            'mahle',
+            'metal leve',
+            'tecmov',
+            'spicer',
+            'vp racing',
+          ]
+          let pNomeLimpo = String(pName || '')
+          try {
+            const palavras = pNomeLimpo.split(/\s+/)
+            const mantidas = []
+            for (let pk = 0; pk < palavras.length; pk++) {
+              const palavra = String(palavras[pk] || '').trim()
+              const menor = palavra.toLowerCase().replace(/[^a-z ]/g, '')
+              if (menor && MARCAS_PROIBIDAS.indexOf(menor) !== -1) continue
+              mantidas.push(palavra)
+            }
+            // remove parênteses que sobraram vazios, ex.: "BUCHA ( )"
+            let limpo = mantidas
+              .join(' ')
+              .replace(/\(\s*\)/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim()
+            if (limpo.length >= 8) pNomeLimpo = limpo
+          } catch (_) {}
+
           const obj = {
             sku: pSku,
-            nome: pName,
+            nome: pNomeLimpo,
             marca: String(rec.getString('brand') || ''),
             preco: pPrice,
             estoque: pStock,
