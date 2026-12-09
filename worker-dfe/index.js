@@ -681,8 +681,13 @@ async function processSingleDoc(doc) {
   } finally {
     // FIX HEAP-OOM (item 1): liberar as referências do doc — o XML não fica vivo na memória
     releaseDocReferences(doc)
-    summary = null
+    // [FIX 09/12] `summary = null` saiu daqui: anulava o valor antes do return final e a
+    // funcao devolvia undefined. Com isso totalProcessed/totalDuplicates/totalEvents nunca
+    // subiam e o resumo do ciclo mentia "Processados: 0" mesmo tendo processado.
   }
+  // [FIX 09/12] Retorno final que faltava: o caminho da NF-e COMPLETA nao tinha `return`
+  // proprio. Aditivo — os 3 returns antecipados (ignorado / evento / resumo) ficam intactos.
+  return summary
 }
 
 /**
@@ -864,6 +869,9 @@ async function runDfeCycle(trigger = 'cron') {
       // o ciclo processa só a fatia necessária e REFAZ a consulta no próximo ciclo
       // a partir do último NSU processado (SEFAZ permite retomada pelo NSU incremental).
       const { cStat, xMotivo, ultNSU, maxNSU, docs } = sefazRes
+      // [DFE-656-ADOTA-NSU] nsuSefaz = numero que a SEFAZ informa DENTRO do XML da
+      // rejeicao 656 (canal separado do ultNSU normal). O adaptador ja le; ninguem usava.
+      const nsuSefaz = sefazRes && sefazRes.nsuSefaz ? String(sefazRes.nsuSefaz).trim() : ''
 
       console.log(
         `[DFE-POLL-RESPONSE] cStat: ${cStat} (${xMotivo}) | Retornado ultNSU: ${ultNSU} | maxNSU: ${maxNSU} | Docs: ${docs.length}`,
@@ -881,6 +889,53 @@ async function runDfeCycle(trigger = 'cron') {
         if (typeof persistBackoff === 'function') {
           persistBackoff(__dirname, backoffUntil, `cstat_${cStat || '656'}`)
         }
+        // ==================================================================
+        // [DFE-656-ADOTA-NSU] ADOTAR O PONTEIRO QUE A SEFAZ INFORMOU (09/12)
+        // ------------------------------------------------------------------
+        // NT 2014.002 v1.14: na rejeicao 656 a SEFAZ devolve, no proprio XML, o
+        // numero da ULTIMA consulta feita por este CNPJ. O adaptador le esse valor
+        // (campo nsuSefaz). Ate agora o ciclo dava backoff, saia, e pedia o MESMO
+        // NSU de novo -> 656 para sempre.
+        //
+        // Regra: nsuSefaz vazio/ilegivel/menor ou igual ao nosso -> NAO MEXE;
+        //        nsuSefaz maior que o nosso                          -> ADOTA.
+        // Nunca reduzir o ponteiro (reduzir faria reprocessar documentos).
+        // Gravar o ponteiro NAO e sucesso: a captura continua zero.
+        // ==================================================================
+        let nsuAdotado = ''
+        let adotouPonteiro = false
+        try {
+          const nsuSefazNum = parseInt(nsuSefaz, 10)
+          const nossoNum = parseInt(String(currentUltNsu || '0').trim(), 10)
+          if (
+            !isNaN(nsuSefazNum) &&
+            nsuSefazNum > 0 &&
+            !isNaN(nossoNum) &&
+            nsuSefazNum > nossoNum
+          ) {
+            nsuAdotado = String(nsuSefazNum)
+            adotouPonteiro = true
+            console.log(
+              `[DFE-656-ADOTA-NSU] SEFAZ informou que a fila deste CNPJ esta em ${nsuAdotado} ` +
+                `(nosso ponteiro: ${nossoNum}). Adotando o ponteiro da SEFAZ.`,
+            )
+          } else if (!isNaN(nsuSefazNum) && !isNaN(nossoNum) && nsuSefazNum < nossoNum) {
+            console.warn(
+              `[DFE-656-ADOTA-NSU] SEFAZ informou ${nsuSefazNum}, ATRAS do nosso ${nossoNum}. ` +
+                `Ponteiro NAO sera reduzido (evita reprocessar documentos ja capturados).`,
+            )
+          } else {
+            console.log(
+              `[DFE-656-ADOTA-NSU] Sem adocao. nsuSefaz='${nsuSefaz}' | nosso ultNSU=${currentUltNsu}`,
+            )
+          }
+        } catch (adotaErr) {
+          console.warn(
+            `[DFE-656-ADOTA-NSU] Falha ao interpretar o ultNSU da SEFAZ: ${adotaErr.message}. ` +
+              `Ponteiro mantido em ${currentUltNsu}.`,
+          )
+        }
+
         // IMPORTANTE: um cStat 656 NAO e sucesso. Antes daqui ia "success: true",
         // e o CRM marcava last_success_at como se tivesse capturado — escondendo
         // que o ciclo nao trouxe nenhum documento. Agora vai como erro explicito,
@@ -890,6 +945,12 @@ async function runDfeCycle(trigger = 'cron') {
           error:
             `SEFAZ bloqueou o consumo (cStat ${cStat || '656'} - ${xMotivo || 'Consumo Indevido'}). ` +
             `Nenhum documento capturado neste ciclo. Nova tentativa em 60 min.`,
+          // Só enviados quando adotamos; sem isso o CRM NAO e tocado (comportamento antigo).
+          ult_nsu: adotouPonteiro ? nsuAdotado : undefined,
+          max_nsu:
+            adotouPonteiro && maxNSU && parseInt(String(maxNSU), 10) > parseInt(nsuAdotado, 10)
+              ? String(maxNSU)
+              : undefined,
           cstat_last: cStat || '656',
           worker_status: 'backoff_656',
           worker_mode: dfeAdapter.getMode().mode,
@@ -897,6 +958,32 @@ async function runDfeCycle(trigger = 'cron') {
           cert_valid_until: cert.notAfter,
           cert_days_remaining: cert.daysRemaining,
         })
+
+        // ==================================================================
+        // Espelhar no state.json local (FIX 09/12): sem isto o proximo boot volta ao
+        // ponteiro antigo. O guard de boot adota o MAIOR entre local e CRM, entao e seguro.
+        // ==================================================================
+        if (adotouPonteiro) {
+          try {
+            persistLocalPointer({
+              ult_nsu: nsuAdotado,
+              max_nsu:
+                maxNSU && parseInt(String(maxNSU), 10) > parseInt(nsuAdotado, 10)
+                  ? String(maxNSU)
+                  : '',
+              is_initialized: true,
+              cstat_last: cStat || '656',
+              worker_mode: dfeAdapter.getMode().mode,
+            })
+            currentUltNsu = nsuAdotado
+            console.log(`[DFE-656-ADOTA-NSU] state.json local: ult_nsu=${nsuAdotado}.`)
+          } catch (persistErr) {
+            console.warn(
+              `[DFE-656-ADOTA-NSU] Adotado no CRM, mas falhou gravar local: ${persistErr.message}`,
+            )
+          }
+        }
+
         keepPaging = false
         break
       }
