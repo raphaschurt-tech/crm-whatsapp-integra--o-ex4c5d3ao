@@ -14,7 +14,7 @@ routerAdd('GET', '/backend/v1/zz_sonda_foto', (e) => {
 
   let rec = null
   try {
-    const lista = $app.findRecordsByFilter('products', "images != ''", '-created', 1, 0)
+    const lista = $app.findRecordsByFilter('products', 'sku = {:s}', '', 1, 0, { s: '3054' })
     if (lista && lista.length > 0) rec = lista[0]
     p('produto', rec ? rec.getString('sku') : 'nenhum')
   } catch (er) {
@@ -29,8 +29,11 @@ routerAdd('GET', '/backend/v1/zz_sonda_foto', (e) => {
     p('typeof images', typeof imgs)
     p('Array.isArray', Array.isArray(imgs))
     p('length', imgs && imgs.length)
-    if (Array.isArray(imgs) && imgs.length > 0) arquivo = String(imgs[0])
-    else if (typeof imgs === 'string' && imgs.length > 0) arquivo = imgs.split(',')[0]
+    if (Array.isArray(imgs) && imgs.length > 0) {
+      arquivo = String(imgs[0])
+    } else if (typeof imgs === 'string' && imgs.length > 0) {
+      arquivo = imgs.split(',')[0]
+    }
     p('arquivo', arquivo || '(vazio)')
   } catch (er) {
     p('images ERRO', er)
@@ -60,7 +63,6 @@ routerAdd('GET', '/backend/v1/zz_sonda_foto', (e) => {
     } catch (_) {}
   }
 
-  // segunda tentativa: toBytes (se existir)
   let fsys2 = null
   let reader2 = null
   try {
