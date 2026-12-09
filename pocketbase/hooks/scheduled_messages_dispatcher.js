@@ -37,31 +37,34 @@
 // que calcula o vale (financial_module.js) pode gravar essa linha no mesmo
 // momento em que gera os lançamentos.
 
-// ---------- auxiliares (fora do callback: o JSVM não garante escopo por ciclo) ----------
-
-// Converte a data do registro em milissegundos.
-// Aceita 'AAAA-MM-DD HH:MM:SS.sssZ' (UTC, como o PocketBase devolve)
-// e 'AAAA-MM-DDTHH:MM:SS-03:00' (como a tela grava).
-function schedParaMs(raw) {
-  const s = String(raw || '').trim()
-  if (!s) return null
-  const iso = s.indexOf('T') >= 0 ? s : s.replace(' ', 'T')
-  const ms = new Date(iso).getTime()
-  return isNaN(ms) ? null : ms
-}
-
-// Último dia do mês (mes 0..11). Usado para vencimento dia 31 / 29-02:
-// o dia nunca "vaza" para o mês seguinte.
-function schedUltimoDia(ano, mes) {
-  return new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate()
-}
-
-function sched2(n) {
-  return n < 10 ? '0' + n : String(n)
-}
-
 cronAdd('scheduled-messages-dispatcher', '*/5 * * * *', () => {
   console.log('[SCHED-MSG-CRON-START]', new Date().toISOString())
+
+  // ---------- auxiliares DENTRO do callback ----------
+  // ⚠️ O JSVM do Skip roda cada callback em um pool de VM separado: função
+  // declarada no topo do arquivo NÃO existe aqui dentro (Hook scoping error).
+  // Tudo o que este ciclo usa tem de estar declarado aqui.
+
+  // Converte a data do registro em milissegundos.
+  // Aceita 'AAAA-MM-DD HH:MM:SS.sssZ' (UTC, como o PocketBase devolve)
+  // e 'AAAA-MM-DDTHH:MM:SS-03:00' (como a tela grava).
+  function schedParaMs(raw) {
+    const s = String(raw || '').trim()
+    if (!s) return null
+    const iso = s.indexOf('T') >= 0 ? s : s.replace(' ', 'T')
+    const ms = new Date(iso).getTime()
+    return isNaN(ms) ? null : ms
+  }
+
+  // Último dia do mês (mes 0..11). Usado para vencimento dia 31 / 29-02:
+  // o dia nunca "vaza" para o mês seguinte.
+  function schedUltimoDia(ano, mes) {
+    return new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate()
+  }
+
+  function sched2(n) {
+    return n < 10 ? '0' + n : String(n)
+  }
 
   // ---------- credenciais Z-API (mesma regra do envio normal) ----------
   let configRec = null
