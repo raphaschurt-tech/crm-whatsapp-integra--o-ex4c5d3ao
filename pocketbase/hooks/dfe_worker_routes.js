@@ -837,6 +837,29 @@ routerAdd('POST', '/backend/v1/dfe/event', (e) => {
 
     const eventSeq = Number(body.event_seq) || 1
 
+    // ==========================================================
+    // EVENTO INFORMATIVO (10/12/2026 — regra do dono)
+    // ----------------------------------------------------------
+    // Manifestacao do CLIENTE sobre uma nota que NOS emitimos (210200
+    // Confirmacao, 210210 Ciencia, 210220 Desconhecimento, 210240 Operacao
+    // nao Realizada). Nao e' entrada de mercadoria: o produto ja saiu na
+    // venda e o financeiro ja foi gerado. Portanto so registra e sai.
+    // ==========================================================
+    const tipoInformativo =
+      eventType === '210200' ||
+      eventType === '210210' ||
+      eventType === '210220' ||
+      eventType === '210240'
+    const ehInformativo = tipoInformativo || body.informativo === true
+
+    const NOMES_EVENTO = {
+      110111: 'Cancelamento de NF-e',
+      110110: 'Carta de Correção',
+      210200: 'Confirmação da Operação (cliente)',
+      210210: 'Ciência da Operação (cliente)',
+      210220: 'Desconhecimento da Operação (cliente)',
+      210240: 'Operação não Realizada (cliente)',
+    }
     // G6 — Idempotência do evento: verificar se o evento já existe (access_key + event_type + event_seq)
     let existingEvent = null
     try {
@@ -875,12 +898,7 @@ routerAdd('POST', '/backend/v1/dfe/event', (e) => {
     eventRec.set('access_key', accessKey)
     if (body.nsu) eventRec.set('nsu', String(body.nsu))
     eventRec.set('event_type', eventType)
-    eventRec.set(
-      'event_desc',
-      String(
-        body.event_desc || (eventType === '110111' ? 'Cancelamento de NF-e' : 'Carta de Correção'),
-      ),
-    )
+    eventRec.set('event_desc', String(body.event_desc || NOMES_EVENTO[eventType] || 'Evento'))
     eventRec.set('event_seq', eventSeq)
     eventRec.set('event_date', String(body.event_date || bIso))
     if (body.protocol) eventRec.set('protocol', String(body.protocol))
@@ -901,7 +919,22 @@ routerAdd('POST', '/backend/v1/dfe/event', (e) => {
     let apMarked = false
     let actionSummary = ''
 
-    if (processedNfe) {
+    if (ehInformativo) {
+      // Manifestacao de cliente: SO informacao. Nao toca contas a pagar,
+      // nao mexe em estoque, nao reclassifica nfe_processed.
+      actionSummary =
+        'Manifestação do cliente registrada (informativo). Sem efeito em estoque ou financeiro.'
+      console.log(
+        '[DFE-EVENT-MANIFESTACAO]',
+        JSON.stringify({
+          accessKey: accessKey,
+          eventType: eventType,
+          desc: NOMES_EVENTO[eventType] || '',
+          horarioBrasilia: bIso,
+          efeito: 'informativo',
+        }),
+      )
+    } else if (processedNfe) {
       if (eventType === '110111') {
         // D5 — EVENTO-CANCEL: NF-e já processada cancelada!
         // Marcar contas a pagar correspondente como "cancelado" com observação explícita

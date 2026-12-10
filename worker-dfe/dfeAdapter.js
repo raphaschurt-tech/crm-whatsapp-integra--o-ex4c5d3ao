@@ -602,6 +602,38 @@ class DfeAdapter {
     }
   }
 
+  /**
+   * Maior NSU presente nos blocos <docZip ... NSU="000000000123456"> do
+   * retorno da SEFAZ (NT 2014.002).
+   *
+   * POR QUE EXISTE (10/12/2026): no cStat 656 o numero que destrava o
+   * ponteiro NAO vem numa tag <ultNSU> legivel - vem como ATRIBUTO de cada
+   * docZip do bloco extra. Foi por isso que o [DFE-656-ADOTA-NSU] de 09/12
+   * nunca teve de onde ler. Somente leitura: nao altera fluxo nem ponteiro.
+   */
+  _ultNsuDoDocZip(xml) {
+    try {
+      const texto = String(xml || '')
+      if (!texto) return ''
+      const limpo = texto.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      const re = /NSU\s*=\s*["'](\d{1,15})["']/gi
+      let maior = ''
+      let maiorNum = -1
+      let m = re.exec(limpo)
+      while (m) {
+        const n = parseInt(m[1], 10)
+        if (!isNaN(n) && n > maiorNum) {
+          maiorNum = n
+          maior = m[1]
+        }
+        m = re.exec(limpo)
+      }
+      return maior
+    } catch (_) {
+      return ''
+    }
+  }
+
   /** Extrai uma tag do bloco de retorno da SEFAZ (evita pegar tag do pedido). */
   _tagDoRetorno(xml, tag) {
     const texto = String(xml || '')
@@ -736,6 +768,20 @@ class DfeAdapter {
               }
             } catch (_) {}
 
+            // 2a FONTE (10/12): o 656 costuma trazer o numero como ATRIBUTO
+            // do docZip, nao como tag <ultNSU>. Se a tag nao veio, le daqui.
+            if (!nsuSefaz) {
+              try {
+                const doZip = this._ultNsuDoDocZip(this._xmlSefaz)
+                if (doZip) {
+                  nsuSefaz = doZip
+                  console.log(
+                    '[DFE-656-DOCZIP] ultNSU lido do bloco extra (atributo NSU): ' + doZip,
+                  )
+                }
+              } catch (_) {}
+            }
+
             const achouSefaz = Boolean(nsuSefaz) && String(nsuSefaz) !== String(formattedNsu)
 
             if (achouSefaz) {
@@ -753,6 +799,40 @@ class DfeAdapter {
                 '[DFE-656-XML] XML da rejeicao sem ultNSU legivel (biblioteca pode ter descartado). Enviado: ' +
                   formattedNsu,
               )
+
+              // DIAGNOSTICO 10/12: guarda o corpo CRU em arquivo para descobrir
+              // onde o numero esta. Leitura pura, nao altera ponteiro nem fluxo.
+              // Arquivo: <pasta do worker>\diag-656-<timestamp>.xml
+              try {
+                const fsDiag = require('fs')
+                const pathDiag = require('path')
+                const corpoCru = String(this._xmlSefaz || '')
+                let detalhe = ''
+                try {
+                  detalhe =
+                    String((callErr && callErr.message) || '') +
+                    ' | hasResponse=' +
+                    Boolean(callErr && callErr.response) +
+                    ' | responseData=' +
+                    (callErr && callErr.response && callErr.response.data
+                      ? String(callErr.response.data).slice(0, 60000)
+                      : '(vazio)')
+                } catch (_) {}
+                const destino = pathDiag.join(__dirname, 'diag-656-' + Date.now() + '.xml')
+                fsDiag.writeFileSync(
+                  destino,
+                  '<!-- corpo capturado pelo interceptor (tamanho ' +
+                    corpoCru.length +
+                    ') -->\n' +
+                    corpoCru +
+                    '\n\n<!-- detalhe do erro da lib -->\n' +
+                    detalhe,
+                  'utf8',
+                )
+                console.log('[DFE-656-DIAG] corpo cru gravado em ' + destino)
+              } catch (diagErr) {
+                console.warn('[DFE-656-DIAG-ERR] ' + String(diagErr))
+              }
             }
 
             // Retorna objeto estruturado cStat 656 para tratamento uniforme com backoff (não quebra o fluxo)

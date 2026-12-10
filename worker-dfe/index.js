@@ -593,13 +593,50 @@ async function processSingleDoc(doc) {
       console.log(
         `[DFE-EVENT] Evento SEFAZ recebido (tipo: ${doc.eventType}, chave: ${doc.accessKey}). Encaminhando para tratamento (D5)...`,
       )
+      // ==========================================================
+      // EVENTO DE MANIFESTACAO DO CLIENTE (10/12/2026) — regra do dono
+      // ----------------------------------------------------------
+      // A RPA emite a nota; o CLIENTE se manifesta; a SEFAZ devolve o
+      // evento para nos, que somos o EMITENTE. Isso NAO e' entrada de
+      // mercadoria: o produto ja saiu (baixa feita na venda) e o
+      // financeiro ja foi gerado. Portanto e' SO INFORMACAO:
+      //   - nao cria conta a pagar
+      //   - nao mexe em estoque
+      //   - nao entra em nfe_processed
+      //   210200 Confirmacao | 210210 Ciencia | 210220 Desconhecimento
+      //   210240 Operacao nao Realizada
+      // ==========================================================
+      const tipoEvento = String(doc.eventType || '')
+      const ehManifestacao =
+        tipoEvento === '210200' ||
+        tipoEvento === '210210' ||
+        tipoEvento === '210220' ||
+        tipoEvento === '210240'
+
+      let nomeEvento = 'Evento'
+      if (tipoEvento === '110111') nomeEvento = 'Cancelamento de NF-e'
+      else if (tipoEvento === '110110') nomeEvento = 'Carta de Correção'
+      else if (tipoEvento === '210200') nomeEvento = 'Confirmação da Operação (cliente)'
+      else if (tipoEvento === '210210') nomeEvento = 'Ciência da Operação (cliente)'
+      else if (tipoEvento === '210220') nomeEvento = 'Desconhecimento da Operação (cliente)'
+      else if (tipoEvento === '210240') nomeEvento = 'Operação não Realizada (cliente)'
+
+      if (ehManifestacao) {
+        console.log(
+          `[DFE-MANIFESTACAO] Cliente manifestou a nota ${doc.accessKey} (${nomeEvento}). Informativo: sem estoque e sem financeiro.`,
+        )
+      }
+
       const evRes = await crm.recordEvent({
         access_key: doc.accessKey,
         nsu: doc.nsu,
         event_type: doc.eventType,
-        event_desc: doc.eventType === '110111' ? 'Cancelamento de NF-e' : 'Carta de Correção',
+        event_desc: nomeEvento,
         protocol: doc.protocol,
         justification: doc.justification,
+        informativo: ehManifestacao,
+        sem_estoque: ehManifestacao,
+        sem_financeiro: ehManifestacao,
         raw_xml: doc.rawXml,
       })
       console.log(`[DFE-EVENT-RESULT] ${JSON.stringify(evRes)}`)
