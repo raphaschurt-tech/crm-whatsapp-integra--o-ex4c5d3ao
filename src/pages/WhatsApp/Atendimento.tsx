@@ -1304,13 +1304,13 @@ export default function WhatsAppAtendimento() {
     prevMessagesCountRef.current = currentItemsCount
   }, [activeCustomer?.id, timelineItems.length])
 
+  // CORRIGIDO (09/12): trimmedSearch era declarado DENTRO do .filter, mas o .sort
+  // logo abaixo tambem o usa — dava "ReferenceError: trimmedSearch is not defined"
+  // e a tela inteira caia no erro de renderizacao. Agora ele vive fora dos dois.
+  const trimmedSearch = search.trim()
+
   const filteredCustomers = customers
     .filter((c) => {
-      const trimmedSearch = search.trim()
-
-      // Quando o usuário está buscando ativamente (por nome, telefone ou mensagem),
-      // a busca sobrepõe os filtros de abas para que conversas antigas (>60 dias) ou resolvidas
-      // NUNCA fiquem invisíveis ou inacessíveis para o operador
       if (!trimmedSearch) {
         // Filtro de status customizado com 6 botões (apenas quando não há busca ativa)
         if (statusFilter === 'todos') {
