@@ -904,7 +904,29 @@ routerAdd('POST', '/backend/v1/dfe/event', (e) => {
     if (body.protocol) eventRec.set('protocol', String(body.protocol))
     if (body.justification) eventRec.set('justification', String(body.justification))
     if (body.correction_text) eventRec.set('correction_text', String(body.correction_text))
-    if (body.raw_xml) eventRec.set('raw_xml', String(body.raw_xml))
+    // PROVADO em producao em 10/12/2026: POST /api/collections/dfe_events/records com
+    // raw_xml de 16.000 chars responde 400 (validation_max_text_constraint, max 5000).
+    // Sem truncar, o CRM recusa o evento, o worker para o lote e o ponteiro NUNCA
+    // anda — foi o que travou o ciclo por 11 dias. A migration 0231 declarou
+    // aplicada mas o limite continua no banco, entao a trava fica aqui.
+    const LIMITE_RAW_XML = 4800
+    if (body.raw_xml) {
+      const cru = String(body.raw_xml)
+      if (cru.length > LIMITE_RAW_XML) {
+        console.log(
+          '[DFE-XML-TRUNC] evento ' +
+            accessKey +
+            ': raw_xml ' +
+            cru.length +
+            ' -> ' +
+            LIMITE_RAW_XML +
+            ' chars',
+        )
+        eventRec.set('raw_xml', cru.slice(0, LIMITE_RAW_XML) + '...[TRUNCADO]')
+      } else {
+        eventRec.set('raw_xml', cru)
+      }
+    }
 
     // 2. Verificar se a NF-e já foi processada no CRM (D5)
     let processedNfe = null

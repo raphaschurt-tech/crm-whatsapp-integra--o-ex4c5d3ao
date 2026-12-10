@@ -615,7 +615,10 @@ class DfeAdapter {
     try {
       const texto = String(xml || '')
       if (!texto) return ''
-      const limpo = texto.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      const limpo = texto
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
       const re = /NSU\s*=\s*["'](\d{1,15})["']/gi
       let maior = ''
       let maiorNum = -1
