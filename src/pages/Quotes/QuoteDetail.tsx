@@ -739,6 +739,15 @@ export default function QuoteDetail() {
               {items.map((item) => {
                 // Servico nao tem estoque nem compra: vale pela descricao e valor.
                 const isServico = item.item_type === 'servico'
+                // LOCALIZACAO (10/12): o dono pediu para ver onde a peca esta neste item.
+                const itemLocation = [
+                  item.expand?.product?.location_1,
+                  item.expand?.product?.location_2,
+                  item.expand?.product?.location_3,
+                ]
+                  .map((x) => String(x || '').trim())
+                  .filter(Boolean)
+                  .join(' · ')
                 const prodStock = item.expand?.product?.stock_quantity
                 const isOutOfStock = prodStock === undefined || prodStock <= 0
                 const isInsufficient = !isOutOfStock && (prodStock || 0) < item.quantity
@@ -763,7 +772,23 @@ export default function QuoteDetail() {
                         )}
                         {!isServico && item.expand?.product?.sku && (
                           <span className="text-[10px] font-mono bg-slate-100 px-1.5 py-0.2 rounded text-slate-600">
-                            {item.expand.product.sku}
+                            SKU {item.expand.product.sku}
+                          </span>
+                        )}
+                        {!isServico && item.expand?.product?.reduced_code && (
+                          <span
+                            className="text-[10px] font-mono bg-slate-50 border border-slate-200 px-1.5 py-0.2 rounded text-slate-600"
+                            title="Código do fornecedor"
+                          >
+                            Forn. {item.expand.product.reduced_code}
+                          </span>
+                        )}
+                        {!isServico && itemLocation && (
+                          <span
+                            className="text-[10px] font-mono bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded text-amber-800"
+                            title="Localização no estoque"
+                          >
+                            📍 {itemLocation}
                           </span>
                         )}
                         {/* Indicadores de estoque — só fazem sentido para produto */}

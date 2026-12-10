@@ -919,7 +919,31 @@ export default function QuoteForm() {
                         Estoque disponível:{' '}
                         <strong className="text-slate-800">
                           {selectedProd.stock_quantity} un.
-                        </strong>
+                        </strong>{' '}
+                        <span className="font-mono text-slate-700">SKU {selectedProd.sku}</span>
+                        {selectedProd.reduced_code && (
+                          <span className="font-mono text-slate-500" title="Código do fornecedor">
+                            · Forn. {selectedProd.reduced_code}
+                          </span>
+                        )}
+                        {(() => {
+                          const loc = [
+                            selectedProd.location_1,
+                            selectedProd.location_2,
+                            selectedProd.location_3,
+                          ]
+                            .map((x) => String(x || '').trim())
+                            .filter(Boolean)
+                            .join(' · ')
+                          return loc ? (
+                            <span
+                              className="font-mono font-bold text-amber-800"
+                              title="Localização no estoque"
+                            >
+                              · 📍 {loc}
+                            </span>
+                          ) : null
+                        })()}
                         {selectedProd.stock_quantity <= 0 && (
                           <span className="text-rose-600 font-bold bg-rose-50 px-1.5 py-0.5 rounded flex items-center gap-1">
                             <AlertCircle className="h-3.5 w-3.5" /> Sem estoque
