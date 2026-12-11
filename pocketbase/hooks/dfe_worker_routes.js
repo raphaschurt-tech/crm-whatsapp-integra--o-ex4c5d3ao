@@ -737,7 +737,28 @@ routerAdd('POST', '/backend/v1/dfe/history', (e) => {
     if (body.nfe_number) histRec.set('nfe_number', String(body.nfe_number))
     if (body.document_type) histRec.set('document_type', String(body.document_type))
     if (body.is_backlog !== undefined) histRec.set('is_backlog', Boolean(body.is_backlog))
-    if (body.raw_xml) histRec.set('raw_xml', String(body.raw_xml))
+    // Mesmo limite de 5.000 chars do campo (PROVADO em producao, 10/12/2026).
+    // Sem truncar, a rota recusa com 400, o worker para o lote ANTES de gravar
+    // o evento e o ponteiro NUNCA anda. Era esta a rota que travava o ciclo
+    // depois que a rota de evento ja tinha sido corrigida.
+    if (body.raw_xml) {
+      const cruHist = String(body.raw_xml)
+      const LIMITE_HIST = 4800
+      if (cruHist.length > LIMITE_HIST) {
+        console.log(
+          '[DFE-HIST-TRUNC] ' +
+            accessKey +
+            ': raw_xml ' +
+            cruHist.length +
+            ' -> ' +
+            LIMITE_HIST +
+            ' chars',
+        )
+        histRec.set('raw_xml', cruHist.slice(0, LIMITE_HIST) + '...[TRUNCADO]')
+      } else {
+        histRec.set('raw_xml', cruHist)
+      }
+    }
 
     $app.save(histRec)
 
