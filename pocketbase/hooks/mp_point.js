@@ -1,0 +1,1040 @@
+// Rotas: maquininha Mercado Pago Point
+//
+//   GET  /backend/v1/mp/status                o que está configurado
+//   GET  /backend/v1/mp/terminais             lista as máquinas e quem está usando
+//   POST /backend/v1/mp/terminais/sync        importa as máquinas do Mercado Pago
+//   POST /backend/v1/mp/terminais/reservar    operador pega uma máquina livre
+//   POST /backend/v1/mp/terminais/liberar     devolve a máquina
+//   POST /backend/v1/mp/cobrar                manda a cobrança para a tela da máquina
+//   POST /backend/v1/mp/consultar             consulta o estado de uma cobrança
+//   POST /backend/v1/mp/cancelar              cancela a cobrança
+//   POST /backend/v1/webhooks/mercadopago     o Mercado Pago avisa que pagou
+//
+// PEDIDO DO RAPHAEL (12/12/2026):
+//   "se eu selecionar uma, ele não consegue selecionar outra... só ficaria
+//    disponível aqui, não tá tendo uso."
+//   -> O travamento da máquina é nosso: a API do Mercado Pago aceita mandar para
+//      um terminal, mas não impede dois operadores de usarem a mesma máquina.
+//      Aqui a máquina fica "em uso" até pagar, cancelar ou expirar.
+//
+//   "o valor aparece na maquininha e o CRM já identifica o pagamento."
+//   -> POST /v1/orders com o terminal_id: a cobrança aparece na tela. O retorno
+//      vem pelo webhook, que dá baixa no título a receber.
+
+// ═══════════════════════════════════════════════════════════════════════════
+// GET /backend/v1/mp/status
+// ═══════════════════════════════════════════════════════════════════════════
+routerAdd(
+  'GET',
+  '/backend/v1/mp/status',
+  (e) => {
+    let cfg = null
+    try {
+      const lista = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+      cfg = lista && lista.length > 0 ? lista[0] : null
+    } catch (_) {
+      cfg = null
+    }
+
+    const token = cfg ? String(cfg.getString('mp_access_token') || '').trim() : ''
+    const sandbox = cfg ? Boolean(cfg.getBool('mp_sandbox')) : false
+
+    let total = 0
+    let livres = 0
+    try {
+      const terms = $app.findRecordsByFilter('mp_terminals', "id != ''", 'created', 100, 0)
+      total = terms.length
+      for (let i = 0; i < terms.length; i++) {
+        if (!terms[i].getBool('in_use') && terms[i].getBool('active')) livres++
+      }
+    } catch (_) {}
+
+    return e.json(200, {
+      ok: true,
+      configurado: Boolean(token),
+      sandbox: sandbox,
+      store_id: cfg ? String(cfg.getString('mp_store_id') || '') : '',
+      terminais_total: total,
+      terminais_livres: livres,
+      mensagem: token
+        ? 'Mercado Pago configurado.'
+        : 'Falta o Access Token do Mercado Pago em Configurações.',
+    })
+  },
+  $apis.requireAuth(),
+)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// GET /backend/v1/mp/terminais
+// ═══════════════════════════════════════════════════════════════════════════
+routerAdd(
+  'GET',
+  '/backend/v1/mp/terminais',
+  (e) => {
+    // Travamento preso é liberado sozinho: se a cobrança ficou mais de 30 min
+    // sem resposta, a máquina volta a ficar livre. Sem isso, uma queda de rede
+    // deixaria a maquininha travada até alguém reiniciar.
+    try {
+      const presos = $app.findRecordsByFilter('mp_terminals', 'in_use = true', '-created', 50, 0)
+      const agora = Date.now()
+      for (let i = 0; i < presos.length; i++) {
+        const t = presos[i]
+        const desde = String(t.getString('in_use_since') || '')
+        if (!desde) continue
+        const ms = Date.parse(desde)
+        if (isNaN(ms)) continue
+        if (agora - ms > 30 * 60 * 1000) {
+          t.set('in_use', false)
+          t.set('in_use_by', '')
+          t.set('in_use_by_name', '')
+          t.set('in_use_since', null)
+          t.set('in_use_order_id', '')
+          t.set('last_status', 'liberado_por_timeout')
+          $app.save(t)
+          console.log('[MP-TERM-TIMEOUT]', JSON.stringify({ terminal: t.getString('name') }))
+        }
+      }
+    } catch (_) {}
+
+    const saida = []
+    try {
+      const terms = $app.findRecordsByFilter('mp_terminals', "id != ''", 'name', 100, 0)
+      for (let i = 0; i < terms.length; i++) {
+        const t = terms[i]
+        saida.push({
+          id: t.id,
+          name: t.getString('name') || '',
+          terminal_id: t.getString('terminal_id') || '',
+          serial: t.getString('serial') || '',
+          pos_id: t.getString('pos_id') || '',
+          operating_mode: t.getString('operating_mode') || '',
+          active: t.getBool('active'),
+          in_use: t.getBool('in_use'),
+          in_use_by_name: t.getString('in_use_by_name') || '',
+          in_use_since: String(t.getString('in_use_since') || ''),
+          in_use_order_id: t.getString('in_use_order_id') || '',
+          last_status: t.getString('last_status') || '',
+        })
+      }
+    } catch (_) {}
+
+    return e.json(200, { ok: true, terminais: saida })
+  },
+  $apis.requireAuth(),
+)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// POST /backend/v1/mp/terminais/sync — importa do Mercado Pago
+// ═══════════════════════════════════════════════════════════════════════════
+routerAdd(
+  'POST',
+  '/backend/v1/mp/terminais/sync',
+  (e) => {
+    let token = ''
+    let storeId = ''
+    try {
+      const lista = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+      if (lista && lista.length > 0) {
+        token = String(lista[0].getString('mp_access_token') || '').trim()
+        storeId = String(lista[0].getString('mp_store_id') || '').trim()
+      }
+    } catch (_) {}
+
+    if (!token) {
+      return e.json(400, {
+        ok: false,
+        error: 'Falta o Access Token do Mercado Pago em Configurações.',
+        precisa_configurar: true,
+      })
+    }
+
+    let url = 'https://api.mercadopago.com/terminals/v1/list?limit=50&offset=0'
+    if (storeId) url += '&store_id=' + encodeURIComponent(storeId)
+
+    let resp = null
+    try {
+      resp = $http.send({
+        url: url,
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        timeout: 30,
+      })
+    } catch (err) {
+      console.log('[MP-SYNC-ERR]', String(err).slice(0, 200))
+      return e.json(502, {
+        ok: false,
+        error: 'Não consegui falar com o Mercado Pago: ' + String(err),
+      })
+    }
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      const corpo = String(resp.body || '').slice(0, 300)
+      console.log('[MP-SYNC-HTTP]', resp.statusCode, corpo)
+      return e.json(502, {
+        ok: false,
+        error: 'Mercado Pago respondeu ' + resp.statusCode,
+        detalhe: corpo,
+      })
+    }
+
+    let dados = null
+    try {
+      dados = JSON.parse(String(resp.body || '{}'))
+    } catch (_) {
+      dados = null
+    }
+
+    const arr =
+      dados && dados.data && Array.isArray(dados.data.terminals) ? dados.data.terminals : []
+    if (arr.length === 0) {
+      return e.json(200, {
+        ok: true,
+        importados: 0,
+        message:
+          'Nenhuma maquininha encontrada. Confira se elas estão pareadas a um caixa no painel do Mercado Pago.',
+      })
+    }
+
+    let importados = 0
+    let atualizados = 0
+    const detalhes = []
+
+    for (let i = 0; i < arr.length; i++) {
+      const t = arr[i]
+      const termId = String(t.id || '')
+      if (!termId) continue
+
+      // terminal_id = TIPO__SERIAL; o serial é o que está na etiqueta da máquina
+      let serial = ''
+      const partes = termId.split('__')
+      if (partes.length > 1) serial = partes[1]
+      const modo = String(t.operating_mode || '')
+
+      let existente = null
+      try {
+        const achou = $app.findRecordsByFilter(
+          'mp_terminals',
+          'terminal_id = {:tid}',
+          'created',
+          1,
+          0,
+          { tid: termId },
+        )
+        if (achou && achou.length > 0) existente = achou[0]
+      } catch (_) {
+        existente = null
+      }
+
+      try {
+        if (existente) {
+          existente.set('serial', serial)
+          existente.set('pos_id', String(t.pos_id || ''))
+          existente.set('store_id', String(t.store_id || ''))
+          existente.set('operating_mode', modo === 'PDV' ? 'PDV' : 'STANDALONE')
+          existente.set('active', true)
+          existente.set('last_seen_at', new Date().toISOString())
+          $app.save(existente)
+          atualizados++
+        } else {
+          const col = $app.findCollectionByNameOrId('mp_terminals')
+          const rec = new Record(col)
+          rec.set('name', 'Maquininha ' + (serial ? serial.slice(-4) : String(i + 1)))
+          rec.set('terminal_id', termId)
+          rec.set('serial', serial)
+          rec.set('pos_id', String(t.pos_id || ''))
+          rec.set('store_id', String(t.store_id || ''))
+          rec.set('operating_mode', modo === 'PDV' ? 'PDV' : 'STANDALONE')
+          rec.set('active', true)
+          rec.set('in_use', false)
+          rec.set('last_seen_at', new Date().toISOString())
+          $app.save(rec)
+          importados++
+        }
+        detalhes.push({ terminal_id: termId, serial: serial, modo: modo })
+      } catch (eSave) {
+        console.log('[MP-SYNC-SAVE-ERR]', String(eSave).slice(0, 160))
+      }
+    }
+
+    // Alerta: máquina em STANDALONE ignora a cobrança em silêncio — é o erro
+    // mais comum dessa integração. Melhor avisar na hora.
+    const emStandalone = detalhes.filter((d) => d.modo !== 'PDV').length
+
+    console.log(
+      '[MP-SYNC-OK]',
+      JSON.stringify({ importados: importados, atualizados: atualizados, total: arr.length }),
+    )
+
+    return e.json(200, {
+      ok: true,
+      importados: importados,
+      atualizados: atualizados,
+      terminais: detalhes,
+      em_modo_autonomo: emStandalone,
+      message:
+        'Importadas ' +
+        importados +
+        ' nova(s) e atualizadas ' +
+        atualizados +
+        '.' +
+        (emStandalone > 0
+          ? ' ATENÇÃO: ' +
+            emStandalone +
+            ' máquina(s) estão em modo autônomo e vão IGNORAR a cobrança. Coloque em modo PDV no painel do Mercado Pago.'
+          : ''),
+    })
+  },
+  $apis.requireAuth(),
+)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// POST /backend/v1/mp/terminais/reservar
+// ═══════════════════════════════════════════════════════════════════════════
+routerAdd(
+  'POST',
+  '/backend/v1/mp/terminais/reservar',
+  (e) => {
+    let req = {}
+    try {
+      req = e.requestInfo().body || {}
+    } catch (_) {
+      req = {}
+    }
+
+    const termId = String(req.terminal || '').trim()
+    if (!termId) return e.json(400, { ok: false, error: 'Escolha a maquininha.' })
+
+    const usuario = e.auth && e.auth.id ? e.auth.id : ''
+    let nomeUsuario = ''
+    try {
+      if (usuario) {
+        const u = $app.findRecordById('users', usuario)
+        nomeUsuario = u.getString('name') || u.getString('email') || ''
+      }
+    } catch (_) {}
+
+    let resultado = { ok: false, error: 'Não consegui reservar a maquininha.' }
+
+    try {
+      $app.runInTransaction((txApp) => {
+        const t = txApp.findRecordById('mp_terminals', termId)
+
+        if (!t.getBool('active')) {
+          resultado = { ok: false, error: 'Esta maquininha está desativada.' }
+          return
+        }
+        if (t.getBool('in_use')) {
+          resultado = {
+            ok: false,
+            error:
+              'Esta maquininha já está em uso' +
+              (t.getString('in_use_by_name') ? ' por ' + t.getString('in_use_by_name') : '') +
+              '.',
+            em_uso_por: t.getString('in_use_by_name') || '',
+          }
+          return
+        }
+        if (String(t.getString('operating_mode') || '') !== 'PDV') {
+          resultado = {
+            ok: false,
+            error:
+              'Esta maquininha está em modo autônomo e vai ignorar a cobrança. Coloque em modo PDV no painel do Mercado Pago.',
+            precisa_pdv: true,
+          }
+          return
+        }
+
+        t.set('in_use', true)
+        t.set('in_use_by', usuario || null)
+        t.set('in_use_by_name', nomeUsuario)
+        t.set('in_use_since', new Date().toISOString())
+        t.set('last_status', 'reservada')
+        txApp.save(t)
+
+        resultado = { ok: true, terminal: { id: t.id, name: t.getString('name') } }
+      })
+    } catch (err) {
+      return e.json(500, { ok: false, error: 'Erro ao reservar: ' + String(err) })
+    }
+
+    console.log(
+      '[MP-TERM-RESERVA]',
+      JSON.stringify({ terminal: termId, usuario: nomeUsuario, ok: resultado.ok }),
+    )
+    return e.json(resultado.ok ? 200 : 409, resultado)
+  },
+  $apis.requireAuth(),
+)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// POST /backend/v1/mp/terminais/liberar
+// ═══════════════════════════════════════════════════════════════════════════
+routerAdd(
+  'POST',
+  '/backend/v1/mp/terminais/liberar',
+  (e) => {
+    let req = {}
+    try {
+      req = e.requestInfo().body || {}
+    } catch (_) {
+      req = {}
+    }
+
+    const termId = String(req.terminal || '').trim()
+    if (!termId) return e.json(400, { ok: false, error: 'terminal é obrigatório' })
+
+    try {
+      const t = $app.findRecordById('mp_terminals', termId)
+      // Só quem reservou (ou um admin) libera. Admin sempre pode, para destravar
+      // a máquina quando o operador esquece.
+      const usuario = e.auth && e.auth.id ? e.auth.id : ''
+      const dono = t.getString('in_use_by') || ''
+      const isAdmin = e.auth && String(e.auth.getString('role') || '') === 'admin'
+      if (dono && dono !== usuario && !isAdmin) {
+        return e.json(403, {
+          ok: false,
+          error:
+            'Esta maquininha está com ' + (t.getString('in_use_by_name') || 'outro operador') + '.',
+        })
+      }
+
+      t.set('in_use', false)
+      t.set('in_use_by', '')
+      t.set('in_use_by_name', '')
+      t.set('in_use_since', null)
+      t.set('in_use_order_id', '')
+      t.set('last_status', 'liberada')
+      $app.save(t)
+
+      console.log('[MP-TERM-LIBERA]', JSON.stringify({ terminal: termId }))
+      return e.json(200, { ok: true })
+    } catch (err) {
+      return e.json(404, { ok: false, error: 'Maquininha não encontrada.' })
+    }
+  },
+  $apis.requireAuth(),
+)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// POST /backend/v1/mp/cobrar — manda a cobrança para a tela da máquina
+// ═══════════════════════════════════════════════════════════════════════════
+routerAdd(
+  'POST',
+  '/backend/v1/mp/cobrar',
+  (e) => {
+    let req = {}
+    try {
+      req = e.requestInfo().body || {}
+    } catch (_) {
+      req = {}
+    }
+
+    const orderId = String(req.order_id || '').trim()
+    const terminalRecId = String(req.terminal || '').trim()
+    const valor = Math.round(Number(req.amount || 0) * 100) / 100
+
+    if (!orderId) return e.json(400, { ok: false, error: 'order_id é obrigatório' })
+    if (!terminalRecId) return e.json(400, { ok: false, error: 'Escolha a maquininha.' })
+    if (!valor || valor <= 0)
+      return e.json(400, { ok: false, error: 'O valor da cobrança precisa ser maior que zero.' })
+
+    // configuração
+    let token = ''
+    let sandbox = false
+    try {
+      const lista = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+      if (lista && lista.length > 0) {
+        token = String(lista[0].getString('mp_access_token') || '').trim()
+        sandbox = Boolean(lista[0].getBool('mp_sandbox'))
+      }
+    } catch (_) {}
+
+    if (!token) {
+      return e.json(400, {
+        ok: false,
+        error: 'Falta o Access Token do Mercado Pago em Configurações.',
+        precisa_configurar: true,
+      })
+    }
+
+    // terminal
+    let terminal = null
+    try {
+      terminal = $app.findRecordById('mp_terminals', terminalRecId)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'Maquininha não encontrada.' })
+    }
+
+    if (!terminal.getBool('active'))
+      return e.json(400, { ok: false, error: 'Maquininha desativada.' })
+
+    if (String(terminal.getString('operating_mode') || '') !== 'PDV') {
+      return e.json(400, {
+        ok: false,
+        error:
+          'Esta maquininha está em modo autônomo e vai ignorar a cobrança. Coloque em modo PDV no painel do Mercado Pago.',
+        precisa_pdv: true,
+      })
+    }
+
+    const terminalId = String(terminal.getString('terminal_id') || '')
+
+    // Trace: se outro operador já reservou esta máquina, não deixa passar.
+    const usuario = e.auth && e.auth.id ? e.auth.id : ''
+    const dono = terminal.getString('in_use_by') || ''
+    if (dono && dono !== usuario) {
+      const isAdmin = e.auth && String(e.auth.getString('role') || '') === 'admin'
+      if (!isAdmin) {
+        return e.json(409, {
+          ok: false,
+          error:
+            'Esta maquininha está em uso por ' +
+            (terminal.getString('in_use_by_name') || 'outro operador') +
+            '.',
+        })
+      }
+    }
+
+    // OS
+    let order = null
+    try {
+      order = $app.findRecordById('orders', orderId)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'OS não encontrada.' })
+    }
+    const codigoOs = order.getString('code') || ''
+
+    // A chave de idempotência evita cobrar duas vezes se a rede cair e a tela
+    // reenviar. Uma por tentativa lógica: OS + valor + terminal.
+    const idem =
+      String(req.idempotency_key || '').trim() ||
+      'rpa-' +
+        orderId +
+        '-' +
+        Math.round(valor * 100) +
+        '-' +
+        terminalId.replace(/[^A-Za-z0-9]/g, '')
+
+    const corpo = {
+      type: 'point',
+      external_reference: codigoOs + '|' + orderId,
+      expiration_time: 'PT15M',
+      transactions: {
+        payments: [
+          {
+            amount: valor.toFixed(2),
+          },
+        ],
+      },
+      config: {
+        point: {
+          terminal_id: terminalId,
+          print_on_terminal: 'seller_ticket',
+        },
+      },
+    }
+
+    // Quando a tela já sabe a modalidade, manda junto: débito ou crédito em Nx.
+    const metodo = String(req.method || '').trim()
+    if (metodo === 'debito' || metodo === 'credito' || metodo === 'credito_parcelado') {
+      const parcelas = Math.max(1, Number(req.installments || 1))
+      corpo.transactions.payments[0].payment_method = {
+        id: metodo === 'debito' ? 'debit_card' : 'credit_card',
+        type: metodo === 'debito' ? 'debit_card' : 'credit_card',
+        installments: metodo === 'debito' ? 1 : parcelas,
+      }
+    }
+
+    let resp = null
+    try {
+      resp = $http.send({
+        url: 'https://api.mercadopago.com/v1/orders',
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': idem,
+        },
+        body: JSON.stringify(corpo),
+        timeout: 40,
+      })
+    } catch (err) {
+      console.log('[MP-COBRAR-ERR]', String(err).slice(0, 200))
+      return e.json(502, {
+        ok: false,
+        error: 'Não consegui falar com o Mercado Pago: ' + String(err),
+      })
+    }
+
+    let dados = null
+    try {
+      dados = JSON.parse(String(resp.body || '{}'))
+    } catch (_) {
+      dados = null
+    }
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      const msg = (dados && (dados.message || dados.error)) || String(resp.body || '').slice(0, 300)
+      console.log('[MP-COBRAR-HTTP]', resp.statusCode, String(msg).slice(0, 200))
+      return e.json(502, {
+        ok: false,
+        error: 'Mercado Pago recusou a cobrança (' + resp.statusCode + '): ' + msg,
+        detalhe: dados,
+      })
+    }
+
+    const mpOrderId = String((dados && dados.id) || '')
+    const mpStatus = String((dados && dados.status) || 'created')
+
+    // grava o histórico e trava a máquina
+    let mpOrderRecId = ''
+    try {
+      const col = $app.findCollectionByNameOrId('mp_orders')
+      const rec = new Record(col)
+      rec.set('order', orderId)
+      rec.set('order_code', codigoOs)
+      rec.set('terminal', terminal.id)
+      rec.set('terminal_id', terminalId)
+      rec.set('terminal_name', terminal.getString('name') || '')
+      rec.set('mp_order_id', mpOrderId)
+      rec.set('idempotency_key', idem)
+      rec.set('amount', valor)
+      rec.set('method', metodo || 'credito')
+      rec.set('installments', Math.max(1, Number(req.installments || 1)))
+      rec.set('status', mpStatus === 'at_terminal' ? 'at_terminal' : 'created')
+      rec.set('raw_webhook', dados || {})
+      $app.save(rec)
+      mpOrderRecId = rec.id
+    } catch (eSave) {
+      console.log('[MP-COBRAR-SAVE-ERR]', String(eSave).slice(0, 200))
+    }
+
+    try {
+      const t = $app.findRecordById('mp_terminals', terminal.id)
+      t.set('in_use', true)
+      t.set('in_use_by', usuario || null)
+      t.set('in_use_order_id', mpOrderRecId)
+      t.set('in_use_since', new Date().toISOString())
+      t.set('last_status', mpStatus)
+      if (!t.getString('in_use_by_name')) {
+        let nome = ''
+        try {
+          if (usuario) {
+            const u = $app.findRecordById('users', usuario)
+            nome = u.getString('name') || u.getString('email') || ''
+          }
+        } catch (_) {}
+        t.set('in_use_by_name', nome)
+      }
+      $app.save(t)
+    } catch (eT) {
+      console.log('[MP-COBRAR-TERM-ERR]', String(eT).slice(0, 160))
+    }
+
+    console.log(
+      '[MP-COBRAR-OK]',
+      JSON.stringify({
+        os: codigoOs,
+        valor: valor,
+        terminal: terminal.getString('name'),
+        mp_order: mpOrderId,
+        status: mpStatus,
+      }),
+    )
+
+    return e.json(200, {
+      ok: true,
+      mp_order_id: mpOrderId,
+      mp_order_rec: mpOrderRecId,
+      status: mpStatus,
+      amount: valor,
+      terminal: terminal.getString('name') || '',
+      message:
+        'Cobrança de R$ ' +
+        valor.toFixed(2).replace('.', ',') +
+        ' enviada para ' +
+        (terminal.getString('name') || 'a maquininha') +
+        '. O cliente passa o cartão na tela.',
+    })
+  },
+  $apis.requireAuth(),
+)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// POST /backend/v1/mp/consultar
+// ═══════════════════════════════════════════════════════════════════════════
+routerAdd(
+  'POST',
+  '/backend/v1/mp/consultar',
+  (e) => {
+    let req = {}
+    try {
+      req = e.requestInfo().body || {}
+    } catch (_) {
+      req = {}
+    }
+
+    const recId = String(req.mp_order_rec || '').trim()
+    if (!recId) return e.json(400, { ok: false, error: 'mp_order_rec é obrigatório' })
+
+    let rec = null
+    try {
+      rec = $app.findRecordById('mp_orders', recId)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'Cobrança não encontrada.' })
+    }
+
+    const mpOrderId = String(rec.getString('mp_order_id') || '')
+    if (!mpOrderId)
+      return e.json(400, { ok: false, error: 'Esta cobrança não tem id do Mercado Pago.' })
+
+    let token = ''
+    try {
+      const lista = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+      if (lista && lista.length > 0)
+        token = String(lista[0].getString('mp_access_token') || '').trim()
+    } catch (_) {}
+
+    if (!token) return e.json(400, { ok: false, error: 'Falta o Access Token.' })
+
+    let resp = null
+    try {
+      resp = $http.send({
+        url: 'https://api.mercadopago.com/v1/orders/' + encodeURIComponent(mpOrderId),
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        timeout: 30,
+      })
+    } catch (err) {
+      return e.json(502, { ok: false, error: 'Falha ao consultar: ' + String(err) })
+    }
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      return e.json(502, { ok: false, error: 'Mercado Pago respondeu ' + resp.statusCode })
+    }
+
+    let dados = null
+    try {
+      dados = JSON.parse(String(resp.body || '{}'))
+    } catch (_) {
+      dados = null
+    }
+    const status = String((dados && dados.status) || '')
+
+    return e.json(200, {
+      ok: true,
+      status: status,
+      pago: status === 'processed',
+      dados: dados,
+      registro: {
+        id: rec.id,
+        status: rec.getString('status') || '',
+        amount: Number(rec.get('amount') || 0),
+      },
+    })
+  },
+  $apis.requireAuth(),
+)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// POST /backend/v1/mp/cancelar
+// ═══════════════════════════════════════════════════════════════════════════
+routerAdd(
+  'POST',
+  '/backend/v1/mp/cancelar',
+  (e) => {
+    let req = {}
+    try {
+      req = e.requestInfo().body || {}
+    } catch (_) {
+      req = {}
+    }
+
+    const recId = String(req.mp_order_rec || '').trim()
+    if (!recId) return e.json(400, { ok: false, error: 'mp_order_rec é obrigatório' })
+
+    let rec = null
+    try {
+      rec = $app.findRecordById('mp_orders', recId)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'Cobrança não encontrada.' })
+    }
+
+    const mpOrderId = String(rec.getString('mp_order_id') || '')
+    let token = ''
+    try {
+      const lista = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+      if (lista && lista.length > 0)
+        token = String(lista[0].getString('mp_access_token') || '').trim()
+    } catch (_) {}
+
+    let okCancel = false
+    let msg = ''
+    if (mpOrderId && token) {
+      try {
+        const resp = $http.send({
+          url: 'https://api.mercadopago.com/v1/orders/' + encodeURIComponent(mpOrderId) + '/cancel',
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + token,
+            'Content-Type': 'application/json',
+            'x-allow-cancelable-status': 'at_terminal',
+          },
+          timeout: 30,
+        })
+        okCancel = resp.statusCode >= 200 && resp.statusCode < 300
+        if (!okCancel) msg = 'Mercado Pago respondeu ' + resp.statusCode
+      } catch (err) {
+        msg = String(err)
+      }
+    } else {
+      msg = 'Sem id do Mercado Pago para cancelar.'
+    }
+
+    // A máquina é liberada mesmo se o cancelamento remoto falhar: o operador
+    // precisa dela para o próximo cliente.
+    try {
+      rec.set('status', 'canceled')
+      rec.set('status_detail', msg || 'cancelado pelo operador')
+      $app.save(rec)
+    } catch (_) {}
+
+    try {
+      const termId = rec.getString('terminal')
+      if (termId) {
+        const t = $app.findRecordById('mp_terminals', termId)
+        t.set('in_use', false)
+        t.set('in_use_by', '')
+        t.set('in_use_by_name', '')
+        t.set('in_use_since', null)
+        t.set('in_use_order_id', '')
+        t.set('last_status', 'cancelada')
+        $app.save(t)
+      }
+    } catch (_) {}
+
+    console.log('[MP-CANCELAR]', JSON.stringify({ rec: recId, remoto: okCancel, msg: msg }))
+    return e.json(200, {
+      ok: true,
+      cancelado_no_mercadopago: okCancel,
+      message: okCancel
+        ? 'Cobrança cancelada e maquininha liberada.'
+        : 'Maquininha liberada. ' + (msg || ''),
+    })
+  },
+  $apis.requireAuth(),
+)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// POST /backend/v1/webhooks/mercadopago — o Mercado Pago avisa que pagou
+// ═══════════════════════════════════════════════════════════════════════════
+// Rota PÚBLICA (o Mercado Pago chama de fora), por isso a assinatura é
+// conferida com o segredo de settings.mp_webhook_secret. Sem segredo válido,
+// não dá baixa em nada. Esta é a lição de 06/12: rota que marca pago sem
+// conferir origem é falha de segurança, não comodidade.
+routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
+  let corpo = {}
+  try {
+    corpo = e.requestInfo().body || {}
+  } catch (_) {
+    corpo = {}
+  }
+
+  let segredo = ''
+  try {
+    const lista = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+    if (lista && lista.length > 0)
+      segredo = String(lista[0].getString('mp_webhook_secret') || '').trim()
+  } catch (_) {}
+
+  const headers = {}
+  try {
+    const h = e.requestInfo().headers || {}
+    const chaves = Object.keys(h)
+    for (let i = 0; i < chaves.length; i++) headers[chaves[i].toLowerCase()] = h[chaves[i]]
+  } catch (_) {}
+
+  const assinatura = String(headers['x-signature'] || '')
+  const requestId = String(headers['x-request-id'] || '')
+
+  if (!segredo) {
+    console.log('[MP-WEBHOOK-SEM-SEGREDO]')
+    return e.json(200, { ok: false, error: 'webhook secret não configurado' })
+  }
+
+  // Formato: ts=1704908010,v1=hash
+  let ts = ''
+  let v1 = ''
+  const partes = assinatura.split(',')
+  for (let i = 0; i < partes.length; i++) {
+    const p = partes[i].trim()
+    if (p.indexOf('ts=') === 0) ts = p.slice(3)
+    if (p.indexOf('v1=') === 0) v1 = p.slice(3)
+  }
+
+  const dataId = String((corpo && corpo.data && corpo.data.id) || (corpo && corpo.id) || '')
+
+  if (!ts || !v1) {
+    console.log('[MP-WEBHOOK-SEM-ASSINATURA]', JSON.stringify({ requestId: requestId }))
+    return e.json(401, { ok: false, error: 'assinatura ausente' })
+  }
+
+  // manifesto oficial: id:<data.id>;request-id:<x-request-id>;ts:<ts>;
+  const manifesto = 'id:' + dataId + ';request-id:' + requestId + ';ts:' + ts + ';'
+  const esperado = $security.hs256(manifesto, segredo)
+
+  if (String(esperado).toLowerCase() !== String(v1).toLowerCase()) {
+    console.log('[MP-WEBHOOK-ASSINATURA-INVALIDA]', JSON.stringify({ requestId: requestId }))
+    return e.json(401, { ok: false, error: 'assinatura inválida' })
+  }
+
+  const tipo = String((corpo && corpo.type) || (corpo && corpo.topic) || '')
+  const acao = String((corpo && corpo.action) || '')
+  console.log('[MP-WEBHOOK]', JSON.stringify({ tipo: tipo, acao: acao, id: dataId }))
+
+  if (tipo !== 'order' && acao.indexOf('order') < 0) {
+    return e.json(200, { ok: true, ignorado: tipo })
+  }
+
+  // acha o registro da cobrança
+  let rec = null
+  try {
+    const achou = $app.findRecordsByFilter('mp_orders', 'mp_order_id = {:mid}', 'created', 1, 0, {
+      mid: dataId,
+    })
+    if (achou && achou.length > 0) rec = achou[0]
+  } catch (_) {
+    rec = null
+  }
+
+  if (!rec) {
+    console.log('[MP-WEBHOOK-SEM-REGISTRO]', JSON.stringify({ mp_order: dataId }))
+    return e.json(200, { ok: true, aviso: 'cobrança não encontrada no CRM' })
+  }
+
+  // consulta o estado real na API — nunca confia só no corpo do webhook
+  let token = ''
+  try {
+    const lista = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+    if (lista && lista.length > 0)
+      token = String(lista[0].getString('mp_access_token') || '').trim()
+  } catch (_) {}
+
+  let statusFinal = String(acao || '').replace('order.', '')
+  let dados = null
+  if (token) {
+    try {
+      const resp = $http.send({
+        url: 'https://api.mercadopago.com/v1/orders/' + encodeURIComponent(dataId),
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        timeout: 30,
+      })
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        dados = JSON.parse(String(resp.body || '{}'))
+        if (dados && dados.status) statusFinal = String(dados.status)
+      }
+    } catch (_) {}
+  }
+
+  let pagamentoId = ''
+  let bandeira = ''
+  let final4 = ''
+  let liquido = 0
+  try {
+    const pgs =
+      dados && dados.transactions && Array.isArray(dados.transactions.payments)
+        ? dados.transactions.payments
+        : []
+    if (pgs.length > 0) {
+      const p = pgs[0]
+      pagamentoId = String(p.id || '')
+      bandeira = String((p.payment_method && p.payment_method.id) || '')
+      final4 = String((p.payment_method && p.payment_method.card_number_last_four) || '')
+      if (p.transaction_amount !== undefined) liquido = Number(p.transaction_amount || 0)
+    }
+  } catch (_) {}
+
+  // grava o resultado
+  try {
+    rec.set('status', statusFinal)
+    if (pagamentoId) rec.set('mp_payment_id', pagamentoId)
+    if (bandeira) rec.set('card_brand', bandeira)
+    if (final4) rec.set('last_four', final4)
+    rec.set('raw_webhook', dados || corpo || {})
+    $app.save(rec)
+  } catch (eSave) {
+    console.log('[MP-WEBHOOK-SAVE-ERR]', String(eSave).slice(0, 160))
+  }
+
+  // libera a maquininha em qualquer desfecho final
+  const finalizado =
+    statusFinal === 'processed' ||
+    statusFinal === 'canceled' ||
+    statusFinal === 'refunded' ||
+    statusFinal === 'failed' ||
+    statusFinal === 'expired'
+
+  if (finalizado) {
+    try {
+      const termId = rec.getString('terminal')
+      if (termId) {
+        const t = $app.findRecordById('mp_terminals', termId)
+        t.set('in_use', false)
+        t.set('in_use_by', '')
+        t.set('in_use_by_name', '')
+        t.set('in_use_since', null)
+        t.set('in_use_order_id', '')
+        t.set('last_status', statusFinal)
+        $app.save(t)
+      }
+    } catch (_) {}
+  }
+
+  // PAGO: dá baixa no título a receber
+  if (statusFinal === 'processed') {
+    const orderId = rec.getString('order')
+    const valor = Number(rec.get('amount') || 0)
+    let baixados = 0
+
+    try {
+      const titulos = $app.findRecordsByFilter(
+        'accounts_receivable',
+        'order = {:oid} && status = "pendente" && payment_method = "cartao"',
+        'due_date',
+        50,
+        0,
+        { oid: orderId },
+      )
+      for (let i = 0; i < titulos.length; i++) {
+        const t = titulos[i]
+        t.set('status', 'pago')
+        t.set('paid_at', new Date().toISOString())
+        $app.save(t)
+        baixados++
+      }
+      if (baixados > 0) {
+        try {
+          rec.set('receivable', titulos[0].id)
+          rec.set('paid_at', new Date().toISOString())
+          $app.save(rec)
+        } catch (_) {}
+      }
+    } catch (eBaixa) {
+      console.log('[MP-WEBHOOK-BAIXA-ERR]', String(eBaixa).slice(0, 160))
+    }
+
+    console.log(
+      '[MP-PAGO]',
+      JSON.stringify({
+        os: rec.getString('order_code'),
+        valor: valor,
+        titulos_baixados: baixados,
+        bandeira: bandeira,
+        final: final4,
+      }),
+    )
+  }
+
+  return e.json(200, { ok: true, status: statusFinal })
+})
