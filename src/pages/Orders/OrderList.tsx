@@ -12,12 +12,14 @@ import {
   CheckCircle2,
   Calendar,
   Undo2,
+  CreditCard,
   QrCode,
   Copy,
   Send,
   BellRing,
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
+import { MaquininhaDialog } from '@/components/Orders/MaquininhaDialog'
 import { useAuth } from '@/hooks/use-auth'
 import { printOrderPdf } from '@/services/orderPdfService'
 import pb from '@/lib/pocketbase/client'
@@ -139,6 +141,7 @@ export default function OrderList() {
 
   // Pix
   const [pixModal, setPixModal] = useState(false)
+  const [maquininhaModal, setMaquininhaModal] = useState(false)
   const [pixOrder, setPixOrder] = useState<Order | null>(null)
   const [pixCode, setPixCode] = useState('')
   const [pixMsg, setPixMsg] = useState('')
@@ -1114,6 +1117,15 @@ export default function OrderList() {
                   </Button>
                   <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setMaquininhaModal(true)}
+                    className="text-xs text-violet-700"
+                  >
+                    <CreditCard className="h-3.5 w-3.5 mr-1" /> Maquininha
+                  </Button>
+                  <Button
+                    type="button"
                     size="sm"
                     onClick={() => {
                       setDetailModalOpen(false)
@@ -1252,6 +1264,20 @@ export default function OrderList() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ================= MAQUININHA ================= */}
+      {selectedOrder && (
+        <MaquininhaDialog
+          open={maquininhaModal}
+          onClose={() => setMaquininhaModal(false)}
+          orderId={selectedOrder.id}
+          orderCode={(selectedOrder as any).code || ''}
+          amount={Number((selectedOrder as any).total || 0)}
+          onPago={() => {
+            void loadData()
+          }}
+        />
+      )}
 
       {/* ================= PIX ================= */}
       <Dialog open={pixModal} onOpenChange={setPixModal}>
