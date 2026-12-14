@@ -150,6 +150,16 @@ export default function OrderList() {
   const [pixMsg, setPixMsg] = useState('')
   const [pixGerando, setPixGerando] = useState(false)
 
+  // REGRA 14/12: depois de faturar no cartão, a cobrança vai para a maquininha
+  // sozinha. Guarda o que a máquina precisa cobrar — só a parte do cartão.
+  const [cobrancaMaquininha, setCobrancaMaquininha] = useState<{
+    orderId: string
+    orderCode: string
+    amount: number
+    method: string
+    installments: number
+  } | null>(null)
+
   const loadData = async () => {
     setLoading(true)
     setLoadError(null)
@@ -449,8 +459,31 @@ export default function OrderList() {
         setFaturarModal(false)
         setFaturarOrder(null)
         await loadData()
-        if (temPix && enviarPixAoFaturar) {
-          await gerarPix(order, true)
+        // REGRA 14/12: no cartão, a cobrança segue para a maquininha com a forma
+        // escolhida. Só a parte do cartão vai para a máquina — dinheiro e Pix
+        // não passam por ela.
+        const metodoVenda =
+          (extra?.payment_split || []).length > 0
+            ? String((extra as any)?.payment_split[0].method || '')
+            : ''
+        const parcelasVenda =
+          (extra?.payment_split || []).length > 0
+            ? Number((extra as any)?.payment_split[0].installments || 1)
+            : 1
+        const ehCartao =
+          metodoVenda === 'debito' ||
+          metodoVenda === 'credito' ||
+          metodoVenda === 'credito_parcelado'
+        if (ehCartao) {
+          const totalOs = Number((order as any).total || 0)
+          setCobrancaMaquininha({
+            orderId: order.id,
+            orderCode: (order as any).code || '',
+            amount: totalOs,
+            method: metodoVenda,
+            installments: parcelasVenda,
+          })
+          setMaquininhaModal(true)
         }
       } else {
         setFaltaEstoque(res.faltando || [])
@@ -1275,11 +1308,21 @@ export default function OrderList() {
       {selectedOrder && (
         <MaquininhaDialog
           open={maquininhaModal}
-          onClose={() => setMaquininhaModal(false)}
-          orderId={selectedOrder.id}
-          orderCode={(selectedOrder as any).code || ''}
-          amount={Number((selectedOrder as any).total || 0)}
+          onClose={() => {
+            setMaquininhaModal(false)
+            setCobrancaMaquininha(null)
+          }}
+          orderId={cobrancaMaquininha?.orderId || selectedOrder.id}
+          orderCode={cobrancaMaquininha?.orderCode || (selectedOrder as any).code || ''}
+          amount={
+            cobrancaMaquininha
+              ? cobrancaMaquininha.amount
+              : Number((selectedOrder as any).total || 0)
+          }
+          method={cobrancaMaquininha?.method}
+          installments={cobrancaMaquininha?.installments}
           onPago={() => {
+            setCobrancaMaquininha(null)
             void loadData()
           }}
         />
