@@ -1,14 +1,21 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  Plus,
   Search,
-  FileText,
   Eye,
+  RefreshCw,
+  AlertTriangle,
   XCircle,
-  Truck,
-  Printer,
+  Clock,
+  ShoppingBag,
+  Ban,
+  CheckCircle2,
+  Calendar,
+  Undo2,
   CreditCard,
+  QrCode,
+  Copy,
+  Send,
   BellRing,
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
@@ -16,9 +23,14 @@ import { mpStatus, mpTerminais } from '@/services/mercadoPago'
 import { useAuth } from '@/hooks/use-auth'
 import { printOrderPdf } from '@/services/orderPdfService'
 import pb from '@/lib/pocketbase/client'
+import { Order, OrderItem, OrderCommercialStatus, OrderFinancialStatus } from '@/types/crm'
+import { formatCurrency } from '@/lib/whatsapp'
+import { useRealtime } from '@/hooks/use-realtime'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -27,89 +39,119 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
-import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogFooter,
-  DialogDescription,
 } from '@/components/ui/dialog'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import { useToast } from '@/hooks/use-toast'
-import { formatCurrency, formatDate } from '@/lib/whatsapp'
-import { Order, OrderItem, OrderCommercialStatus, OrderFinancialStatus } from '@/types/crm'
-import { MaquininhaDialog } from '@/components/Orders/MaquininhaDialog'
+import { toast } from '@/hooks/use-toast'
 
 type FiscalDoc = 'romaneio' | 'nfse' | 'nfe' | 'nfse_nfe'
 
-interface FaturarItem {
+type PagamentoItem = {
   item_id: string
-  tipo: string
   sku: string
   nome: string
+  tipo: string
   qty: number
   unit_price: number
-}
-
-interface PagamentoVenda {
   method: string
   installments: number
 }
 
 export default function OrderList() {
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const { user } = useAuth()
-  const { toast } = useToast()
-
   const [orders, setOrders] = useState<Order[]>([])
-  const [orderItems, setOrderItems] = useState<OrderItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [searchTerm, setSearchTerm] = useState('')
+  const [search, setSearch] = useState(searchParams.get('search') || '')
   const [commercialFilter, setCommercialFilter] = useState<string>('todos')
   const [financialFilter, setFinancialFilter] = useState<string>('todos')
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  // Detalhes
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
-  const [detailsOpen, setDetailsOpen] = useState(false)
-  const [cancelDialogOpen, setCancelDialogOpen] = useState(false)
+  const [orderItems, setOrderItems] = useState<OrderItem[]>([])
+  const [loadingItems, setLoadingItems] = useState(false)
+  const [detailModalOpen, setDetailModalOpen] = useState(false)
+
+  // AVISAR QUE ESTA PRONTO (06/12): manda no WhatsApp do cliente sem abrir a OS
+  const [avisoOrder, setAvisoOrder] = useState<Order | null>(null)
+  const [avisoPrevia, setAvisoPrevia] = useState('')
+  const [avisoTelefone, setAvisoTelefone] = useState('')
+  const [avisoNome, setAvisoNome] = useState('')
+  const [avisoPago, setAvisoPago] = useState(false)
+  const [avisoEnviarLink, setAvisoEnviarLink] = useState(true)
+  const [avisoCarregando, setAvisoCarregando] = useState(false)
+  const [avisoEnviando, setAvisoEnviando] = useState(false)
+  const [avisoErro, setAvisoErro] = useState('')
+
+  // Cancelar a OS (a OS toda: devolve ao estoque sem reserva)
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null)
+  // VOLTAR PARA ORCAMENTO (decisão dele 08/12): cancela a OS e devolve o
+  // orçamento ao estado aberto, para ele corrigir e aprovar de novo.
+  const [orderToReabrir, setOrderToReabrir] = useState<Order | null>(null)
+  const [reabrindo, setReabrindo] = useState(false)
+  const [reabrirMotivo, setReabrirMotivo] = useState('')
+  const [reabrirErro, setReabrirErro] = useState('')
+  // CANCELAR TUDO: nota + títulos + faturamento + OS. Só admin.
+  const [orderToCancelarTudo, setOrderToCancelarTudo] = useState<Order | null>(null)
+  const [cancelandoTudo, setCancelandoTudo] = useState(false)
+  const [cancelTudoMotivo, setCancelTudoMotivo] = useState('')
+  const [cancelTudoAvisos, setCancelTudoAvisos] = useState<string[]>([])
+  const { isAdmin } = useAuth()
+  const [canceling, setCanceling] = useState(false)
+
+  // Faturar
+  const [faturando, setFaturando] = useState(false)
+  const [faltaEstoque, setFaltaEstoque] = useState<
+    { sku: string; nome: string; pedido: number; disponivel: number }[] | null
+  >(null)
 
   const [faturarModal, setFaturarModal] = useState(false)
   const [faturarOrder, setFaturarOrder] = useState<Order | null>(null)
-  const [faturarItens, setFaturarItens] = useState<FaturarItem[]>([])
-  const [faturarFiscal, setFaturarFiscal] = useState<FiscalDoc>('romaneio')
-  const [carregandoItensFaturar, setCarregandoItensFaturar] = useState(false)
-  const [faturando, setFaturando] = useState(false)
   const [faturarErro, setFaturarErro] = useState<string | null>(null)
   const [clienteAceitaBoleto, setClienteAceitaBoleto] = useState<boolean | null>(null)
-  const [boletoPrazos, setBoletoPrazos] = useState<number[]>([10, 20, 30])
-  const [faltaEstoque, setFaltaEstoque] = useState<any[] | null>(null)
+  const [enviarPixAoFaturar, setEnviarPixAoFaturar] = useState(true)
 
-  // REGRA DO RAPHAEL (14/12): UMA forma de pagamento por venda; os itens seguem ela.
-  const [pagamentoVenda, setPagamentoVenda] = useState<PagamentoVenda>({
+  // FORMA DE PAGAMENTO DA VENDA (regra 14/12): uma só para todos os itens.
+  // A tabela item a item continua, mas só mostra taxa e líquido — não escolhe.
+  const [pagamentoVenda, setPagamentoVenda] = useState<{ method: string; installments: number }>({
     method: '',
     installments: 1,
   })
+  const [faturarItens, setFaturarItens] = useState<PagamentoItem[]>([])
+  const [carregandoItensFaturar, setCarregandoItensFaturar] = useState(false)
+  const [boletoPrazos, setBoletoPrazos] = useState<number[]>([14])
+  const [opcoes, setOpcoes] = useState<{
+    metodos: string[]
+    cartao: { installments: number; label: string; kind: string; percent: number | null }[]
+    boleto_prazos: number[]
+    tabela: Record<string, number>
+  } | null>(null)
 
+  // ESCOLHA FISCAL: romaneio | nfse | nfe | nfse_nfe (as duas na mesma OS).
+  // Romaneio NÃO se combina com nota.
+  const [faturarFiscal, setFaturarFiscal] = useState<FiscalDoc>('romaneio')
+
+  // Cancelar o faturamento (a OS continua; a peça volta para reserva)
+  const [cancelarFatModal, setCancelarFatModal] = useState(false)
+  const [cancelarFatOrder, setCancelarFatOrder] = useState<Order | null>(null)
+  const [cancelarFatMotivo, setCancelarFatMotivo] = useState('')
+  const [cancelandoFat, setCancelandoFat] = useState(false)
+
+  // Pix
+  const [pixModal, setPixModal] = useState(false)
+  const [maquininhaModal, setMaquininhaModal] = useState(false)
+  const [pixOrder, setPixOrder] = useState<Order | null>(null)
+  const [pixCode, setPixCode] = useState('')
+  const [pixMsg, setPixMsg] = useState('')
+  const [pixGerando, setPixGerando] = useState(false)
+
+  // REGRA 14/12: depois de faturar no cartão, a cobrança vai para a maquininha
+  // sozinha. Guarda o que a máquina precisa cobrar — só a parte do cartão.
   const [cobrancaMaquininha, setCobrancaMaquininha] = useState<{
     orderId: string
     orderCode: string
@@ -118,7 +160,6 @@ export default function OrderList() {
     installments: number
     terminal?: string
   } | null>(null)
-  const [maquininhaModal, setMaquininhaModal] = useState(false)
 
   const [maquininhas, setMaquininhas] = useState<
     {
@@ -133,15 +174,13 @@ export default function OrderList() {
   const [terminalEscolhido, setTerminalEscolhido] = useState<string>('')
   const [mpConfigurado, setMpConfigurado] = useState<boolean | null>(null)
   const [carregandoMaquininhas, setCarregandoMaquininhas] = useState(false)
-  const [avisoMaquina, setAvisoMaquina] = useState<string>('')
 
+  // Cartão é a única forma que passa pela máquina; Pix e dinheiro não.
   const ehCartaoVenda =
     pagamentoVenda.method === 'debito' ||
     pagamentoVenda.method === 'credito' ||
     pagamentoVenda.method === 'credito_parcelado'
 
-  // Carrega as maquininhas ao abrir o faturar (pedido dele 14/12: "tinha que ter
-  // o campo pra selecionar qual máquina vai ser").
   const carregarMaquininhas = async () => {
     setCarregandoMaquininhas(true)
     try {
@@ -158,9 +197,8 @@ export default function OrderList() {
           in_use_by_name: m.in_use_by_name || '',
         })),
       )
-      const prontas = lista.filter((m) => m.operating_mode === 'PDV' && m.active && !m.in_use)
-      if (prontas.length === 1) setTerminalEscolhido(prontas[0].id)
-      else if (prontas.length === 0) setTerminalEscolhido('')
+      const livres = lista.filter((m) => !m.in_use && m.active && m.operating_mode === 'PDV')
+      if (livres.length === 1) setTerminalEscolhido(livres[0].id)
     } catch (_) {
       setMaquininhas([])
     } finally {
@@ -173,42 +211,119 @@ export default function OrderList() {
     setLoadError(null)
     try {
       const data = await getOrders()
-      setOrders(data as Order[])
+      setOrders(data)
     } catch (e: any) {
-      setLoadError(e?.message || 'Não consegui carregar as ordens.')
+      console.error('Erro ao carregar ordens:', e)
+      setLoadError(e?.message || 'Falha ao comunicar com o servidor.')
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    void loadData()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    loadData()
   }, [])
 
-  const abrirDetalhes = async (order: Order) => {
-    setSelectedOrder(order)
-    setDetailsOpen(true)
+  useRealtime('orders', () => {
+    loadData()
+  })
+
+  // PEDIDO DELE (06/12): "qualquer OS, pum, mando a pessoa pelo nome... seu
+  // servico aqui na RPA ficou pronto... manda o horario de funcionamento e o
+  // link de pagamento." A previa aparece primeiro: ele le antes de mandar.
+  const abrirAviso = async (order: Order) => {
+    setAvisoOrder(order)
+    setAvisoPrevia('')
+    setAvisoTelefone('')
+    setAvisoNome('')
+    setAvisoPago(false)
+    setAvisoEnviarLink(true)
+    setAvisoErro('')
+    setAvisoCarregando(true)
     try {
-      const itens = await getOrderItems(order.id)
-      setOrderItems(itens)
-    } catch (_) {
-      setOrderItems([])
+      const r = await pb.send<any>('/backend/v1/orders/avisar-pronto', {
+        method: 'POST',
+        body: { order_id: order.id, enviar_link: true },
+      })
+      if (r && r.previa) {
+        setAvisoPrevia(r.previa)
+        setAvisoTelefone(r.telefone || '')
+        setAvisoNome(r.nome || '')
+        setAvisoPago(Boolean(r.pago))
+      } else {
+        setAvisoErro(r?.error || 'Nao consegui montar a mensagem.')
+      }
+    } catch (err: any) {
+      setAvisoErro(err?.data?.error || err?.message || 'Falha ao montar a mensagem.')
+    } finally {
+      setAvisoCarregando(false)
     }
   }
+
+  const enviarAviso = async () => {
+    if (!avisoOrder) return
+    setAvisoEnviando(true)
+    setAvisoErro('')
+    try {
+      const r = await pb.send<any>('/backend/v1/orders/avisar-pronto', {
+        method: 'POST',
+        body: {
+          order_id: avisoOrder.id,
+          enviar: true,
+          enviar_link: avisoEnviarLink,
+          telefone: avisoTelefone,
+        },
+      })
+      if (r && r.enviado) {
+        toast({ title: 'Aviso enviado', description: r.message || 'Cliente avisado no WhatsApp.' })
+        setAvisoOrder(null)
+      } else {
+        setAvisoErro(r?.error || r?.erro || 'Nao consegui enviar.')
+      }
+    } catch (err: any) {
+      setAvisoErro(err?.data?.error || err?.message || 'Falha ao enviar.')
+    } finally {
+      setAvisoEnviando(false)
+    }
+  }
+
+  const openOrderDetail = async (order: Order) => {
+    setSelectedOrder(order)
+    setDetailModalOpen(true)
+    setLoadingItems(true)
+    try {
+      const items = await getOrderItems(order.id)
+      setOrderItems(items)
+    } catch (err: any) {
+      toast({ title: 'Erro ao carregar itens da OS', variant: 'destructive' })
+      setOrderItems([])
+    } finally {
+      setLoadingItems(false)
+    }
+  }
+
+  // Carrega a tabela de taxas e os prazos de boleto uma vez.
+  useEffect(() => {
+    let vivo = true
+    pb.send<any>('/backend/v1/payments/opcoes', { method: 'GET' })
+      .then((r) => {
+        if (vivo && r?.ok) setOpcoes(r)
+      })
+      .catch(() => {})
+    return () => {
+      vivo = false
+    }
+  }, [])
 
   const abrirFaturar = async (order: Order) => {
     setFaturarOrder(order)
     setFaturarErro(null)
     setFaltaEstoque(null)
-    setFaturarItens([])
-    setPagamentoVenda({ method: '', installments: 1 })
-    setTerminalEscolhido('')
-    setAvisoMaquina('')
+    setEnviarPixAoFaturar(true)
     setCarregandoItensFaturar(true)
     setFaturarModal(true)
 
-    // A máquina é carregada já na abertura: a escolha fica junto da forma de pagamento.
+    // já carrega as maquininhas: a escolha acontece junto com a forma de pagamento
     void carregarMaquininhas()
 
     const fd = (order as any).fiscal_document
@@ -216,40 +331,127 @@ export default function OrderList() {
       fd === 'nfse' || fd === 'nfe' || fd === 'nfse_nfe' ? (fd as FiscalDoc) : 'romaneio',
     )
 
+    // Boleto não é para todo cliente — confiro no cadastro.
+    setClienteAceitaBoleto(null)
+    const cid = (order as any).customer_id
+    if (cid) {
+      try {
+        const c = await pb.collection('customers').getOne(cid)
+        setClienteAceitaBoleto(Boolean((c as any).allows_boleto))
+      } catch {
+        setClienteAceitaBoleto(false)
+      }
+    } else {
+      setClienteAceitaBoleto(false)
+    }
+
+    // Uma linha por item, cada uma com a sua forma de pagamento.
     try {
-      const itens = await getOrderItems(order.id)
+      const its = await getOrderItems(order.id)
       setFaturarItens(
-        itens.map((i: any) => ({
-          item_id: i.id,
-          tipo: i.item_type || 'produto',
-          sku: i.sku || '',
-          nome: i.name || '',
-          qty: Number(i.quantity_ordered || 0),
-          unit_price: Number(i.unit_price || 0),
+        its.map((it: any) => ({
+          item_id: it.id,
+          sku: it.sku || '',
+          nome: it.name || it.service_description || '',
+          tipo: it.item_type || 'produto',
+          qty: Number(it.quantity_ordered || 0),
+          unit_price: Number(it.unit_price || 0),
+          method: '',
+          installments: 1,
         })),
       )
-      const cid = (order as any).customer_id
-      if (cid) {
-        try {
-          const c = await pb.collection('customers').getOne(cid)
-          setClienteAceitaBoleto((c as any).aceita_boleto !== false)
-        } catch (_) {
-          setClienteAceitaBoleto(null)
-        }
-      }
+    } catch {
+      setFaturarItens([])
     } finally {
       setCarregandoItensFaturar(false)
     }
   }
 
-  const aplicarEmTodos = (method: string, installments: number) => {
+  // REGRA DO RAPHAEL (14/12/2026, voz):
+  //   "tenho que clicar a forma de pagamento lá em cima e todos os produtos
+  //    seguir a mesma forma de pagamento... item por item é na conferência."
+  // Ou seja: UMA forma de pagamento por venda. A tabela item a item continua na
+  // tela só para mostrar a taxa e quanto cai — não se escolhe mais por linha.
+  // A maquininha não sabe o que é item: uma cobrança, um número de parcelas.
+  const aplicarEmTodos = (method: string, installments = 1) => {
     setPagamentoVenda({ method, installments })
+    setFaturarItens((prev) => prev.map((x) => ({ ...x, method, installments })))
+    setFaturarErro(null)
   }
 
-  const handleFaturar = async () => {
-    if (!faturarOrder) return
-    setFaturarErro(null)
+  // Rótulo da forma escolhida para a venda inteira.
+  const rotuloForma = (method: string, installments: number) => {
+    if (method === 'pix') return 'Pix'
+    if (method === 'dinheiro') return 'Dinheiro'
+    if (method === 'debito') return 'Débito'
+    if (method === 'credito') return 'Crédito 1x'
+    if (method === 'credito_parcelado') return 'Crédito ' + installments + 'x'
+    if (method === 'boleto') return 'Boleto'
+    return ''
+  }
 
+  const taxaDoMetodo = (method: string, installments: number) => {
+    if (!opcoes) return 0
+    if (method === 'debito') return Number(opcoes.tabela['1'] || 0)
+    if (method === 'credito') return Number(opcoes.tabela['credito_1'] || 0)
+    if (method === 'credito_parcelado')
+      return Number(
+        opcoes.tabela['credito_' + installments] || opcoes.tabela[String(installments)] || 0,
+      )
+    return 0
+  }
+
+  // O número que responde a pergunta dele: quanto de cada item em cada forma, e
+  // quanto cai na conta somando tudo.
+  const resumoPagamento = () => {
+    const porModalidade: Record<
+      string,
+      { rotulo: string; valor: number; taxa: number; liquido: number; itens: string[] }
+    > = {}
+    let bruto = 0
+    let liquido = 0
+    for (const it of faturarItens) {
+      if (!pagamentoVenda.method) continue
+      const valor = Math.round(it.qty * it.unit_price * 100) / 100
+      const pct = taxaDoMetodo(pagamentoVenda.method, pagamentoVenda.installments)
+      const taxa = Math.round(valor * pct) / 100
+      const liq = Math.round((valor - taxa) * 100) / 100
+      bruto += valor
+      liquido += liq
+      const chave =
+        pagamentoVenda.method +
+        (pagamentoVenda.installments > 1 ? '_' + pagamentoVenda.installments : '')
+      const rotulo =
+        pagamentoVenda.method === 'debito'
+          ? 'Débito'
+          : pagamentoVenda.method === 'credito'
+            ? 'Crédito 1x'
+            : pagamentoVenda.method === 'credito_parcelado'
+              ? 'Crédito ' + pagamentoVenda.installments + 'x'
+              : pagamentoVenda.method === 'pix'
+                ? 'Pix'
+                : pagamentoVenda.method === 'dinheiro'
+                  ? 'Dinheiro'
+                  : pagamentoVenda.method === 'boleto'
+                    ? 'Boleto ' + boletoPrazos.join('/') + 'd'
+                    : pagamentoVenda.method
+      if (!porModalidade[chave])
+        porModalidade[chave] = { rotulo, valor: 0, taxa: 0, liquido: 0, itens: [] }
+      porModalidade[chave].valor = Math.round((porModalidade[chave].valor + valor) * 100) / 100
+      porModalidade[chave].taxa = Math.round((porModalidade[chave].taxa + taxa) * 100) / 100
+      porModalidade[chave].liquido = Math.round((porModalidade[chave].liquido + liq) * 100) / 100
+      porModalidade[chave].itens.push((it.sku || it.nome).slice(0, 20))
+    }
+    return {
+      porModalidade,
+      bruto: Math.round(bruto * 100) / 100,
+      liquido: Math.round(liquido * 100) / 100,
+      taxa: Math.round((bruto - liquido) * 100) / 100,
+    }
+  }
+
+  const confirmarFaturar = async () => {
+    if (!faturarOrder) return
     if (faturarItens.length === 0) {
       setFaturarErro('Esta OS não tem itens para faturar.')
       return
@@ -262,339 +464,1150 @@ export default function OrderList() {
       setFaturarErro('Escolha a maquininha que vai receber o cartão.')
       return
     }
-    if (pagamentoVenda.method === 'boleto' && !clienteAceitaBoleto) {
+    const temBoleto = pagamentoVenda.method === 'boleto'
+    if (temBoleto && !clienteAceitaBoleto) {
       setFaturarErro(
         'Este cliente não está liberado para boleto. Libere no cadastro do cliente ou fature de outra forma.',
       )
       return
     }
 
+    await handleFaturar(faturarOrder, {
+      payment_split: faturarItens.map((x) => ({
+        item_id: x.item_id,
+        method: pagamentoVenda.method,
+        installments: pagamentoVenda.installments,
+      })),
+      fiscal_document: faturarFiscal,
+      boleto_terms: boletoPrazos,
+    })
+  }
+
+  const handleFaturar = async (
+    order: Order,
+    extra?: {
+      payment_split?: { item_id: string; method: string; installments: number }[]
+      fiscal_document?: string
+      boleto_terms?: number[]
+    },
+  ) => {
     setFaturando(true)
+    setFaltaEstoque(null)
+    setFaturarErro(null)
     try {
-      const total = faturarItens.reduce(
-        (s, it) => s + Math.round(it.qty * it.unit_price * 100) / 100,
-        0,
-      )
-      const r = await pb.send('/backend/v1/orders/faturar', {
+      const res = await pb.send<any>('/backend/v1/orders/faturar', {
         method: 'POST',
         body: {
-          order_id: faturarOrder.id,
-          fiscal_document: faturarFiscal,
-          boleto_terms: boletoPrazos,
-          payment_split: faturarItens.map((it) => ({
-            item_id: it.item_id,
-            method: pagamentoVenda.method,
-            installments: pagamentoVenda.installments,
-            amount: Math.round(it.qty * it.unit_price * 100) / 100,
-          })),
+          order_id: order.id,
+          payment_split: extra?.payment_split || [],
+          fiscal_document: extra?.fiscal_document || undefined,
+          invoice_mode: extra?.fiscal_document === 'romaneio' ? 'sem_nota' : 'nota',
+          boleto_terms: extra?.boleto_terms || [],
         },
       })
-
-      if ((r as any)?.falta_estoque) {
-        setFaltaEstoque((r as any).falta_estoque)
-        setFaturando(false)
-        return
-      }
-
-      toast({ title: 'Faturado', description: 'OS faturada com sucesso.' })
-      setFaturarModal(false)
-
-      if (ehCartaoVenda) {
-        setCobrancaMaquininha({
-          orderId: faturarOrder.id,
-          orderCode: String((faturarOrder as any).code || ''),
-          amount: total,
-          method: pagamentoVenda.method,
-          installments: pagamentoVenda.installments,
-          terminal: terminalEscolhido,
+      if (res.success) {
+        toast({ title: 'Venda efetivada', description: res.message || 'Estoque baixado.' })
+        const temPix = (extra?.payment_split || []).some((x) => x.method === 'pix')
+        setDetailModalOpen(false)
+        setFaturarModal(false)
+        setFaturarOrder(null)
+        await loadData()
+        // REGRA 14/12: no cartão, a cobrança segue para a maquininha com a forma
+        // escolhida. Só a parte do cartão vai para a máquina — dinheiro e Pix
+        // não passam por ela.
+        const metodoVenda =
+          (extra?.payment_split || []).length > 0
+            ? String((extra as any)?.payment_split[0].method || '')
+            : ''
+        const parcelasVenda =
+          (extra?.payment_split || []).length > 0
+            ? Number((extra as any)?.payment_split[0].installments || 1)
+            : 1
+        const ehCartao =
+          metodoVenda === 'debito' ||
+          metodoVenda === 'credito' ||
+          metodoVenda === 'credito_parcelado'
+        if (ehCartao) {
+          const totalOs = Number((order as any).total || 0)
+          setCobrancaMaquininha({
+            orderId: order.id,
+            orderCode: (order as any).code || '',
+            amount: totalOs,
+            method: metodoVenda,
+            installments: parcelasVenda,
+            terminal: terminalEscolhido,
+          })
+          setMaquininhaModal(true)
+        }
+      } else {
+        setFaltaEstoque(res.faltando || [])
+        setFaturarErro(res.error || 'Falta estoque disponível.')
+        toast({
+          title: 'Não deu para faturar',
+          description: res.error || 'Falta estoque.',
+          variant: 'destructive',
         })
-        setMaquininhaModal(true)
       }
-
-      void loadData()
-    } catch (e: any) {
-      setFaturarErro(e?.message || 'Não consegui faturar.')
+    } catch (err: any) {
+      const dados = err?.data || err?.response || {}
+      if (Array.isArray(dados?.faltando)) setFaltaEstoque(dados.faltando)
+      const msg = (dados && dados.error) || err?.message || 'Não deu para faturar.'
+      setFaturarErro(msg)
+      toast({ title: 'Não deu para faturar', description: msg, variant: 'destructive' })
     } finally {
       setFaturando(false)
     }
   }
 
-  const cancelar = async () => {
-    if (!orderToCancel) return
+  // ------------------------------------------------- CANCELAR FATURAMENTO
+  const abrirCancelarFaturamento = (order: Order) => {
+    setCancelarFatOrder(order)
+    setCancelarFatMotivo('')
+    setCancelarFatModal(true)
+  }
+
+  const confirmarCancelarFaturamento = async () => {
+    if (!cancelarFatOrder) return
+    setCancelandoFat(true)
     try {
-      await cancelOrder(orderToCancel.id)
-      toast({ title: 'OS cancelada', description: 'A ordem foi cancelada.' })
-      setCancelDialogOpen(false)
-      void loadData()
-    } catch (e: any) {
+      const res = await pb.send<any>('/backend/v1/orders/cancelar-faturamento', {
+        method: 'POST',
+        body: { order_id: cancelarFatOrder.id, reason: cancelarFatMotivo },
+      })
+      if (res.success) {
+        toast({
+          title: 'Faturamento cancelado',
+          description: res.message || 'As peças voltaram para reserva.',
+        })
+        setCancelarFatModal(false)
+        setCancelarFatOrder(null)
+        setDetailModalOpen(false)
+        await loadData()
+      } else {
+        toast({
+          title: 'Não deu para cancelar o faturamento',
+          description: res.error || 'Falha na operação.',
+          variant: 'destructive',
+        })
+      }
+    } catch (err: any) {
+      const dados = err?.data || {}
       toast({
-        title: 'Não consegui cancelar',
-        description: e?.message || String(e),
+        title: 'Não deu para cancelar o faturamento',
+        description: dados?.error || err?.message || 'Falha na operação.',
         variant: 'destructive',
       })
+    } finally {
+      setCancelandoFat(false)
     }
   }
 
-  const filtrados = orders.filter((o: any) => {
-    const okCom = commercialFilter === 'todos' || o.commercial_status === commercialFilter
-    const okFin = financialFilter === 'todos' || o.financial_status === financialFilter
-    if (!okCom || !okFin) return false
-    const t = searchTerm.trim().toLowerCase()
-    if (!t) return true
-    return (
-      String(o.code || '')
-        .toLowerCase()
-        .includes(t) ||
-      String(o.client_name || '')
-        .toLowerCase()
-        .includes(t) ||
-      String(o.vehicle_plate || '')
-        .toLowerCase()
-        .includes(t)
-    )
+  // ══ VOLTAR PARA ORÇAMENTO (decisão dele 08/12) ══
+  // Cancela a OS e devolve o orçamento ao estado aberto. Serve para o caso
+  // normal de "preciso mudar uma peça": não perde nada, só recomeça a OS.
+  const handleConfirmReabrir = async () => {
+    if (!orderToReabrir) return
+    setReabrindo(true)
+    setReabrirErro('')
+    try {
+      const r = await pb.send<any>('/backend/v1/orders/cancelar-e-reabrir-orcamento', {
+        method: 'POST',
+        body: { order_id: orderToReabrir.id, reason: reabrirMotivo },
+      })
+      if (r && r.success) {
+        toast({
+          title: 'OS cancelada',
+          description: r.message || 'O orçamento voltou a ficar aberto para edição.',
+        })
+        setOrderToReabrir(null)
+        setReabrirMotivo('')
+        setDetailModalOpen(false)
+        await loadData()
+        if (r.quote_id) navigate(`/orcamentos/${r.quote_id}/editar`)
+        else navigate('/orcamentos')
+      } else {
+        setReabrirErro(r?.error || 'Não consegui cancelar a OS.')
+      }
+    } catch (err: any) {
+      setReabrirErro(err?.data?.error || err?.message || 'Falha na operação.')
+    } finally {
+      setReabrindo(false)
+    }
+  }
+
+  // ══ CANCELAR TUDO (nota + títulos + faturamento + OS) — só admin ══
+  const handleConfirmCancelarTudo = async () => {
+    if (!orderToCancelarTudo) return
+    setCancelandoTudo(true)
+    setCancelTudoAvisos([])
+    try {
+      const r = await pb.send<any>('/backend/v1/orders/cancelar-tudo', {
+        method: 'POST',
+        body: { order_id: orderToCancelarTudo.id, reason: cancelTudoMotivo },
+      })
+      if (r && r.success) {
+        toast({ title: 'Cancelado', description: r.message || 'A venda foi desfeita.' })
+        const lista = Array.isArray(r.avisos) ? r.avisos : []
+        if (lista.length > 0) {
+          setCancelTudoAvisos(lista)
+        } else {
+          setOrderToCancelarTudo(null)
+          setCancelTudoMotivo('')
+        }
+        await loadData()
+      } else {
+        setCancelTudoAvisos([r?.error || 'Não consegui cancelar.'])
+      }
+    } catch (err: any) {
+      setCancelTudoAvisos([err?.data?.error || err?.message || 'Falha na operação.'])
+    } finally {
+      setCancelandoTudo(false)
+    }
+  }
+
+  // -------------------------------------------------------------- CANCELAR OS
+  const handleConfirmCancel = async () => {
+    if (!orderToCancel) return
+    setCanceling(true)
+    try {
+      const res = await cancelOrder(orderToCancel.id)
+      if (res.success) {
+        toast({
+          title: res.idempotent ? 'OS já cancelada' : 'OS cancelada',
+          description:
+            'As peças voltaram ao estoque sem reserva. O orçamento voltou a ficar aberto para edição.',
+        })
+        setOrderToCancel(null)
+        if (selectedOrder && selectedOrder.id === orderToCancel.id) setDetailModalOpen(false)
+        await loadData()
+      } else {
+        toast({
+          title: 'Erro ao cancelar a OS',
+          description: res.error || 'Falha na operação.',
+          variant: 'destructive',
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro inesperado',
+        description: err.message || 'Falha ao processar cancelamento.',
+        variant: 'destructive',
+      })
+    } finally {
+      setCanceling(false)
+    }
+  }
+
+  // ------------------------------------------------------------------- PIX
+  const gerarPix = async (order: Order, enviar: boolean) => {
+    setPixOrder(order)
+    setPixGerando(true)
+    setPixModal(true)
+    setPixMsg('')
+    setPixCode('')
+    try {
+      const res = await pb.send<any>('/backend/v1/orders/enviar-pix', {
+        method: 'POST',
+        body: { order_id: order.id, send_whatsapp: enviar },
+      })
+      if (res.ok) {
+        setPixCode(res.pix || '')
+        setPixMsg(res.message || '')
+        if (enviar && res.enviado) {
+          toast({ title: 'Pix enviado', description: 'O cliente recebeu o código no WhatsApp.' })
+        } else if (enviar && !res.enviado) {
+          toast({
+            title: 'Pix gerado, mas não foi enviado',
+            description: res.erro_envio || 'Copie o código e envie manualmente.',
+            variant: 'destructive',
+          })
+        }
+        await loadData()
+      } else {
+        setPixMsg(res.error || 'Não deu para gerar o Pix.')
+      }
+    } catch (err: any) {
+      const dados = err?.data || {}
+      setPixMsg(dados?.error || err?.message || 'Não deu para gerar o Pix.')
+    } finally {
+      setPixGerando(false)
+    }
+  }
+
+  const copiarPix = async () => {
+    try {
+      await navigator.clipboard.writeText(pixCode)
+      toast({ title: 'Código Pix copiado' })
+    } catch {
+      toast({ title: 'Não deu para copiar', variant: 'destructive' })
+    }
+  }
+
+  const filteredOrders = orders.filter((order) => {
+    const term = search.trim().toLowerCase()
+    const matchesSearch =
+      !term ||
+      order.code?.toLowerCase().includes(term) ||
+      order.client_name?.toLowerCase().includes(term)
+
+    const matchesCommercial =
+      commercialFilter === 'todos' || order.commercial_status === commercialFilter
+    const matchesFinancial =
+      financialFilter === 'todos' || order.financial_status === financialFilter
+
+    return matchesSearch && matchesCommercial && matchesFinancial
   })
 
   const getFinancialBadge = (status: OrderFinancialStatus) => {
-    if (status === 'pago') {
+    if (status === 'pago')
       return (
         <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 font-semibold">
-          Pago
+          <CheckCircle2 className="h-3 w-3 mr-1" /> Pago
         </Badge>
       )
-    }
     return (
       <Badge className="bg-amber-100 text-amber-800 border-amber-300 font-semibold">
-        Em aberto
+        <Clock className="h-3 w-3 mr-1" /> Pendente
       </Badge>
     )
   }
 
   const getCommercialBadge = (status: OrderCommercialStatus) => {
-    if (status === 'cancelado') {
+    if (status === 'cancelado')
       return (
-        <Badge className="bg-rose-100 text-rose-800 border-rose-300 font-semibold">Cancelado</Badge>
+        <Badge className="bg-rose-100 text-rose-800 border-rose-300 font-semibold">
+          <XCircle className="h-3 w-3 mr-1" /> Cancelado
+        </Badge>
       )
-    }
-    if (status === 'faturado' || status === 'entregue') {
+    if (status === 'faturado' || status === 'entregue')
       return (
         <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 font-semibold">
-          {status === 'entregue' ? 'Entregue' : 'Faturado'}
+          <CheckCircle2 className="h-3 w-3 mr-1" /> Faturado
         </Badge>
       )
-    }
-    if (status === 'pronto') {
+    if (status === 'pronto')
       return (
-        <Badge className="bg-blue-100 text-blue-800 border-blue-300 font-semibold">Pronto</Badge>
+        <Badge className="bg-blue-100 text-blue-800 border-blue-300 font-semibold">
+          <CheckCircle2 className="h-3 w-3 mr-1" /> Pronto
+        </Badge>
       )
-    }
-    if (status === 'em_andamento') {
+    if (status === 'em_andamento')
       return (
         <Badge className="bg-violet-100 text-violet-800 border-violet-300 font-semibold">
-          Em andamento
+          <Clock className="h-3 w-3 mr-1" /> Em andamento
         </Badge>
       )
-    }
     return (
-      <Badge className="bg-slate-100 text-slate-700 border-slate-300 font-semibold">Aberto</Badge>
+      <Badge className="bg-slate-100 text-slate-700 border-slate-300 font-semibold">
+        <ShoppingBag className="h-3 w-3 mr-1" /> Aberto
+      </Badge>
     )
   }
 
-  const totalFaturar = faturarItens.reduce(
-    (s, it) => s + Math.round(it.qty * it.unit_price * 100) / 100,
-    0,
-  )
+  const estaFaturada = (o: Order) =>
+    o.commercial_status === 'faturado' || o.commercial_status === 'entregue'
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Ordens de Serviço</h1>
-        <Button onClick={() => navigate('/orders/new')}>
-          <Plus className="mr-2 h-4 w-4" /> Nova OS
-        </Button>
+    <div className="p-6 max-w-[1600px] mx-auto space-y-4">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Ordens de Serviço</h1>
+          <p className="text-sm text-slate-500">
+            Reservar pode com estoque zero; faturar só com quantidade disponível. Cancelar o
+            faturamento volta para reserva; cancelar a OS devolve ao estoque.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button onClick={() => loadData()} variant="outline" size="sm">
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Atualizar
+          </Button>
+          <Button onClick={() => navigate('/orcamentos')} variant="outline" size="sm">
+            Ver Orçamentos
+          </Button>
+        </div>
       </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Filtros</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-wrap items-end gap-3">
-          <div className="w-64">
-            <Label className="text-xs">Buscar</Label>
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 text-slate-400" />
-              <Input
-                className="pl-8"
-                placeholder="OS, cliente ou placa"
-                value={searchTerm}
-                onChange={(ev) => setSearchTerm(ev.target.value)}
-              />
-            </div>
-          </div>
-          <div className="w-48">
-            <Label className="text-xs">Situação comercial</Label>
-            <Select value={commercialFilter} onValueChange={setCommercialFilter}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todos">Todas</SelectItem>
-                <SelectItem value="aberto">Aberto</SelectItem>
-                <SelectItem value="em_andamento">Em andamento</SelectItem>
-                <SelectItem value="pronto">Pronto</SelectItem>
-                <SelectItem value="faturado">Faturado</SelectItem>
-                <SelectItem value="entregue">Entregue</SelectItem>
-                <SelectItem value="cancelado">Cancelado</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="w-40">
-            <Label className="text-xs">Financeiro</Label>
-            <Select value={financialFilter} onValueChange={setFinancialFilter}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todos">Todos</SelectItem>
-                <SelectItem value="pago">Pago</SelectItem>
-                <SelectItem value="pendente">Em aberto</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </CardContent>
-      </Card>
+      <div className="flex flex-wrap gap-3 items-center bg-white border border-slate-200 rounded-xl p-3">
+        <div className="relative flex-1 min-w-[280px]">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <Input
+            placeholder="Buscar por código ou cliente..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9"
+          />
+        </div>
+        <Select value={commercialFilter} onValueChange={setCommercialFilter}>
+          <SelectTrigger className="w-[190px]">
+            <SelectValue placeholder="Comercial" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="todos">Todos Comerciais</SelectItem>
+            <SelectItem value="aberto">Aberto</SelectItem>
+            <SelectItem value="em_andamento">Em andamento</SelectItem>
+            <SelectItem value="pronto">Pronto</SelectItem>
+            <SelectItem value="faturado">Faturado</SelectItem>
+            <SelectItem value="entregue">Entregue</SelectItem>
+            <SelectItem value="cancelado">Cancelado</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={financialFilter} onValueChange={setFinancialFilter}>
+          <SelectTrigger className="w-[190px]">
+            <SelectValue placeholder="Financeiro" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="todos">Todos Financeiros</SelectItem>
+            <SelectItem value="pendente">Pendente</SelectItem>
+            <SelectItem value="pago">Pago</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
 
-      {loadError && (
-        <div className="rounded border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800">
-          {loadError}
+      {loading ? (
+        <div className="p-10 text-center text-slate-500">Carregando...</div>
+      ) : loadError ? (
+        <div className="p-10 text-center space-y-2">
+          <AlertTriangle className="h-8 w-8 text-rose-500 mx-auto" />
+          <p className="text-sm text-rose-700">{loadError}</p>
+          <Button onClick={() => loadData()} variant="outline" size="sm">
+            Tentar novamente
+          </Button>
+        </div>
+      ) : filteredOrders.length === 0 ? (
+        <div className="p-12 text-center space-y-2 bg-white border border-slate-200 rounded-xl">
+          <ShoppingBag className="h-10 w-10 text-slate-300 mx-auto" />
+          <p className="text-slate-700 font-medium">Nenhuma OS encontrada</p>
+          <p className="text-sm text-slate-500">Aprove um orçamento para abrir a primeira OS.</p>
+        </div>
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 border-b border-slate-200">
+              <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+                <th className="p-3.5 font-semibold">Código</th>
+                <th className="p-3.5 font-semibold">Cliente</th>
+                <th className="p-3.5 font-semibold">Prazo</th>
+                <th className="p-3.5 font-semibold">Total</th>
+                <th className="p-3.5 font-semibold">Financeiro</th>
+                <th className="p-3.5 font-semibold">Comercial</th>
+                <th className="p-3.5 font-semibold text-right">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredOrders.map((order) => (
+                <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
+                  <td className="p-3.5 font-bold font-mono text-blue-700">{order.code}</td>
+                  <td className="p-3.5 font-semibold text-slate-800">{order.client_name}</td>
+                  <td className="p-3.5 text-xs text-slate-600">
+                    {order.promised_delivery_date ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                        {new Date(order.promised_delivery_date).toLocaleDateString('pt-BR')}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400 italic">—</span>
+                    )}
+                  </td>
+                  <td className="p-3.5 font-bold text-slate-900">
+                    {formatCurrency(order.total || 0)}
+                  </td>
+                  <td className="p-3.5">{getFinancialBadge(order.financial_status)}</td>
+                  <td className="p-3.5">{getCommercialBadge(order.commercial_status)}</td>
+                  <td className="p-3.5 text-right space-x-1 whitespace-nowrap">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openOrderDetail(order)}
+                      className="text-xs h-8"
+                    >
+                      <Eye className="h-3.5 w-3.5 mr-1" /> Detalhes
+                    </Button>
+
+                    {/* AVISAR QUE ESTA PRONTO - sem abrir a OS */}
+                    {order.commercial_status !== 'cancelado' && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => abrirAviso(order)}
+                        className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
+                        title="Avisar o cliente no WhatsApp que o servico esta pronto"
+                      >
+                        <BellRing className="h-3.5 w-3.5 mr-1" /> Avisar
+                      </Button>
+                    )}
+
+                    {/* PIX — botão pequeno para mandar o código ao cliente */}
+                    {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => gerarPix(order, true)}
+                        className="text-xs h-8 text-sky-700 hover:text-sky-800 hover:bg-sky-50"
+                        title="Enviar o código Pix ao cliente"
+                      >
+                        <QrCode className="h-3.5 w-3.5 mr-1" /> Pix
+                      </Button>
+                    )}
+
+                    {/* FATURAR — só se não está faturada nem cancelada */}
+                    {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => abrirFaturar(order)}
+                        className="text-xs h-8 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 font-semibold"
+                        title="Faturar esta OS agora"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Faturar
+                      </Button>
+                    )}
+
+                    {/* CANCELAR FATURAMENTO — a OS continua, volta para reserva */}
+                    {estaFaturada(order) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => abrirCancelarFaturamento(order)}
+                        className="text-xs h-8 text-amber-700 hover:text-amber-800 hover:bg-amber-50"
+                        title="Cancelar só o faturamento (a OS continua e as peças voltam para reserva)"
+                      >
+                        <Undo2 className="h-3.5 w-3.5 mr-1" /> Cancelar faturamento
+                      </Button>
+                    )}
+
+                    {/* CANCELAR A OS — devolve ao estoque sem reserva */}
+                    {order.commercial_status !== 'cancelado' && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setOrderToCancel(order)}
+                        className="text-xs h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                        title="Cancelar a OS inteira e devolver as peças ao estoque"
+                      >
+                        <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar OS
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 
-      <Card>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>OS</TableHead>
-                <TableHead>Cliente</TableHead>
-                <TableHead>Placa</TableHead>
-                <TableHead>Total</TableHead>
-                <TableHead>Comercial</TableHead>
-                <TableHead>Financeiro</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="py-8 text-center text-sm text-slate-500">
-                    Carregando...
-                  </TableCell>
-                </TableRow>
-              ) : filtrados.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="py-8 text-center text-sm text-slate-500">
-                    Nenhuma OS encontrada.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filtrados.map((order: any) => (
-                  <TableRow key={order.id}>
-                    <TableCell className="p-3.5 font-mono text-xs">{order.code}</TableCell>
-                    <TableCell className="p-3.5">{order.client_name}</TableCell>
-                    <TableCell className="p-3.5 font-mono text-xs">
-                      {order.vehicle_plate || '—'}
-                    </TableCell>
-                    <TableCell className="p-3.5">
-                      {formatCurrency(Number(order.total || 0))}
-                    </TableCell>
-                    <TableCell className="p-3.5">
-                      {getCommercialBadge(order.commercial_status)}
-                    </TableCell>
-                    <TableCell className="p-3.5">
-                      {getFinancialBadge(order.financial_status)}
-                    </TableCell>
-                    <TableCell className="p-3.5 text-right">
-                      <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="outline" onClick={() => abrirDetalhes(order)}>
-                          <Eye className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => printOrderPdf(order)}>
-                          <Printer className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button size="sm" onClick={() => void abrirFaturar(order)}>
-                          <FileText className="h-3.5 w-3.5" /> Faturar
-                        </Button>
-                        {order.commercial_status !== 'cancelado' && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setOrderToCancel(order)
-                              setCancelDialogOpen(true)
-                            }}
-                          >
-                            <XCircle className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      {/* DETALHES */}
-      <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <DialogContent className="max-w-2xl">
+      {/* ================= AVISO DE PRONTO ================= */}
+      <Dialog open={Boolean(avisoOrder)} onOpenChange={(o) => !o && setAvisoOrder(null)}>
+        <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>OS {selectedOrder?.code}</DialogTitle>
-            <DialogDescription>{selectedOrder?.client_name}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 text-sm">
-            {orderItems.length === 0 ? (
-              <p className="text-slate-500">Sem itens.</p>
-            ) : (
-              orderItems.map((i: any) => (
-                <div key={i.id} className="flex justify-between border-b py-1">
-                  <span>{i.name}</span>
-                  <span className="font-medium">
-                    {i.quantity_ordered} × {formatCurrency(Number(i.unit_price || 0))}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* FATURAR */}
-      <Dialog open={faturarModal} onOpenChange={setFaturarModal}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Faturar OS {faturarOrder?.code}</DialogTitle>
-            <DialogDescription>{faturarOrder?.client_name}</DialogDescription>
+            <DialogTitle className="flex items-center gap-2">
+              <BellRing className="h-5 w-5 text-indigo-600" />
+              Avisar {avisoNome || avisoOrder?.client_name} — {avisoOrder?.code}
+            </DialogTitle>
+            <DialogDescription>
+              A mensagem abaixo vai pelo WhatsApp do CRM. Pode editar o texto antes de enviar.
+            </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3">
-            <div>
-              <Label className="text-xs">Documento fiscal</Label>
-              <Select value={faturarFiscal} onValueChange={(v) => setFaturarFiscal(v as FiscalDoc)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="romaneio">Romaneio</SelectItem>
-                  <SelectItem value="nfse">NFS-e (serviço)</SelectItem>
-                  <SelectItem value="nfe">NF-e (produto)</SelectItem>
-                  <SelectItem value="nfse_nfe">NFS-e + NF-e</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="space-y-1">
+              <Label className="text-xs">WhatsApp do cliente</Label>
+              <Input
+                value={avisoTelefone}
+                onChange={(e) => setAvisoTelefone(e.target.value)}
+                placeholder="5511999999999"
+                className="text-xs"
+              />
+              <p className="text-[10px] text-slate-500">
+                Se estiver vazio, o cliente nao tem telefone no cadastro - digite aqui.
+              </p>
             </div>
 
-            {/* REGRA 14/12: uma forma de pagamento por venda */}
+            {!avisoPago ? (
+              <label className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={avisoEnviarLink}
+                  onChange={(e) => setAvisoEnviarLink(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span className="text-[11px] text-emerald-900 leading-tight">
+                  Incluir o link de pagamento (o cliente pode adiantar e escolher a forma)
+                </span>
+              </label>
+            ) : (
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5">
+                <p className="text-[11px] text-emerald-800">
+                  Esta OS ja esta paga - o aviso vai sem cobranca.
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <Label className="text-xs">Mensagem</Label>
+              <Textarea
+                value={avisoPrevia}
+                onChange={(e) => setAvisoPrevia(e.target.value)}
+                rows={12}
+                className="text-xs font-mono"
+                disabled={avisoCarregando}
+              />
+            </div>
+
+            {avisoErro && (
+              <div className="rounded-lg bg-red-50 border border-red-200 p-2.5">
+                <p className="text-[11px] text-red-700">{avisoErro}</p>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setAvisoOrder(null)}>
+              Fechar
+            </Button>
+            <Button
+              size="sm"
+              onClick={enviarAviso}
+              disabled={avisoEnviando || avisoCarregando || !avisoTelefone.trim()}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+            >
+              {avisoEnviando ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 mr-1 animate-spin" /> Enviando...
+                </>
+              ) : (
+                <>
+                  <Send className="h-3.5 w-3.5 mr-1" /> Enviar no WhatsApp
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= DETALHES ================= */}
+      <Dialog open={detailModalOpen} onOpenChange={setDetailModalOpen}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <ShoppingBag className="h-5 w-5 text-emerald-600" />
+              {selectedOrder?.code}
+            </DialogTitle>
+            <DialogDescription>
+              {selectedOrder?.client_name}
+              {selectedOrder?.vehicle ? ` — ${selectedOrder.vehicle}` : ''}
+              {(selectedOrder as any)?.vehicle_plate
+                ? ` | placa ${(selectedOrder as any).vehicle_plate}`
+                : ''}
+              {(selectedOrder as any)?.vehicle_km
+                ? ` | ${Number((selectedOrder as any).vehicle_km).toLocaleString('pt-BR')} km`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+
+          {selectedOrder && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2 text-xs">
+                {getFinancialBadge(selectedOrder.financial_status)}
+                {getCommercialBadge(selectedOrder.commercial_status)}
+                {(selectedOrder as any).fiscal_document && (
+                  <Badge className="bg-indigo-100 text-indigo-800 border-indigo-300">
+                    {(selectedOrder as any).fiscal_document === 'romaneio'
+                      ? 'Romaneio (sem nota)'
+                      : (selectedOrder as any).fiscal_document === 'nfse'
+                        ? 'NFS-e'
+                        : (selectedOrder as any).fiscal_document === 'nfse_nfe'
+                          ? 'NFS-e + NF-e'
+                          : 'NF-e'}
+                    {(selectedOrder as any).fiscal_status === 'pendente_dados'
+                      ? ' — dados fiscais pendentes'
+                      : ''}
+                  </Badge>
+                )}
+                {selectedOrder.payment_method && (
+                  <Badge className="bg-slate-100 text-slate-700 border-slate-300">
+                    {selectedOrder.payment_method}
+                    {selectedOrder.installments ? ` ${selectedOrder.installments}x` : ''}
+                  </Badge>
+                )}
+                {(selectedOrder as any).net_amount ? (
+                  <Badge className="bg-sky-100 text-sky-800 border-sky-300">
+                    Cai na conta: {formatCurrency((selectedOrder as any).net_amount)}
+                  </Badge>
+                ) : null}
+              </div>
+
+              {loadingItems ? (
+                <p className="text-sm text-slate-500">Carregando itens...</p>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="p-2.5 text-left">Item</th>
+                      <th className="p-2.5 text-center">Qtd</th>
+                      <th className="p-2.5 text-center">Reservado</th>
+                      <th className="p-2.5 text-center">Faturado</th>
+                      <th className="p-2.5 text-right">Valor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {orderItems.map((it) => (
+                      <tr key={it.id}>
+                        <td className="p-2.5">
+                          <span className="font-mono text-xs text-slate-500">
+                            {it.sku || (it.item_type === 'servico' ? 'SERVIÇO' : '—')}
+                          </span>
+                          <div className="text-slate-800">{it.name}</div>
+                          {(it as any).replaced_part && (
+                            <div className="text-xs text-slate-500">
+                              Substituído: {(it as any).replaced_part}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2.5 text-center">{it.quantity_ordered}</td>
+                        <td className="p-2.5 text-center">{it.quantity_reserved}</td>
+                        <td className="p-2.5 text-center">{(it as any).quantity_fulfilled || 0}</td>
+                        <td className="p-2.5 text-right">{formatCurrency(it.line_total || 0)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {selectedOrder.notes && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-sm text-slate-700">
+                  <p className="text-xs uppercase text-slate-400 mb-1">Observação</p>
+                  {selectedOrder.notes}
+                </div>
+              )}
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 flex-wrap">
+            {selectedOrder && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => printOrderPdf({ order: selectedOrder, items: orderItems })}
+                className="text-xs"
+              >
+                Imprimir OS (via produção)
+              </Button>
+            )}
+
+            {selectedOrder &&
+              selectedOrder.commercial_status !== 'cancelado' &&
+              !estaFaturada(selectedOrder) && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => gerarPix(selectedOrder, true)}
+                    className="text-xs text-sky-700"
+                  >
+                    <QrCode className="h-3.5 w-3.5 mr-1" /> Enviar Pix
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setMaquininhaModal(true)}
+                    className="text-xs text-violet-700"
+                  >
+                    <CreditCard className="h-3.5 w-3.5 mr-1" /> Maquininha
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setDetailModalOpen(false)
+                      abrirFaturar(selectedOrder)
+                    }}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-xs"
+                  >
+                    Faturar
+                  </Button>
+                </>
+              )}
+
+            {selectedOrder && estaFaturada(selectedOrder) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setDetailModalOpen(false)
+                  abrirCancelarFaturamento(selectedOrder)
+                }}
+                className="text-xs text-amber-700"
+              >
+                <Undo2 className="h-3.5 w-3.5 mr-1" /> Cancelar faturamento
+              </Button>
+            )}
+
+            {/* VOLTAR PARA ORÇAMENTO (decisão dele 08/12): o caminho normal de
+                "preciso mudar uma peça". Só aparece antes de faturar. */}
+            {selectedOrder &&
+              selectedOrder.commercial_status !== 'cancelado' &&
+              !estaFaturada(selectedOrder) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setReabrirErro('')
+                    setReabrirMotivo('')
+                    setOrderToReabrir(selectedOrder)
+                  }}
+                  className="text-xs border-amber-300 text-amber-800 hover:bg-amber-50"
+                  title="Cancela a OS e devolve o orçamento para editar e aprovar de novo"
+                >
+                  <Undo2 className="h-3.5 w-3.5 mr-1" /> Voltar para orçamento
+                </Button>
+              )}
+
+            {/* CANCELAR TUDO = cancelar a VENDA (nota + títulos + estoque + OS).
+                Só faz sentido depois de FATURAR — antes disso não há venda para
+                desfazer, e quem manda aqui é "Cancelar faturamento" ou "Voltar
+                para orçamento". Pedido dele 08/12: "tinha que aparecer esse botão
+                só quando já tivesse feito a venda, né? já tivesse faturado".
+                Só admin. */}
+            {selectedOrder &&
+              selectedOrder.commercial_status !== 'cancelado' &&
+              isAdmin &&
+              estaFaturada(selectedOrder) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setCancelTudoAvisos([])
+                    setCancelTudoMotivo('')
+                    setOrderToCancelarTudo(selectedOrder)
+                  }}
+                  className="text-xs border-rose-300 text-rose-800 hover:bg-rose-50"
+                  title="Desfaz a venda: cancela nota, títulos, faturamento e a OS"
+                >
+                  <XCircle className="h-3.5 w-3.5 mr-1" /> Cancelar tudo
+                </Button>
+              )}
+
+            {selectedOrder && selectedOrder.commercial_status !== 'cancelado' && (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => setOrderToCancel(selectedOrder)}
+                className="text-xs"
+              >
+                <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar OS
+              </Button>
+            )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDetailModalOpen(false)}
+            >
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= CANCELAR FATURAMENTO ================= */}
+      <Dialog open={cancelarFatModal} onOpenChange={setCancelarFatModal}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-700">
+              <Undo2 className="h-5 w-5" /> Cancelar o faturamento de {cancelarFatOrder?.code}?
+            </DialogTitle>
+            <DialogDescription>
+              A OS <strong>continua</strong>. As peças voltam para reserva, os títulos são
+              cancelados e o botão <strong>Faturar</strong> volta.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5 py-1">
+            <Label className="text-sm">Motivo (opcional)</Label>
+            <Input
+              value={cancelarFatMotivo}
+              onChange={(e) => setCancelarFatMotivo(e.target.value)}
+              placeholder="ex.: cliente trocou a forma de pagamento"
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCancelarFatModal(false)}
+              disabled={cancelandoFat}
+            >
+              Não, manter faturada
+            </Button>
+            <Button
+              type="button"
+              onClick={confirmarCancelarFaturamento}
+              disabled={cancelandoFat}
+              className="bg-amber-600 hover:bg-amber-700"
+            >
+              {cancelandoFat ? 'Cancelando...' : 'Sim, cancelar o faturamento'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= MAQUININHA ================= */}
+      {selectedOrder && (
+        <MaquininhaDialog
+          open={maquininhaModal}
+          onClose={() => {
+            setMaquininhaModal(false)
+            setCobrancaMaquininha(null)
+          }}
+          orderId={cobrancaMaquininha?.orderId || selectedOrder.id}
+          orderCode={cobrancaMaquininha?.orderCode || (selectedOrder as any).code || ''}
+          amount={
+            cobrancaMaquininha
+              ? cobrancaMaquininha.amount
+              : Number((selectedOrder as any).total || 0)
+          }
+          method={cobrancaMaquininha?.method}
+          installments={cobrancaMaquininha?.installments}
+          preselectedTerminal={cobrancaMaquininha?.terminal}
+          onPago={() => {
+            setCobrancaMaquininha(null)
+            void loadData()
+          }}
+        />
+      )}
+
+      {/* ================= PIX ================= */}
+      <Dialog open={pixModal} onOpenChange={setPixModal}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <QrCode className="h-5 w-5 text-sky-600" /> Pix de {pixOrder?.code}
+            </DialogTitle>
+            <DialogDescription>
+              {pixOrder?.client_name} — valor {formatCurrency(Number(pixOrder?.total || 0))}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            {pixGerando ? (
+              <p className="text-sm text-slate-500">Gerando o código Pix...</p>
+            ) : (
+              <>
+                {pixMsg && <p className="text-sm text-slate-700">{pixMsg}</p>}
+                {pixCode && (
+                  <>
+                    <textarea
+                      readOnly
+                      value={pixCode}
+                      className="w-full h-24 text-xs font-mono border border-slate-300 rounded-lg p-2 bg-slate-50"
+                    />
+                    <div className="flex gap-2">
+                      <Button type="button" variant="outline" size="sm" onClick={copiarPix}>
+                        <Copy className="h-3.5 w-3.5 mr-1" /> Copiar código
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="bg-sky-600 hover:bg-sky-700"
+                        onClick={() => pixOrder && gerarPix(pixOrder, true)}
+                      >
+                        <Send className="h-3.5 w-3.5 mr-1" /> Enviar no WhatsApp
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPixModal(false)}>
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= CANCELAR A OS ================= */}
+      {/* VOLTAR PARA ORÇAMENTO */}
+      <Dialog
+        open={!!orderToReabrir}
+        onOpenChange={(open) => {
+          if (!open && !reabrindo) {
+            setOrderToReabrir(null)
+            setReabrirErro('')
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-amber-700">
+              <Undo2 className="h-5 w-5" /> Voltar {orderToReabrir?.code} para orçamento?
+            </DialogTitle>
+            <DialogDescription className="pt-1 text-slate-600 text-sm leading-relaxed">
+              A OS é cancelada e a reserva das peças volta ao estoque. O orçamento que a gerou abre
+              de novo para edição — você ajusta o que precisa, salva e aprova outra vez, e uma OS
+              nova nasce.
+              <br />
+              <br />
+              <strong>Nada é perdido.</strong> Só não dá para fazer isso depois de faturar.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-600">
+              Motivo (opcional, fica gravado)
+            </label>
+            <textarea
+              value={reabrirMotivo}
+              onChange={(e) => setReabrirMotivo(e.target.value)}
+              rows={2}
+              placeholder="Ex.: furou estoque, cliente trocou a marca da peça..."
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            />
+            {reabrirErro && (
+              <p className="rounded-md bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800">
+                {reabrirErro}
+              </p>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOrderToReabrir(null)}
+              disabled={reabrindo}
+            >
+              Não, manter a OS
+            </Button>
+            <Button
+              type="button"
+              onClick={handleConfirmReabrir}
+              disabled={reabrindo}
+              className="bg-amber-600 hover:bg-amber-700 text-white"
+            >
+              {reabrindo ? 'Cancelando...' : 'Sim, voltar para orçamento'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* CANCELAR TUDO */}
+      <Dialog
+        open={!!orderToCancelarTudo}
+        onOpenChange={(open) => {
+          if (!open && !cancelandoTudo) {
+            setOrderToCancelarTudo(null)
+            setCancelTudoAvisos([])
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-700">
+              <XCircle className="h-5 w-5" /> Cancelar tudo de {orderToCancelarTudo?.code}?
+            </DialogTitle>
+            <DialogDescription className="pt-1 text-slate-600 text-sm leading-relaxed">
+              Desfaz a venda inteira, nesta ordem:
+            </DialogDescription>
+          </DialogHeader>
+          <ol className="list-decimal pl-5 text-sm text-slate-700 space-y-1">
+            <li>cancela a nota fiscal (se já foi emitida)</li>
+            <li>cancela os títulos a receber — boleto, cartão, pix</li>
+            <li>devolve as peças ao estoque</li>
+            <li>a OS volta para aberta</li>
+          </ol>
+          <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+            Se o cliente pagou no <strong>cartão</strong>, o estorno é feito por você na maquininha
+            do Mercado Pago — o CRM não consegue devolver o dinheiro no cartão.
+          </div>
+          <div className="space-y-2">
+            <label className="text-xs font-semibold text-slate-600">Motivo</label>
+            <textarea
+              value={cancelTudoMotivo}
+              onChange={(e) => setCancelTudoMotivo(e.target.value)}
+              rows={2}
+              placeholder="Ex.: cliente desistiu do serviço..."
+              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
+            />
+            {cancelTudoAvisos.length > 0 && (
+              <div className="rounded-md bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-800 space-y-1">
+                {cancelTudoAvisos.map((a, i) => (
+                  <p key={i}>• {a}</p>
+                ))}
+              </div>
+            )}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOrderToCancelarTudo(null)}
+              disabled={cancelandoTudo}
+            >
+              Fechar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleConfirmCancelarTudo}
+              disabled={cancelandoTudo}
+            >
+              {cancelandoTudo ? 'Cancelando...' : 'Sim, cancelar tudo'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!orderToCancel} onOpenChange={(open) => !open && setOrderToCancel(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-700">
+              <Ban className="h-5 w-5" /> Cancelar a OS {orderToCancel?.code}?
+            </DialogTitle>
+            <DialogDescription>
+              Cancela a OS inteira: as peças voltam ao estoque <strong>sem reserva</strong> e o
+              orçamento que a gerou <strong>volta a ficar aberto para edição</strong>. Se você quer
+              apenas desfazer a venda e manter a OS, use "Cancelar faturamento".
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOrderToCancel(null)}
+              disabled={canceling}
+            >
+              Não, manter a OS
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleConfirmCancel}
+              disabled={canceling}
+            >
+              {canceling ? 'Cancelando...' : 'Sim, cancelar a OS'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= FATURAR (pagamento por item) ================= */}
+      <Dialog open={faturarModal} onOpenChange={setFaturarModal}>
+        <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Faturar {faturarOrder?.code || 'OS'}</DialogTitle>
+            <DialogDescription>
+              {faturarOrder?.client_name} — uma forma de pagamento para a venda toda. Os itens
+              abaixo são para conferência.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-1">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
               <Label className="text-xs uppercase text-slate-500">
                 Forma de pagamento da venda
@@ -696,14 +1709,13 @@ export default function OrderList() {
               )}
             </div>
 
-            {/* MAQUININHAS: sempre visíveis, com luz verde na pronta */}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <Label className="text-xs uppercase text-slate-500">Maquininhas</Label>
                 <button
                   type="button"
                   className="text-[11px] text-blue-600 hover:underline"
-                  onClick={() => void carregarMaquininhas()}
+                  onClick={carregarMaquininhas}
                 >
                   Atualizar
                 </button>
@@ -727,40 +1739,35 @@ export default function OrderList() {
                     const motivo = !m.active
                       ? 'desativada no Mercado Pago'
                       : !emPdv
-                        ? 'modo autônomo: só recebe depois de ligar o modo PDV'
+                        ? 'está em modo autônomo: ligue o modo PDV para ela receber cobrança do CRM'
                         : m.in_use
-                          ? 'em uso' + (m.in_use_by_name ? ' por ' + m.in_use_by_name : '')
+                          ? 'está em uso' +
+                            (m.in_use_by_name ? ' por ' + m.in_use_by_name : '') +
+                            ' agora'
                           : ''
-
                     return (
                       <button
                         key={m.id}
                         type="button"
+                        disabled={!disponivel}
                         title={disponivel ? 'Pode cobrar nesta máquina' : 'Indisponível: ' + motivo}
-                        onClick={() => {
-                          if (!disponivel) {
-                            setAvisoMaquina(m.name + ' não pode receber: ' + motivo + '.')
-                            return
-                          }
-                          setAvisoMaquina('')
-                          setTerminalEscolhido(m.id)
-                        }}
+                        onClick={() => setTerminalEscolhido(m.id)}
                         className={
                           'flex items-center gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition ' +
                           (ativo
                             ? 'border-violet-600 bg-violet-600 text-white'
                             : disponivel
                               ? 'border-emerald-300 bg-white hover:border-violet-500'
-                              : 'cursor-help border-slate-200 bg-slate-100 text-slate-400')
+                              : 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400')
                         }
                       >
                         <span
                           className={
-                            'inline-block h-2 w-2 shrink-0 rounded-full ' +
+                            'h-2 w-2 shrink-0 rounded-full ' +
                             (ativo ? 'bg-white' : disponivel ? 'bg-emerald-500' : 'bg-slate-300')
                           }
                         />
-                        <span className="leading-tight">
+                        <span>
                           <span className="block font-medium">{m.name}</span>
                           <span className={ativo ? 'text-violet-100' : 'text-slate-500'}>
                             {disponivel ? 'pronta para cobrar' : motivo}
@@ -772,26 +1779,19 @@ export default function OrderList() {
                 </div>
               )}
 
-              {avisoMaquina && (
-                <p className="rounded bg-amber-100 p-2 text-[11px] text-amber-900">
-                  {avisoMaquina}
-                </p>
-              )}
-
-              {maquininhas.length > 0 && !terminalEscolhido && (
-                <p
-                  className={
-                    ehCartaoVenda ? 'text-[11px] text-amber-700' : 'text-[11px] text-slate-500'
-                  }
-                >
-                  {ehCartaoVenda
-                    ? 'Escolha em qual maquininha o cartão vai passar.'
-                    : 'Só é usada quando a forma de pagamento for cartão.'}
-                </p>
-              )}
+              {maquininhas.length > 0 &&
+                !terminalEscolhido &&
+                (ehCartaoVenda ? (
+                  <p className="text-[11px] text-amber-700">
+                    Escolha em qual maquininha o cartão vai passar.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Só é usada quando a forma de pagamento for cartão.
+                  </p>
+                ))}
             </div>
 
-            {/* ITENS: só conferência */}
             {carregandoItensFaturar ? (
               <p className="text-sm text-slate-500">Carregando os itens...</p>
             ) : faturarItens.length === 0 ? (
@@ -830,79 +1830,205 @@ export default function OrderList() {
               </div>
             )}
 
-            <div className="rounded-lg border border-slate-300 bg-white p-3">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-slate-600">Total da venda</span>
-                <span className="text-lg font-semibold">{formatCurrency(totalFaturar)}</span>
+            {/* Total, taxa e o que cai na conta. A conferência da taxa por item
+                é no financeiro, na conciliação — não aqui no balcão. */}
+            {pagamentoVenda.method && (
+              <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 space-y-1">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-600">Total da venda</span>
+                  <span className="font-semibold">{formatCurrency(resumoPagamento().bruto)}</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-600">
+                    Taxa {rotuloForma(pagamentoVenda.method, pagamentoVenda.installments)}
+                  </span>
+                  <span className="text-rose-700">− {formatCurrency(resumoPagamento().taxa)}</span>
+                </div>
+                <div className="flex items-center justify-between border-t border-slate-200 pt-2">
+                  <span className="text-sm font-medium text-slate-700">Cai na conta</span>
+                  <span className="text-lg font-bold text-emerald-700">
+                    {formatCurrency(resumoPagamento().liquido)}
+                  </span>
+                </div>
               </div>
+            )}
+
+            {pagamentoVenda.method === 'boleto' && (
+              <div className="space-y-2">
+                <Label className="text-sm">Vencimento do boleto</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[7, 10, 14, 28].map((d) => {
+                    const ativo = boletoPrazos.length === 1 && boletoPrazos[0] === d
+                    return (
+                      <Button
+                        key={d}
+                        type="button"
+                        size="sm"
+                        variant={ativo ? 'default' : 'outline'}
+                        className="text-xs h-7"
+                        onClick={() => setBoletoPrazos([d])}
+                      >
+                        {d} dias
+                      </Button>
+                    )
+                  })}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={boletoPrazos.length === 2 ? 'default' : 'outline'}
+                    className="text-xs h-7"
+                    onClick={() => setBoletoPrazos([14, 28])}
+                  >
+                    2x — 14 e 28 dias
+                  </Button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {boletoPrazos.length === 2
+                    ? 'Sai em 2 boletos: um vence em 14 dias e o outro em 28, cada um com metade do valor.'
+                    : 'Sai 1 boleto vencendo em ' + boletoPrazos[0] + ' dias.'}
+                </p>
+              </div>
+            )}
+            {faturarItens.some((x) => x.method) && (
+              <div className="rounded-lg border border-sky-200 bg-sky-50/60 p-3 space-y-1.5">
+                <p className="text-xs uppercase text-sky-700 font-semibold">
+                  Quanto de cada item em cada forma
+                </p>
+                <table className="w-full text-xs">
+                  <tbody>
+                    {Object.entries(resumoPagamento().porModalidade).map(([k, v]) => (
+                      <tr key={k}>
+                        <td className="py-0.5 font-medium">{v.rotulo}</td>
+                        <td className="text-right py-0.5 text-slate-500">
+                          {v.itens.join(', ').slice(0, 34)}
+                        </td>
+                        <td className="text-right py-0.5">{formatCurrency(v.valor)}</td>
+                        <td className="text-right py-0.5 text-rose-600">
+                          {v.taxa > 0 ? '-' + formatCurrency(v.taxa) : '—'}
+                        </td>
+                        <td className="text-right py-0.5 font-semibold">
+                          {formatCurrency(v.liquido)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="flex justify-between border-t border-sky-200 pt-1.5 text-sm">
+                  <span className="text-slate-600">
+                    Total {formatCurrency(resumoPagamento().bruto)} · taxa{' '}
+                    {formatCurrency(resumoPagamento().taxa)}
+                  </span>
+                  <span className="font-bold text-sky-900">
+                    Cai na conta {formatCurrency(resumoPagamento().liquido)}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label className="text-sm font-semibold">Documento</Label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'romaneio' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('romaneio')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5"
+                >
+                  <span className="font-semibold">Romaneio</span>
+                  <span className="text-[10px] opacity-70">sem nota</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'nfse' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('nfse')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5"
+                >
+                  <span className="font-semibold">NFS-e</span>
+                  <span className="text-[10px] opacity-70">só serviço</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'nfe' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('nfe')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5"
+                >
+                  <span className="font-semibold">NF-e</span>
+                  <span className="text-[10px] opacity-70">só produto</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'nfse_nfe' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('nfse_nfe')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5 border-emerald-400"
+                >
+                  <span className="font-semibold">NFS-e + NF-e</span>
+                  <span className="text-[10px] opacity-70">as duas</span>
+                </Button>
+              </div>
+              <p className="text-xs text-slate-500">
+                {faturarFiscal === 'romaneio'
+                  ? 'Romaneio: baixa o estoque e gera o título, mas não emite nota. Não se combina com nota.'
+                  : faturarFiscal === 'nfse_nfe'
+                    ? 'As duas notas: NFS-e para os serviços e NF-e para as peças.'
+                    : 'A nota fica pendente até os dados fiscais existirem. Estoque e título são gerados agora.'}
+              </p>
             </div>
 
+            {faturarItens.some((x) => x.method === 'pix') && (
+              <label className="flex items-start gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={enviarPixAoFaturar}
+                  onChange={(e) => setEnviarPixAoFaturar(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>Enviar o código Pix no WhatsApp do cliente ao faturar</span>
+              </label>
+            )}
+
+            {faturarErro && (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                {faturarErro}
+              </div>
+            )}
+
             {faltaEstoque && faltaEstoque.length > 0 && (
-              <div className="rounded border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800">
-                <p className="mb-1 font-medium">Sem estoque para faturar:</p>
-                <ul className="list-inside list-disc">
-                  {faltaEstoque.map((f: any, i: number) => (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                <p className="font-semibold mb-1">Falta estoque para faturar:</p>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {faltaEstoque.map((f, i) => (
                     <li key={i}>
-                      {f.sku} — pedido {f.qtd_pedida}, disponível {f.qtd_disponivel}
+                      {f.sku ? <strong>{f.sku}</strong> : null} {f.nome}: precisa {f.pedido}, tem{' '}
+                      {f.disponivel}
                     </li>
                   ))}
                 </ul>
               </div>
             )}
-
-            {faturarErro && (
-              <div className="rounded border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800">
-                {faturarErro}
-              </div>
-            )}
           </div>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setFaturarModal(false)} disabled={faturando}>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setFaturarModal(false)}
+              disabled={faturando}
+            >
               Cancelar
             </Button>
-            <Button onClick={() => void handleFaturar()} disabled={faturando}>
-              {faturando ? 'Faturando...' : 'Faturar'}
+            <Button
+              type="button"
+              onClick={confirmarFaturar}
+              disabled={
+                faturando || faturarItens.length === 0 || faturarItens.some((x) => !x.method)
+              }
+              className="bg-emerald-600 hover:bg-emerald-700"
+            >
+              {faturando ? 'Faturando...' : 'OK, faturar'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* CANCELAR */}
-      <AlertDialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cancelar a OS {orderToCancel?.code}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              A ordem fica como cancelada. O histórico é mantido.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Voltar</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void cancelar()}>Cancelar a OS</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* MAQUININHA */}
-      <MaquininhaDialog
-        open={maquininhaModal}
-        onClose={() => setMaquininhaModal(false)}
-        orderId={cobrancaMaquininha?.orderId || ''}
-        orderCode={cobrancaMaquininha?.orderCode || ''}
-        amount={
-          cobrancaMaquininha
-            ? cobrancaMaquininha.amount
-            : Number((selectedOrder as any)?.total || 0)
-        }
-        method={cobrancaMaquininha?.method}
-        installments={cobrancaMaquininha?.installments}
-        preselectedTerminal={cobrancaMaquininha?.terminal}
-        onPago={() => {
-          setCobrancaMaquininha(null)
-          void loadData()
-        }}
-      />
     </div>
   )
 }
