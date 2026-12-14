@@ -177,9 +177,10 @@ routerAdd(
       })
     }
 
+    // resp.json já vem decodificado; resp.body é bytes e JSON.parse nele falha calado.
     let dados = null
     try {
-      dados = JSON.parse(String(resp.body || '{}'))
+      dados = resp.json ? resp.json : JSON.parse(String(resp.body || '{}'))
     } catch (_) {
       dados = null
     }
@@ -568,7 +569,7 @@ routerAdd(
 
     let dados = null
     try {
-      dados = JSON.parse(String(resp.body || '{}'))
+      dados = resp.json ? resp.json : JSON.parse(String(resp.body || '{}'))
     } catch (_) {
       dados = null
     }
@@ -715,7 +716,7 @@ routerAdd(
 
     let dados = null
     try {
-      dados = JSON.parse(String(resp.body || '{}'))
+      dados = resp.json ? resp.json : JSON.parse(String(resp.body || '{}'))
     } catch (_) {
       dados = null
     }
@@ -931,7 +932,7 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
         timeout: 30,
       })
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
-        dados = JSON.parse(String(resp.body || '{}'))
+        dados = resp.json ? resp.json : null
         if (dados && dados.status) statusFinal = String(dados.status)
       }
     } catch (_) {}
