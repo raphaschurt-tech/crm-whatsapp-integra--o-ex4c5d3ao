@@ -221,11 +221,11 @@ export default function OrderList() {
       setFaturarItens(
         itens.map((i: any) => ({
           item_id: i.id,
-          tipo: i.tipo || 'produto',
+          tipo: i.item_type || 'produto',
           sku: i.sku || '',
-          nome: i.nome || i.description || '',
-          qty: Number(i.qty || i.quantity || 0),
-          unit_price: Number(i.unit_price || i.price || 0),
+          nome: i.name || '',
+          qty: Number(i.quantity_ordered || 0),
+          unit_price: Number(i.unit_price || 0),
         })),
       )
       const cid = (order as any).customer_id
@@ -345,10 +345,10 @@ export default function OrderList() {
       String(o.code || '')
         .toLowerCase()
         .includes(t) ||
-      String(o.customer_name || '')
+      String(o.client_name || '')
         .toLowerCase()
         .includes(t) ||
-      String(o.plate || '')
+      String(o.vehicle_plate || '')
         .toLowerCase()
         .includes(t)
     )
@@ -395,9 +395,7 @@ export default function OrderList() {
       )
     }
     return (
-      <Badge className="bg-slate-100 text-slate-700 border-slate-300 font-semibold">
-        Orçamento
-      </Badge>
+      <Badge className="bg-slate-100 text-slate-700 border-slate-300 font-semibold">Aberto</Badge>
     )
   }
 
@@ -440,7 +438,7 @@ export default function OrderList() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="todos">Todas</SelectItem>
-                <SelectItem value="orcamento">Orçamento</SelectItem>
+                <SelectItem value="aberto">Aberto</SelectItem>
                 <SelectItem value="em_andamento">Em andamento</SelectItem>
                 <SelectItem value="pronto">Pronto</SelectItem>
                 <SelectItem value="faturado">Faturado</SelectItem>
@@ -458,7 +456,7 @@ export default function OrderList() {
               <SelectContent>
                 <SelectItem value="todos">Todos</SelectItem>
                 <SelectItem value="pago">Pago</SelectItem>
-                <SelectItem value="em_aberto">Em aberto</SelectItem>
+                <SelectItem value="pendente">Em aberto</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -502,8 +500,10 @@ export default function OrderList() {
                 filtrados.map((order: any) => (
                   <TableRow key={order.id}>
                     <TableCell className="p-3.5 font-mono text-xs">{order.code}</TableCell>
-                    <TableCell className="p-3.5">{order.customer_name}</TableCell>
-                    <TableCell className="p-3.5 font-mono text-xs">{order.plate || '—'}</TableCell>
+                    <TableCell className="p-3.5">{order.client_name}</TableCell>
+                    <TableCell className="p-3.5 font-mono text-xs">
+                      {order.vehicle_plate || '—'}
+                    </TableCell>
                     <TableCell className="p-3.5">
                       {formatCurrency(Number(order.total || 0))}
                     </TableCell>
@@ -551,7 +551,7 @@ export default function OrderList() {
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>OS {selectedOrder?.code}</DialogTitle>
-            <DialogDescription>{selectedOrder?.customer_name}</DialogDescription>
+            <DialogDescription>{selectedOrder?.client_name}</DialogDescription>
           </DialogHeader>
           <div className="space-y-2 text-sm">
             {orderItems.length === 0 ? (
@@ -559,9 +559,9 @@ export default function OrderList() {
             ) : (
               orderItems.map((i: any) => (
                 <div key={i.id} className="flex justify-between border-b py-1">
-                  <span>{i.nome || i.description}</span>
+                  <span>{i.name}</span>
                   <span className="font-medium">
-                    {i.qty} × {formatCurrency(Number(i.unit_price || 0))}
+                    {i.quantity_ordered} × {formatCurrency(Number(i.unit_price || 0))}
                   </span>
                 </div>
               ))
@@ -575,7 +575,7 @@ export default function OrderList() {
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Faturar OS {faturarOrder?.code}</DialogTitle>
-            <DialogDescription>{faturarOrder?.customer_name}</DialogDescription>
+            <DialogDescription>{faturarOrder?.client_name}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3">
