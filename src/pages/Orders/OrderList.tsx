@@ -57,12 +57,10 @@ import {
 } from '@/components/ui/alert-dialog'
 import { useToast } from '@/hooks/use-toast'
 import { formatCurrency, formatDate } from '@/lib/whatsapp'
-import { OrderStatusBadge } from '@/components/Orders/OrderStatusBadge'
+import { Order, OrderItem, OrderCommercialStatus, OrderFinancialStatus } from '@/types/crm'
 import { MaquininhaDialog } from '@/components/Orders/MaquininhaDialog'
 
-type OrderStatus = 'orcamento' | 'aprovado' | 'em_producao' | 'pronto' | 'entregue' | 'cancelado'
 type FiscalDoc = 'romaneio' | 'nfse' | 'nfe' | 'nfse_nfe'
-type FormaPag = 'pix' | 'dinheiro' | 'debito' | 'credito' | 'credito_parcelado' | 'boleto'
 
 interface FaturarItem {
   item_id: string
@@ -74,58 +72,44 @@ interface FaturarItem {
 }
 
 interface PagamentoVenda {
-  method: FormaPag | ''
+  method: string
   installments: number
 }
-
-// REGRA DO RAPHAEL (14/12): uma forma de pagamento por venda. Os itens embaixo são
-// só conferência — o rateio é feito internamente, item a item, com a mesma forma.
-const FORMAS_PAG: { id: FormaPag; label: string; parcelas: number }[] = [
-  { id: 'pix', label: 'Pix', parcelas: 1 },
-  { id: 'dinheiro', label: 'Dinheiro', parcelas: 1 },
-  { id: 'debito', label: 'Débito', parcelas: 1 },
-  { id: 'credito', label: 'Crédito 1x', parcelas: 1 },
-  { id: 'credito_parcelado', label: 'Crédito 2x', parcelas: 2 },
-  { id: 'boleto', label: 'Boleto', parcelas: 1 },
-]
 
 export default function OrderList() {
   const navigate = useNavigate()
   const { user } = useAuth()
   const { toast } = useToast()
-  const [orders, setOrders] = useState<any[]>([])
+
+  const [orders, setOrders] = useState<Order[]>([])
+  const [orderItems, setOrderItems] = useState<OrderItem[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
-  const [statusFilter, setStatusFilter] = useState<string>('todos')
-  const [selectedOrder, setSelectedOrder] = useState<any>(null)
-  const [orderItems, setOrderItems] = useState<any[]>([])
+  const [commercialFilter, setCommercialFilter] = useState<string>('todos')
+  const [financialFilter, setFinancialFilter] = useState<string>('todos')
+  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false)
-  const [orderToCancel, setOrderToCancel] = useState<any>(null)
+  const [orderToCancel, setOrderToCancel] = useState<Order | null>(null)
+
   const [faturarModal, setFaturarModal] = useState(false)
-  const [faturarOrder, setFaturarOrder] = useState<any>(null)
+  const [faturarOrder, setFaturarOrder] = useState<Order | null>(null)
   const [faturarItens, setFaturarItens] = useState<FaturarItem[]>([])
   const [faturarFiscal, setFaturarFiscal] = useState<FiscalDoc>('romaneio')
-  const [enviarPixAoFaturar, setEnviarPixAoFaturar] = useState(true)
   const [carregandoItensFaturar, setCarregandoItensFaturar] = useState(false)
   const [faturando, setFaturando] = useState(false)
   const [faturarErro, setFaturarErro] = useState<string | null>(null)
   const [clienteAceitaBoleto, setClienteAceitaBoleto] = useState<boolean | null>(null)
   const [boletoPrazos, setBoletoPrazos] = useState<number[]>([10, 20, 30])
   const [faltaEstoque, setFaltaEstoque] = useState<any[] | null>(null)
+
+  // REGRA DO RAPHAEL (14/12): UMA forma de pagamento por venda; os itens seguem ela.
   const [pagamentoVenda, setPagamentoVenda] = useState<PagamentoVenda>({
     method: '',
     installments: 1,
   })
 
-  const [pixGerado, setPixGerado] = useState<any>(null)
-  const [pixDialog, setPixDialog] = useState(false)
-  const [pixMsg, setPixMsg] = useState('')
-  const [pixGerando, setPixGerando] = useState(false)
-
-  // REGRA 14/12: depois de faturar no cartão, a cobrança vai para a maquininha
-  // sozinha. Guarda o que a máquina precisa cobrar — só a parte do cartão.
   const [cobrancaMaquininha, setCobrancaMaquininha] = useState<{
     orderId: string
     orderCode: string
@@ -150,14 +134,13 @@ export default function OrderList() {
   const [mpConfigurado, setMpConfigurado] = useState<boolean | null>(null)
   const [carregandoMaquininhas, setCarregandoMaquininhas] = useState(false)
 
-  // Cartão é a única forma que passa pela máquina; Pix e dinheiro não.
   const ehCartaoVenda =
     pagamentoVenda.method === 'debito' ||
     pagamentoVenda.method === 'credito' ||
     pagamentoVenda.method === 'credito_parcelado'
 
-  // Carrega as maquininhas para escolher na hora de faturar (pedido dele 14/12:
-  // "tinha que ter o campo pra selecionar qual máquina vai ser").
+  // Carrega as maquininhas ao abrir o faturar (pedido dele 14/12: "tinha que ter
+  // o campo pra selecionar qual máquina vai ser").
   const carregarMaquininhas = async () => {
     setCarregandoMaquininhas(true)
     try {
@@ -189,7 +172,7 @@ export default function OrderList() {
     setLoadError(null)
     try {
       const data = await getOrders()
-      setOrders(data)
+      setOrders(data as Order[])
     } catch (e: any) {
       setLoadError(e?.message || 'Não consegui carregar as ordens.')
     } finally {
@@ -202,7 +185,7 @@ export default function OrderList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const abrirDetalhes = async (order: any) => {
+  const abrirDetalhes = async (order: Order) => {
     setSelectedOrder(order)
     setDetailsOpen(true)
     try {
@@ -213,11 +196,10 @@ export default function OrderList() {
     }
   }
 
-  const abrirFaturar = async (order: any) => {
+  const abrirFaturar = async (order: Order) => {
     setFaturarOrder(order)
     setFaturarErro(null)
     setFaltaEstoque(null)
-    setEnviarPixAoFaturar(true)
     setFaturarItens([])
     setPagamentoVenda({ method: '', installments: 1 })
     setTerminalEscolhido('')
@@ -258,11 +240,11 @@ export default function OrderList() {
     }
   }
 
-  const aplicarEmTodos = (method: FormaPag, installments: number) => {
+  const aplicarEmTodos = (method: string, installments: number) => {
     setPagamentoVenda({ method, installments })
   }
 
-  const confirmarFaturar = async () => {
+  const handleFaturar = async () => {
     if (!faturarOrder) return
     setFaturarErro(null)
 
@@ -278,8 +260,7 @@ export default function OrderList() {
       setFaturarErro('Escolha a maquininha que vai receber o cartão.')
       return
     }
-    const temBoleto = pagamentoVenda.method === 'boleto'
-    if (temBoleto && !clienteAceitaBoleto) {
+    if (pagamentoVenda.method === 'boleto' && !clienteAceitaBoleto) {
       setFaturarErro(
         'Este cliente não está liberado para boleto. Libere no cadastro do cliente ou fature de outra forma.',
       )
@@ -319,7 +300,7 @@ export default function OrderList() {
       if (ehCartaoVenda) {
         setCobrancaMaquininha({
           orderId: faturarOrder.id,
-          orderCode: (faturarOrder as any).code || '',
+          orderCode: String((faturarOrder as any).code || ''),
           amount: total,
           method: pagamentoVenda.method,
           installments: pagamentoVenda.installments,
@@ -333,28 +314,6 @@ export default function OrderList() {
       setFaturarErro(e?.message || 'Não consegui faturar.')
     } finally {
       setFaturando(false)
-    }
-  }
-
-  const abrirPix = async (order: any) => {
-    setPixGerado(null)
-    setPixMsg('')
-    setPixGerando(true)
-    setPixDialog(true)
-    try {
-      const r = await pb.send('/backend/v1/pix/cobrar', {
-        method: 'POST',
-        body: {
-          order_id: order.id,
-          amount: Number((order as any).total || 0),
-          send_whatsapp: enviarPixAoFaturar,
-        },
-      })
-      setPixGerado(r)
-    } catch (e: any) {
-      setPixMsg(e?.message || 'Não consegui gerar o Pix.')
-    } finally {
-      setPixGerando(false)
     }
   }
 
@@ -374,9 +333,10 @@ export default function OrderList() {
     }
   }
 
-  const filtrados = orders.filter((o) => {
-    const okStatus = statusFilter === 'todos' || o.status === statusFilter
-    if (!okStatus) return false
+  const filtrados = orders.filter((o: any) => {
+    const okCom = commercialFilter === 'todos' || o.commercial_status === commercialFilter
+    const okFin = financialFilter === 'todos' || o.financial_status === financialFilter
+    if (!okCom || !okFin) return false
     const t = searchTerm.trim().toLowerCase()
     if (!t) return true
     return (
@@ -391,6 +351,53 @@ export default function OrderList() {
         .includes(t)
     )
   })
+
+  const getFinancialBadge = (status: OrderFinancialStatus) => {
+    if (status === 'pago') {
+      return (
+        <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 font-semibold">
+          Pago
+        </Badge>
+      )
+    }
+    return (
+      <Badge className="bg-amber-100 text-amber-800 border-amber-300 font-semibold">
+        Em aberto
+      </Badge>
+    )
+  }
+
+  const getCommercialBadge = (status: OrderCommercialStatus) => {
+    if (status === 'cancelado') {
+      return (
+        <Badge className="bg-rose-100 text-rose-800 border-rose-300 font-semibold">Cancelado</Badge>
+      )
+    }
+    if (status === 'faturado' || status === 'entregue') {
+      return (
+        <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 font-semibold">
+          {status === 'entregue' ? 'Entregue' : 'Faturado'}
+        </Badge>
+      )
+    }
+    if (status === 'pronto') {
+      return (
+        <Badge className="bg-blue-100 text-blue-800 border-blue-300 font-semibold">Pronto</Badge>
+      )
+    }
+    if (status === 'em_andamento') {
+      return (
+        <Badge className="bg-violet-100 text-violet-800 border-violet-300 font-semibold">
+          Em andamento
+        </Badge>
+      )
+    }
+    return (
+      <Badge className="bg-slate-100 text-slate-700 border-slate-300 font-semibold">
+        Orçamento
+      </Badge>
+    )
+  }
 
   const totalFaturar = faturarItens.reduce(
     (s, it) => s + Math.round(it.qty * it.unit_price * 100) / 100,
@@ -424,35 +431,37 @@ export default function OrderList() {
             </div>
           </div>
           <div className="w-48">
-            <Label className="text-xs">Situação</Label>
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <Label className="text-xs">Situação comercial</Label>
+            <Select value={commercialFilter} onValueChange={setCommercialFilter}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="todos">Todas</SelectItem>
                 <SelectItem value="orcamento">Orçamento</SelectItem>
-                <SelectItem value="aprovado">Aprovado</SelectItem>
-                <SelectItem value="em_producao">Em produção</SelectItem>
+                <SelectItem value="em_andamento">Em andamento</SelectItem>
                 <SelectItem value="pronto">Pronto</SelectItem>
+                <SelectItem value="faturado">Faturado</SelectItem>
                 <SelectItem value="entregue">Entregue</SelectItem>
                 <SelectItem value="cancelado">Cancelado</SelectItem>
               </SelectContent>
             </Select>
           </div>
+          <div className="w-40">
+            <Label className="text-xs">Financeiro</Label>
+            <Select value={financialFilter} onValueChange={setFinancialFilter}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todos">Todos</SelectItem>
+                <SelectItem value="pago">Pago</SelectItem>
+                <SelectItem value="em_aberto">Em aberto</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </CardContent>
       </Card>
-
-      <Tabs value={statusFilter} onValueChange={setStatusFilter}>
-        <TabsList className="flex-wrap">
-          <TabsTrigger value="todos">Todas</TabsTrigger>
-          <TabsTrigger value="orcamento">Orçamento</TabsTrigger>
-          <TabsTrigger value="aprovado">Aprovado</TabsTrigger>
-          <TabsTrigger value="em_producao">Produção</TabsTrigger>
-          <TabsTrigger value="pronto">Pronto</TabsTrigger>
-          <TabsTrigger value="entregue">Entregue</TabsTrigger>
-        </TabsList>
-      </Tabs>
 
       {loadError && (
         <div className="rounded border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800">
@@ -469,50 +478,56 @@ export default function OrderList() {
                 <TableHead>Cliente</TableHead>
                 <TableHead>Placa</TableHead>
                 <TableHead>Total</TableHead>
-                <TableHead>Situação</TableHead>
+                <TableHead>Comercial</TableHead>
+                <TableHead>Financeiro</TableHead>
                 <TableHead className="text-right">Ações</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="py-8 text-center text-sm text-slate-500">
+                  <TableCell colSpan={7} className="py-8 text-center text-sm text-slate-500">
                     Carregando...
                   </TableCell>
                 </TableRow>
               ) : filtrados.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="py-8 text-center text-sm text-slate-500">
+                  <TableCell colSpan={7} className="py-8 text-center text-sm text-slate-500">
                     Nenhuma OS encontrada.
                   </TableCell>
                 </TableRow>
               ) : (
-                filtrados.map((o) => (
-                  <TableRow key={o.id}>
-                    <TableCell className="font-mono text-xs">{o.code}</TableCell>
-                    <TableCell>{o.customer_name}</TableCell>
-                    <TableCell className="font-mono text-xs">{o.plate || '—'}</TableCell>
-                    <TableCell>{formatCurrency(Number(o.total || 0))}</TableCell>
-                    <TableCell>
-                      <OrderStatusBadge status={o.status as OrderStatus} />
+                filtrados.map((order: any) => (
+                  <TableRow key={order.id}>
+                    <TableCell className="p-3.5 font-mono text-xs">{order.code}</TableCell>
+                    <TableCell className="p-3.5">{order.customer_name}</TableCell>
+                    <TableCell className="p-3.5 font-mono text-xs">{order.plate || '—'}</TableCell>
+                    <TableCell className="p-3.5">
+                      {formatCurrency(Number(order.total || 0))}
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="p-3.5">
+                      {getCommercialBadge(order.commercial_status)}
+                    </TableCell>
+                    <TableCell className="p-3.5">
+                      {getFinancialBadge(order.financial_status)}
+                    </TableCell>
+                    <TableCell className="p-3.5 text-right">
                       <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="outline" onClick={() => abrirDetalhes(o)}>
+                        <Button size="sm" variant="outline" onClick={() => abrirDetalhes(order)}>
                           <Eye className="h-3.5 w-3.5" />
                         </Button>
-                        <Button size="sm" variant="outline" onClick={() => printOrderPdf(o)}>
+                        <Button size="sm" variant="outline" onClick={() => printOrderPdf(order)}>
                           <Printer className="h-3.5 w-3.5" />
                         </Button>
-                        <Button size="sm" onClick={() => void abrirFaturar(o)}>
+                        <Button size="sm" onClick={() => void abrirFaturar(order)}>
                           <FileText className="h-3.5 w-3.5" /> Faturar
                         </Button>
-                        {o.status !== 'cancelado' && (
+                        {order.commercial_status !== 'cancelado' && (
                           <Button
                             size="sm"
                             variant="outline"
                             onClick={() => {
-                              setOrderToCancel(o)
+                              setOrderToCancel(order)
                               setCancelDialogOpen(true)
                             }}
                           >
@@ -540,7 +555,7 @@ export default function OrderList() {
             {orderItems.length === 0 ? (
               <p className="text-slate-500">Sem itens.</p>
             ) : (
-              orderItems.map((i) => (
+              orderItems.map((i: any) => (
                 <div key={i.id} className="flex justify-between border-b py-1">
                   <span>{i.nome || i.description}</span>
                   <span className="font-medium">
@@ -577,29 +592,62 @@ export default function OrderList() {
               </Select>
             </div>
 
-            {/* REGRA 14/12: UMA forma de pagamento por venda. Os itens seguem ela. */}
+            {/* REGRA 14/12: uma forma de pagamento por venda */}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
               <Label className="text-xs uppercase text-slate-500">
                 Forma de pagamento da venda
               </Label>
               <div className="flex flex-wrap gap-1.5">
-                {FORMAS_PAG.map((f) => {
-                  const ativo = pagamentoVenda.method === f.id
-                  const bloqueado = f.id === 'boleto' && clienteAceitaBoleto === false
-                  return (
-                    <Button
-                      key={f.id}
-                      type="button"
-                      size="sm"
-                      variant={ativo ? 'default' : 'outline'}
-                      className="text-xs h-7"
-                      disabled={bloqueado}
-                      onClick={() => aplicarEmTodos(f.id, f.parcelas)}
-                    >
-                      {f.label}
-                    </Button>
-                  )
-                })}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'pix' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('pix', 1)}
+                >
+                  Pix
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'dinheiro' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('dinheiro', 1)}
+                >
+                  Dinheiro
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'debito' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('debito', 1)}
+                >
+                  Débito
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'credito' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito', 1)}
+                >
+                  Crédito 1x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={
+                    pagamentoVenda.method === 'credito_parcelado' &&
+                    pagamentoVenda.installments === 2
+                      ? 'default'
+                      : 'outline'
+                  }
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito_parcelado', 2)}
+                >
+                  2x
+                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -612,7 +660,7 @@ export default function OrderList() {
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito_parcelado', 3)}
                 >
-                  Crédito 3x
+                  3x
                 </Button>
                 <Button
                   type="button"
@@ -626,7 +674,17 @@ export default function OrderList() {
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito_parcelado', 4)}
                 >
-                  Crédito 4x
+                  4x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'boleto' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  disabled={clienteAceitaBoleto === false}
+                  onClick={() => aplicarEmTodos('boleto', 1)}
+                >
+                  Boleto
                 </Button>
               </div>
               {clienteAceitaBoleto === false && (
@@ -636,7 +694,7 @@ export default function OrderList() {
               )}
             </div>
 
-            {/* MAQUININHAS: sempre visíveis, com luz verde na que está pronta. */}
+            {/* MAQUININHAS: sempre visíveis, com luz verde na que está pronta */}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <Label className="text-xs uppercase text-slate-500">Maquininhas</Label>
@@ -718,7 +776,7 @@ export default function OrderList() {
               )}
             </div>
 
-            {/* ITENS: só conferência, sem coluna de pagamento */}
+            {/* ITENS: só conferência */}
             {carregandoItensFaturar ? (
               <p className="text-sm text-slate-500">Carregando os itens...</p>
             ) : faturarItens.length === 0 ? (
@@ -757,7 +815,6 @@ export default function OrderList() {
               </div>
             )}
 
-            {/* QUADRO DO TOTAL */}
             <div className="rounded-lg border border-slate-300 bg-white p-3">
               <div className="flex items-center justify-between text-sm">
                 <span className="text-slate-600">Total da venda</span>
@@ -789,33 +846,10 @@ export default function OrderList() {
             <Button variant="outline" onClick={() => setFaturarModal(false)} disabled={faturando}>
               Cancelar
             </Button>
-            <Button onClick={() => void confirmarFaturar()} disabled={faturando}>
+            <Button onClick={() => void handleFaturar()} disabled={faturando}>
               {faturando ? 'Faturando...' : 'Faturar'}
             </Button>
           </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* PIX */}
-      <Dialog open={pixDialog} onOpenChange={setPixDialog}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Pix</DialogTitle>
-          </DialogHeader>
-          {pixGerando ? (
-            <p className="text-sm text-slate-500">Gerando...</p>
-          ) : pixMsg ? (
-            <p className="text-sm text-rose-700">{pixMsg}</p>
-          ) : (
-            <div className="space-y-2 text-sm">
-              <p className="break-all rounded bg-slate-100 p-2 font-mono text-xs">
-                {pixGerado?.pix_copia_e_cola || '—'}
-              </p>
-              {pixGerado?.qr_code && (
-                <img src={pixGerado.qr_code} alt="QR Code Pix" className="mx-auto h-48 w-48" />
-              )}
-            </div>
-          )}
         </DialogContent>
       </Dialog>
 
