@@ -15,17 +15,17 @@ import {
   mpCancelar,
 } from '@/services/mercadoPago'
 
-// Maquininha do Mercado Pago Point — o desenho que ele ditou em 12/12/2026:
+// Maquininha do Mercado Pago Point.
 //
-//   "eu faço uma, ou um outro funcionário faz outra, e cada um seleciona uma
-//    máquina, disponível. Aí, se eu selecionar uma, ele não consegue selecionar
-//    outra... só ficaria disponível aqui, não tá tendo uso."
+// REGRA DO RAPHAEL (14/12/2026):
+//   "aqui na hora de faturar a OS não tem nenhum campo pra selecionar a máquina.
+//    Tinha que ter o campo pra selecionar qual máquina vai ser."
+//   -> a escolha acontece na TELA DE FATURAR, junto com a forma de pagamento.
+//      Este diálogo recebe a máquina já escolhida e só confirma a cobrança.
+//      Quando vem sem escolha (ex.: abriu pelo botão da OS), ele mesmo lista.
 //
-// Ou seja: lista com as três máquinas, mostrando o que está livre e quem está
-// usando. Quem pega, trava. Quando paga ou cancela, libera.
-//
-// O ponto que dá certo: o valor aparece NA TELA da maquininha. O operador não
-// digita nada. O CRM descobre que pagou pelo webhook e baixa o título.
+// O valor aparece NA TELA da maquininha; o operador não digita nada. O webhook
+// é que confirma o pagamento e o CRM dá baixa no título.
 
 interface Props {
   open: boolean
@@ -35,6 +35,8 @@ interface Props {
   amount: number
   method?: string
   installments?: number
+  /** Máquina escolhida na tela de faturar. Quando vem, já entra selecionada. */
+  preselectedTerminal?: string
   onPago?: () => void
 }
 
@@ -46,6 +48,7 @@ export function MaquininhaDialog({
   amount,
   method,
   installments,
+  preselectedTerminal,
   onPago,
 }: Props) {
   const [terminais, setTerminais] = useState<MpTerminal[]>([])
@@ -56,7 +59,7 @@ export function MaquininhaDialog({
   const [cobranca, setCobranca] = useState<{ rec: string; status: string } | null>(null)
   const [erro, setErro] = useState<string>('')
 
-  const carregar = async () => {
+  const carregar = async (preferido?: string) => {
     setCarregando(true)
     setErro('')
     try {
@@ -64,9 +67,11 @@ export function MaquininhaDialog({
       setConfigurado(st.configurado)
       const lista = await mpTerminais()
       setTerminais(lista)
-      // se só uma está livre, já deixa selecionada — menos clique para ele
       const livres = lista.filter((t) => !t.in_use && t.active && t.operating_mode === 'PDV')
-      if (livres.length === 1) setEscolhido(livres[0].id)
+      const alvo = preferido || preselectedTerminal || ''
+      if (alvo && livres.some((t) => t.id === alvo)) setEscolhido(alvo)
+      else if (livres.length === 1) setEscolhido(livres[0].id)
+      else setEscolhido('')
     } catch (e: any) {
       setErro(e?.message || 'Não consegui carregar as maquininhas.')
     } finally {
@@ -77,9 +82,9 @@ export function MaquininhaDialog({
   useEffect(() => {
     if (open) {
       setCobranca(null)
-      setEscolhido('')
       setErro('')
-      void carregar()
+      setEscolhido(preselectedTerminal || '')
+      void carregar(preselectedTerminal)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
@@ -203,7 +208,7 @@ export function MaquininhaDialog({
 
   if (!open) return null
 
-  const corModo = (m: string) => (m === 'PDV' ? 'bg-green-600' : 'bg-red-600')
+  const selecionada = terminais.find((t) => t.id === escolhido)
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
@@ -249,71 +254,98 @@ export function MaquininhaDialog({
           </div>
         ) : (
           <>
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-medium uppercase text-slate-500">
-                Escolha a máquina
-              </span>
-              <button
-                className="text-xs text-blue-600 hover:underline"
-                onClick={sincronizar}
-                disabled={carregando}
-              >
-                {carregando ? 'Buscando…' : 'Buscar do Mercado Pago'}
-              </button>
-            </div>
-
-            {terminais.length === 0 && !carregando && (
-              <div className="rounded border border-dashed p-4 text-center text-sm text-slate-500">
-                Nenhuma maquininha cadastrada ainda.
-                <br />
-                Clique em <strong>Buscar do Mercado Pago</strong>.
-              </div>
-            )}
-
-            <div className="space-y-2">
-              {terminais.map((t) => {
-                const livre = !t.in_use && t.active
-                const emPdv = t.operating_mode === 'PDV'
-                const podeUsar = livre && emPdv
-                return (
-                  <button
-                    key={t.id}
-                    disabled={!podeUsar || enviando}
-                    onClick={() => cobrar(t)}
-                    className={
-                      'flex w-full items-center justify-between rounded border p-3 text-left ' +
-                      (podeUsar
-                        ? 'hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-slate-800'
-                        : 'cursor-not-allowed opacity-60')
-                    }
+            {/* Já veio escolhida da tela de faturar: mostra qual e vai direto. */}
+            {selecionada ? (
+              <div className="rounded border border-violet-300 bg-violet-50 p-3">
+                <div className="text-xs uppercase text-slate-500">Vai cobrar em</div>
+                <div className="text-base font-semibold">{selecionada.name}</div>
+                <div className="text-xs text-slate-600">
+                  {selecionada.serial || selecionada.terminal_id}
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <Button
+                    className="flex-1"
+                    onClick={() => cobrar(selecionada)}
+                    disabled={enviando}
                   >
-                    <div>
-                      <div className="font-medium">{t.name}</div>
-                      <div className="text-xs text-slate-500">
-                        {t.serial || t.terminal_id}
-                        {t.in_use && t.in_use_by_name ? ' — em uso por ' + t.in_use_by_name : ''}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {!emPdv && (
-                        <Badge variant="destructive" className="text-[10px]">
-                          modo autônomo
-                        </Badge>
-                      )}
-                      <Badge className={livre ? 'bg-green-600' : 'bg-slate-500'}>
-                        {livre ? 'Livre' : 'Em uso'}
-                      </Badge>
-                    </div>
+                    {enviando ? 'Enviando…' : 'Enviar ' + formatCurrency(amount)}
+                  </Button>
+                  <Button variant="outline" onClick={() => setEscolhido('')} disabled={enviando}>
+                    Trocar
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-medium uppercase text-slate-500">
+                    Escolha a máquina
+                  </span>
+                  <button
+                    className="text-xs text-blue-600 hover:underline"
+                    onClick={sincronizar}
+                    disabled={carregando}
+                  >
+                    {carregando ? 'Buscando…' : 'Buscar do Mercado Pago'}
                   </button>
-                )
-              })}
-            </div>
+                </div>
 
-            {terminais.some((t) => t.operating_mode !== 'PDV') && (
-              <p className="mt-3 rounded bg-slate-100 p-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                Máquina em <strong>modo autônomo</strong> ignora a cobrança. No painel do Mercado
-                Pago, coloque em <strong>modo PDV</strong>.
-              </p>
+                {terminais.length === 0 && !carregando && (
+                  <div className="rounded border border-dashed p-4 text-center text-sm text-slate-500">
+                    Nenhuma maquininha cadastrada ainda.
+                    <br />
+                    Clique em <strong>Buscar do Mercado Pago</strong>.
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {terminais.map((t) => {
+                    const livre = !t.in_use && t.active
+                    const emPdv = t.operating_mode === 'PDV'
+                    const podeUsar = livre && emPdv
+                    return (
+                      <button
+                        key={t.id}
+                        disabled={!podeUsar || enviando}
+                        onClick={() => cobrar(t)}
+                        className={
+                          'flex w-full items-center justify-between rounded border p-3 text-left ' +
+                          (podeUsar
+                            ? 'hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-slate-800'
+                            : 'cursor-not-allowed opacity-60')
+                        }
+                      >
+                        <div>
+                          <div className="font-medium">{t.name}</div>
+                          <div className="text-xs text-slate-500">
+                            {t.serial || t.terminal_id}
+                            {t.in_use && t.in_use_by_name
+                              ? ' — em uso por ' + t.in_use_by_name
+                              : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {!emPdv && (
+                            <Badge variant="destructive" className="text-[10px]">
+                              modo autônomo
+                            </Badge>
+                          )}
+                          <Badge className={livre ? 'bg-green-600' : 'bg-slate-500'}>
+                            {livre ? 'Livre' : 'Em uso'}
+                          </Badge>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {terminais.some((t) => t.operating_mode !== 'PDV') && (
+                  <p className="mt-3 rounded bg-slate-100 p-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    Máquina em <strong>modo autônomo</strong> ignora a cobrança. No painel do
+                    Mercado Pago, coloque em <strong>modo PDV</strong>.
+                  </p>
+                )}
+              </>
             )}
           </>
         )}

@@ -19,7 +19,7 @@ import {
   BellRing,
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
-import { MaquininhaDialog } from '@/components/Orders/MaquininhaDialog'
+import { mpStatus, mpTerminais } from '@/services/mercadoPago'
 import { useAuth } from '@/hooks/use-auth'
 import { printOrderPdf } from '@/services/orderPdfService'
 import pb from '@/lib/pocketbase/client'
@@ -158,7 +158,50 @@ export default function OrderList() {
     amount: number
     method: string
     installments: number
+    terminal?: string
   } | null>(null)
+
+  const [mpConfigurado, setMpConfigurado] = useState<boolean | null>(null)
+  const [maquininhas, setMaquininhas] = useState<
+    {
+      id: string
+      name: string
+      in_use: boolean
+      active: boolean
+      operating_mode: string
+      in_use_by_name: string
+    }[]
+  >([])
+  const [terminalEscolhido, setTerminalEscolhido] = useState<string>('')
+  const [mpConfigurado, setMpConfigurado] = useState<boolean | null>(null)
+
+  // Cartão é a única forma que passa pela máquina; Pix e dinheiro não.
+  const ehCartaoVenda =
+    pagamentoVenda.method === 'debito' ||
+    pagamentoVenda.method === 'credito' ||
+    pagamentoVenda.method === 'credito_parcelado'
+
+  const carregarMaquininhas = async () => {
+    try {
+      const st = await mpStatus()
+      setMpConfigurado(Boolean(st.configurado))
+      const lista = await mpTerminais()
+      setMaquininhas(
+        lista.map((m) => ({
+          id: m.id,
+          name: m.name,
+          in_use: m.in_use,
+          active: m.active,
+          operating_mode: m.operating_mode,
+          in_use_by_name: m.in_use_by_name || '',
+        })),
+      )
+      const livres = lista.filter((m) => !m.in_use && m.active && m.operating_mode === 'PDV')
+      if (livres.length === 1) setTerminalEscolhido(livres[0].id)
+    } catch (_) {
+      setMaquininhas([])
+    }
+  }
 
   const loadData = async () => {
     setLoading(true)
@@ -276,6 +319,9 @@ export default function OrderList() {
     setEnviarPixAoFaturar(true)
     setCarregandoItensFaturar(true)
     setFaturarModal(true)
+
+    // já carrega as maquininhas: a escolha acontece junto com a forma de pagamento
+    void carregarMaquininhas()
 
     const fd = (order as any).fiscal_document
     setFaturarFiscal(
@@ -411,6 +457,10 @@ export default function OrderList() {
       setFaturarErro('Escolha a forma de pagamento da venda lá em cima.')
       return
     }
+    if (ehCartaoVenda && !terminalEscolhido) {
+      setFaturarErro('Escolha a maquininha que vai receber o cartão.')
+      return
+    }
     const temBoleto = pagamentoVenda.method === 'boleto'
     if (temBoleto && !clienteAceitaBoleto) {
       setFaturarErro(
@@ -482,6 +532,7 @@ export default function OrderList() {
             amount: totalOs,
             method: metodoVenda,
             installments: parcelasVenda,
+            terminal: terminalEscolhido,
           })
           setMaquininhaModal(true)
         }
@@ -1321,6 +1372,7 @@ export default function OrderList() {
           }
           method={cobrancaMaquininha?.method}
           installments={cobrancaMaquininha?.installments}
+          preselectedTerminal={cobrancaMaquininha?.terminal}
           onPago={() => {
             setCobrancaMaquininha(null)
             void loadData()
@@ -1638,6 +1690,70 @@ export default function OrderList() {
                 </p>
               )}
             </div>
+
+            {ehCartaoVenda && (
+              <div className="rounded-lg border border-violet-300 bg-violet-50 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs uppercase text-slate-500">
+                    Maquininha que vai receber
+                  </Label>
+                  <button
+                    type="button"
+                    className="text-[11px] text-blue-600 hover:underline"
+                    onClick={carregarMaquininhas}
+                  >
+                    Atualizar
+                  </button>
+                </div>
+                {maquininhas.length === 0 ? (
+                  <p className="text-xs text-slate-600">
+                    Nenhuma maquininha encontrada.{' '}
+                    {mpConfigurado === false
+                      ? 'Configure o Access Token do Mercado Pago em Configurações.'
+                      : 'Clique em Atualizar.'}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {maquininhas.map((m) => {
+                      const livre = !m.in_use && m.active
+                      const pdv = m.operating_mode === 'PDV'
+                      const pode = livre && pdv
+                      const ativo = terminalEscolhido === m.id
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          disabled={!pode}
+                          onClick={() => setTerminalEscolhido(m.id)}
+                          className={
+                            'rounded border px-2.5 py-1.5 text-left text-xs transition ' +
+                            (ativo
+                              ? 'border-violet-600 bg-violet-600 text-white'
+                              : pode
+                                ? 'border-slate-300 bg-white hover:border-violet-500'
+                                : 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400')
+                          }
+                        >
+                          <div className="font-medium">{m.name}</div>
+                          <div className={ativo ? 'text-violet-100' : 'text-slate-500'}>
+                            {!pdv
+                              ? 'modo autônomo — não recebe'
+                              : livre
+                                ? 'livre'
+                                : 'em uso' + (m.in_use_by_name ? ' — ' + m.in_use_by_name : '')}
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+                {maquininhas.length > 0 && !terminalEscolhido && (
+                  <p className="text-[11px] text-amber-700">
+                    Escolha a maquininha antes de faturar.
+                  </p>
+                )}
+              </div>
+            )}
 
             {carregandoItensFaturar ? (
               <p className="text-sm text-slate-500">Carregando os itens...</p>
