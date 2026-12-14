@@ -161,7 +161,6 @@ export default function OrderList() {
     terminal?: string
   } | null>(null)
 
-  const [mpConfigurado, setMpConfigurado] = useState<boolean | null>(null)
   const [maquininhas, setMaquininhas] = useState<
     {
       id: string
