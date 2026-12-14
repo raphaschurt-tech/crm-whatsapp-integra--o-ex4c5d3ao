@@ -1650,15 +1650,11 @@ export default function OrderList() {
                     <tr>
                       <th className="p-2 text-left">Item</th>
                       <th className="p-2 text-right">Valor</th>
-                      <th className="p-2 text-left">Pagamento</th>
-                      <th className="p-2 text-right">Cai na conta</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {faturarItens.map((it) => {
                       const valor = Math.round(it.qty * it.unit_price * 100) / 100
-                      const pct = taxaDoMetodo(it.method, it.installments)
-                      const liq = Math.round((valor - (valor * pct) / 100) * 100) / 100
                       return (
                         <tr key={it.item_id} className="align-top">
                           <td className="p-2">
@@ -1673,28 +1669,6 @@ export default function OrderList() {
                           <td className="p-2 text-right font-medium whitespace-nowrap">
                             {formatCurrency(valor)}
                           </td>
-                          <td className="p-2">
-                            <div className="text-xs text-slate-700 font-medium">
-                              {rotuloForma(pagamentoVenda.method, pagamentoVenda.installments) ||
-                                '—'}
-                            </div>
-                            {pct > 0 && (
-                              <p className="text-[11px] text-slate-500 mt-1">
-                                taxa {pct}% = {formatCurrency(Math.round(valor * pct) / 100)}
-                              </p>
-                            )}
-                          </td>
-                          <td className="p-2 text-right whitespace-nowrap">
-                            {pagamentoVenda.method ? (
-                              <span
-                                className={pct > 0 ? 'text-sky-700 font-medium' : 'font-medium'}
-                              >
-                                {formatCurrency(liq)}
-                              </span>
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
                         </tr>
                       )
                     })}
@@ -1703,7 +1677,30 @@ export default function OrderList() {
               </div>
             )}
 
-            {faturarItens.some((x) => x.method === 'boleto') && (
+            {/* Total, taxa e o que cai na conta. A conferência da taxa por item
+                é no financeiro, na conciliação — não aqui no balcão. */}
+            {pagamentoVenda.method && (
+              <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 space-y-1">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-600">Total da venda</span>
+                  <span className="font-semibold">{formatCurrency(resumoPagamento().bruto)}</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-600">
+                    Taxa {rotuloForma(pagamentoVenda.method, pagamentoVenda.installments)}
+                  </span>
+                  <span className="text-rose-700">− {formatCurrency(resumoPagamento().taxa)}</span>
+                </div>
+                <div className="flex items-center justify-between border-t border-slate-200 pt-2">
+                  <span className="text-sm font-medium text-slate-700">Cai na conta</span>
+                  <span className="text-lg font-bold text-emerald-700">
+                    {formatCurrency(resumoPagamento().liquido)}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {pagamentoVenda.method === 'boleto' && (
               <div className="space-y-2">
                 <Label className="text-sm">Vencimento do boleto</Label>
                 <div className="flex flex-wrap gap-1.5">
