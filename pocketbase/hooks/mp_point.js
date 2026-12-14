@@ -997,7 +997,6 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
     const orderId = rec.getString('order')
     const valor = Number(rec.get('amount') || 0)
     let baixados = 0
-
     try {
       const titulos = $app.findRecordsByFilter(
         'accounts_receivable',

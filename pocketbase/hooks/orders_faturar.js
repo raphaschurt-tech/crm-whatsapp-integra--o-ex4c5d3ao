@@ -55,6 +55,8 @@ routerAdd(
     if (statusAtual === 'cancelado')
       return e.json(400, { success: false, error: 'OS cancelada não pode ser faturada.' })
     if (statusAtual === 'faturado' || statusAtual === 'entregue') {
+      // Faturar PARCIAL de novo numa OS que ficou parcial é permitido: o cliente
+      // levou outra leva de peças. Só bloqueia o que já está fechado.
       return e.json(200, {
         success: true,
         order: order,
@@ -93,7 +95,25 @@ routerAdd(
       return e.json(400, { success: false, error: 'Falha ao ler os itens: ' + String(itErr) })
     }
 
-    // Mapa item -> { method, installments }
+    // FATURAR PARCIAL (pedido 14/12): só entram os itens marcados. O estoque
+    // baixa só deles e a OS continua ABERTA com o que sobrou.
+    const parcialIds = Array.isArray(req.item_ids) ? req.item_ids.map(String) : []
+    const ehParcial = parcialIds.length > 0
+    if (ehParcial) {
+      const filtrados = []
+      for (let i = 0; i < items.length; i++) {
+        if (parcialIds.indexOf(items[i].id) >= 0) filtrados.push(items[i])
+      }
+      if (filtrados.length === 0) {
+        return e.json(400, {
+          success: false,
+          error: 'Nenhum dos itens escolhidos pertence a esta OS.',
+        })
+      }
+      items = filtrados
+    }
+
+    // Map item -> { method, installments }
     const porItem = {}
     for (let i = 0; i < split.length; i++) {
       const s = split[i]
@@ -515,7 +535,32 @@ routerAdd(
           }
         }
 
-        osTx.set('commercial_status', 'faturado')
+        // PARCIAL: a OS não fecha. Fica aberta com o que sobrou, e o que já foi
+        // pago fica registrado nela. Só fecha quando não sobra nada.
+        let fecharOs = true
+        if (ehParcial) {
+          const todosItens = txApp.findRecordsByFilter(
+            'order_items',
+            'order_id = {:oid}',
+            'created',
+            500,
+            0,
+            { oid: orderId },
+          )
+          let restantes = 0
+          for (let i = 0; i < todosItens.length; i++) {
+            const q = Number(todosItens[i].get('quantity_ordered') || 0)
+            const f = Number(todosItens[i].get('quantity_fulfilled') || 0)
+            if (q - f > 0.0001) restantes++
+          }
+          if (restantes > 0) {
+            fecharOs = false
+            osTx.set('commercial_status', 'parcial')
+            osTx.set('partial_billed_at', new Date().toISOString())
+            osTx.set('partial_billed_count', Number(osTx.get('partial_billed_count') || 0) + 1)
+          }
+        }
+        if (fecharOs) osTx.set('commercial_status', 'faturado')
         if (principal) osTx.set('payment_method', principal)
         if (Number(req.installments || 0) > 1) osTx.set('installments', Number(req.installments))
         if (fiscalFinal) {
