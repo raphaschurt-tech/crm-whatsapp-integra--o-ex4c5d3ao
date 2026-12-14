@@ -133,6 +133,7 @@ export default function OrderList() {
   const [terminalEscolhido, setTerminalEscolhido] = useState<string>('')
   const [mpConfigurado, setMpConfigurado] = useState<boolean | null>(null)
   const [carregandoMaquininhas, setCarregandoMaquininhas] = useState(false)
+  const [avisoMaquina, setAvisoMaquina] = useState<string>('')
 
   const ehCartaoVenda =
     pagamentoVenda.method === 'debito' ||
@@ -203,6 +204,7 @@ export default function OrderList() {
     setFaturarItens([])
     setPagamentoVenda({ method: '', installments: 1 })
     setTerminalEscolhido('')
+    setAvisoMaquina('')
     setCarregandoItensFaturar(true)
     setFaturarModal(true)
 
@@ -694,7 +696,7 @@ export default function OrderList() {
               )}
             </div>
 
-            {/* MAQUININHAS: sempre visíveis, com luz verde na que está pronta */}
+            {/* MAQUININHAS: sempre visíveis, com luz verde na pronta */}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <Label className="text-xs uppercase text-slate-500">Maquininhas</Label>
@@ -729,20 +731,27 @@ export default function OrderList() {
                         : m.in_use
                           ? 'em uso' + (m.in_use_by_name ? ' por ' + m.in_use_by_name : '')
                           : ''
+
                     return (
                       <button
                         key={m.id}
                         type="button"
-                        disabled={!disponivel}
                         title={disponivel ? 'Pode cobrar nesta máquina' : 'Indisponível: ' + motivo}
-                        onClick={() => setTerminalEscolhido(m.id)}
+                        onClick={() => {
+                          if (!disponivel) {
+                            setAvisoMaquina(m.name + ' não pode receber: ' + motivo + '.')
+                            return
+                          }
+                          setAvisoMaquina('')
+                          setTerminalEscolhido(m.id)
+                        }}
                         className={
                           'flex items-center gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition ' +
                           (ativo
                             ? 'border-violet-600 bg-violet-600 text-white'
                             : disponivel
                               ? 'border-emerald-300 bg-white hover:border-violet-500'
-                              : 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400')
+                              : 'cursor-help border-slate-200 bg-slate-100 text-slate-400')
                         }
                       >
                         <span
@@ -761,6 +770,12 @@ export default function OrderList() {
                     )
                   })}
                 </div>
+              )}
+
+              {avisoMaquina && (
+                <p className="rounded bg-amber-100 p-2 text-[11px] text-amber-900">
+                  {avisoMaquina}
+                </p>
               )}
 
               {maquininhas.length > 0 && !terminalEscolhido && (
