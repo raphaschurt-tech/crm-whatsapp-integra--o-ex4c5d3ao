@@ -116,9 +116,12 @@ export default function OrderList() {
   const [clienteAceitaBoleto, setClienteAceitaBoleto] = useState<boolean | null>(null)
   const [enviarPixAoFaturar, setEnviarPixAoFaturar] = useState(true)
 
-  // PAGAMENTO POR ITEM: cada linha da OS recebe a sua forma de pagamento, porque
-  // a taxa da maquininha muda em cada modalidade e ele precisa saber quanto de
-  // cada peça foi pago em débito, em 1x, em 4x.
+  // FORMA DE PAGAMENTO DA VENDA (regra 14/12): uma só para todos os itens.
+  // A tabela item a item continua, mas só mostra taxa e líquido — não escolhe.
+  const [pagamentoVenda, setPagamentoVenda] = useState<{ method: string; installments: number }>({
+    method: '',
+    installments: 1,
+  })
   const [faturarItens, setFaturarItens] = useState<PagamentoItem[]>([])
   const [carregandoItensFaturar, setCarregandoItensFaturar] = useState(false)
   const [boletoPrazos, setBoletoPrazos] = useState<number[]>([14])
@@ -305,16 +308,27 @@ export default function OrderList() {
     }
   }
 
-  const atualizarItem = (itemId: string, campo: 'method' | 'installments', valor: any) => {
-    setFaturarItens((prev) =>
-      prev.map((x) => (x.item_id === itemId ? { ...x, [campo]: valor } : x)),
-    )
+  // REGRA DO RAPHAEL (14/12/2026, voz):
+  //   "tenho que clicar a forma de pagamento lá em cima e todos os produtos
+  //    seguir a mesma forma de pagamento... item por item é na conferência."
+  // Ou seja: UMA forma de pagamento por venda. A tabela item a item continua na
+  // tela só para mostrar a taxa e quanto cai — não se escolhe mais por linha.
+  // A maquininha não sabe o que é item: uma cobrança, um número de parcelas.
+  const aplicarEmTodos = (method: string, installments = 1) => {
+    setPagamentoVenda({ method, installments })
+    setFaturarItens((prev) => prev.map((x) => ({ ...x, method, installments })))
     setFaturarErro(null)
   }
 
-  // Aplica a mesma forma em todos os itens de uma vez (o caso comum).
-  const aplicarEmTodos = (method: string, installments = 1) => {
-    setFaturarItens((prev) => prev.map((x) => ({ ...x, method, installments })))
+  // Rótulo da forma escolhida para a venda inteira.
+  const rotuloForma = (method: string, installments: number) => {
+    if (method === 'pix') return 'Pix'
+    if (method === 'dinheiro') return 'Dinheiro'
+    if (method === 'debito') return 'Débito'
+    if (method === 'credito') return 'Crédito 1x'
+    if (method === 'credito_parcelado') return 'Crédito ' + installments + 'x'
+    if (method === 'boleto') return 'Boleto'
+    return ''
   }
 
   const taxaDoMetodo = (method: string, installments: number) => {
@@ -338,28 +352,30 @@ export default function OrderList() {
     let bruto = 0
     let liquido = 0
     for (const it of faturarItens) {
-      if (!it.method) continue
+      if (!pagamentoVenda.method) continue
       const valor = Math.round(it.qty * it.unit_price * 100) / 100
-      const pct = taxaDoMetodo(it.method, it.installments)
+      const pct = taxaDoMetodo(pagamentoVenda.method, pagamentoVenda.installments)
       const taxa = Math.round(valor * pct) / 100
       const liq = Math.round((valor - taxa) * 100) / 100
       bruto += valor
       liquido += liq
-      const chave = it.method + (it.installments > 1 ? '_' + it.installments : '')
+      const chave =
+        pagamentoVenda.method +
+        (pagamentoVenda.installments > 1 ? '_' + pagamentoVenda.installments : '')
       const rotulo =
-        it.method === 'debito'
+        pagamentoVenda.method === 'debito'
           ? 'Débito'
-          : it.method === 'credito'
+          : pagamentoVenda.method === 'credito'
             ? 'Crédito 1x'
-            : it.method === 'credito_parcelado'
-              ? 'Crédito ' + it.installments + 'x'
-              : it.method === 'pix'
+            : pagamentoVenda.method === 'credito_parcelado'
+              ? 'Crédito ' + pagamentoVenda.installments + 'x'
+              : pagamentoVenda.method === 'pix'
                 ? 'Pix'
-                : it.method === 'dinheiro'
+                : pagamentoVenda.method === 'dinheiro'
                   ? 'Dinheiro'
-                  : it.method === 'boleto'
+                  : pagamentoVenda.method === 'boleto'
                     ? 'Boleto ' + boletoPrazos.join('/') + 'd'
-                    : it.method
+                    : pagamentoVenda.method
       if (!porModalidade[chave])
         porModalidade[chave] = { rotulo, valor: 0, taxa: 0, liquido: 0, itens: [] }
       porModalidade[chave].valor = Math.round((porModalidade[chave].valor + valor) * 100) / 100
@@ -381,21 +397,11 @@ export default function OrderList() {
       setFaturarErro('Esta OS não tem itens para faturar.')
       return
     }
-    const semPagamento = faturarItens.filter((x) => !x.method)
-    if (semPagamento.length > 0) {
-      setFaturarErro(
-        'Falta escolher a forma de pagamento de ' +
-          semPagamento.length +
-          ' item(ns): ' +
-          semPagamento
-            .map((x) => x.sku || x.nome)
-            .slice(0, 3)
-            .join(', ') +
-          (semPagamento.length > 3 ? '...' : ''),
-      )
+    if (!pagamentoVenda.method) {
+      setFaturarErro('Escolha a forma de pagamento da venda lá em cima.')
       return
     }
-    const temBoleto = faturarItens.some((x) => x.method === 'boleto')
+    const temBoleto = pagamentoVenda.method === 'boleto'
     if (temBoleto && !clienteAceitaBoleto) {
       setFaturarErro(
         'Este cliente não está liberado para boleto. Libere no cadastro do cliente ou fature de outra forma.',
@@ -406,8 +412,8 @@ export default function OrderList() {
     await handleFaturar(faturarOrder, {
       payment_split: faturarItens.map((x) => ({
         item_id: x.item_id,
-        method: x.method,
-        installments: x.installments,
+        method: pagamentoVenda.method,
+        installments: pagamentoVenda.installments,
       })),
       fiscal_document: faturarFiscal,
       boleto_terms: boletoPrazos,
@@ -1505,7 +1511,9 @@ export default function OrderList() {
 
           <div className="space-y-4 py-1">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
-              <Label className="text-xs uppercase text-slate-500">Aplicar em todos os itens</Label>
+              <Label className="text-xs uppercase text-slate-500">
+                Forma de pagamento da venda
+              </Label>
               <div className="flex flex-wrap gap-1.5">
                 <Button
                   type="button"
@@ -1623,56 +1631,9 @@ export default function OrderList() {
                             {formatCurrency(valor)}
                           </td>
                           <td className="p-2">
-                            <div className="flex gap-1 items-center">
-                              <Select
-                                value={it.method || 'nao'}
-                                onValueChange={(v) => {
-                                  const m = v === 'nao' ? '' : v
-                                  atualizarItem(it.item_id, 'method', m)
-                                  atualizarItem(
-                                    it.item_id,
-                                    'installments',
-                                    m === 'credito_parcelado' ? 2 : 1,
-                                  )
-                                }}
-                              >
-                                <SelectTrigger className="h-8 text-xs">
-                                  <SelectValue placeholder="Escolher" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="nao">— escolher —</SelectItem>
-                                  <SelectItem value="pix">Pix</SelectItem>
-                                  <SelectItem value="dinheiro">Dinheiro</SelectItem>
-                                  <SelectItem value="debito">Débito</SelectItem>
-                                  <SelectItem value="credito">Crédito 1x</SelectItem>
-                                  <SelectItem value="credito_parcelado">
-                                    Crédito parcelado
-                                  </SelectItem>
-                                  <SelectItem
-                                    value="boleto"
-                                    disabled={clienteAceitaBoleto === false}
-                                  >
-                                    Boleto
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
-                              {it.method === 'credito_parcelado' && (
-                                <Select
-                                  value={String(it.installments)}
-                                  onValueChange={(v) =>
-                                    atualizarItem(it.item_id, 'installments', Number(v))
-                                  }
-                                >
-                                  <SelectTrigger className="h-8 text-xs w-16">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="2">2x</SelectItem>
-                                    <SelectItem value="3">3x</SelectItem>
-                                    <SelectItem value="4">4x</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                              )}
+                            <div className="text-xs text-slate-700 font-medium">
+                              {rotuloForma(pagamentoVenda.method, pagamentoVenda.installments) ||
+                                '—'}
                             </div>
                             {pct > 0 && (
                               <p className="text-[11px] text-slate-500 mt-1">
@@ -1681,7 +1642,7 @@ export default function OrderList() {
                             )}
                           </td>
                           <td className="p-2 text-right whitespace-nowrap">
-                            {it.method ? (
+                            {pagamentoVenda.method ? (
                               <span
                                 className={pct > 0 ? 'text-sky-700 font-medium' : 'font-medium'}
                               >
