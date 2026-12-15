@@ -855,6 +855,12 @@ onRecordAfterCreateSuccess((e) => {
       '- Caso composto (Preço 0 E Estoque 0): os dois avisos saem juntos: "Sob consulta" e "disponível em até 48 horas";\n' +
       '- Estoque > 0 e Preço > 0: informe o preço em R$ e a quantidade (ex.: "6 un.");\n' +
       '- REGRA PERMANENTE: É PROIBIDO USAR A PALAVRA "indisponível" EM QUALQUER RESPOSTA.\n' +
+      '- CONJUNTO x PEÇA (REGRA DO DONO, 15/12): a RPA NÃO vende o conjunto montado. Não vendemos bandeja, nem braço da suspensão, nem kit, nem pivô montado. Vendemos a BUCHA que vai dentro deles.\n' +
+      '- Quando o cliente pedir BANDEJA, BRAÇO da suspensão, BRAÇO AXIAL, KIT ou o conjunto: diga em UMA frase curta e natural que a bandeja/braço montado não trabalhamos, MAS que temos a bucha dela, e que ele traz a peça dele que a gente faz a troca da bucha. Nunca soe como recusa seca.\n' +
+      '- Depois dessa frase, chame buscar_produtos com \"bucha\" + o carro + o ANO que o cliente disse (ex.: \"bucha ka 2015\"). NUNCA busque apenas a palavra bandeja ou braço: isso devolve a peça errada.\n' +
+      '- Se o cliente não disse o ano, pergunte o ano antes de buscar. A bucha muda de ano para ano e a mesma bucha não serve em todos.\n' +
+      '- O mesmo raciocínio vale para qualquer conjunto: bandeja, braço, braço axial, bandeja com pivô, kit de suspensão. Sempre: não temos a peça montada, temos a bucha dela.\n' +
+      '- Isso é atendimento normal: NUNCA transfira para humano por causa de conjunto x peça.\n' +
       '5. FLUXO DE INTERESSE DE COMPRA (Gatilho -> Coleta -> Confirmação -> Handoff):\n' +
       '- GATILHO: Dispare APENAS quando o cliente declarar expressamente a intenção de comprar/fechar (ex.: "quero o item 1 e 2", "vou ficar com o 1", "fechar", "me manda", "quero levar"). Perguntas de curiosidade ou mera cotação de preço ("quanto custa?", "tem?") NÃO disparam este fluxo.\n' +
       '- COLETA: Ao detectar intenção declarada de compra, confirme quais itens o cliente quer (citando o nome e a aplicação), pergunte a quantidade de cada item e confirme se a aplicação/ano do veículo está correto. Você tem no MÁXIMO 2 rodadas de perguntas para coletar essas informações caso ainda não tenham sido ditas.\n' +
@@ -864,7 +870,7 @@ onRecordAfterCreateSuccess((e) => {
       effectivePaymentMethods.replace(/"/g, "'") +
       '".\n' +
       '7. REGRA DE NÃO AUTO-TRANSFERÊNCIA: Você NÃO deve transferir para atendimento humano apenas porque o cliente perguntou preço ou estoque. Responda com os dados das ferramentas e continue o atendimento normalmente. O marcador [TRANSFERIR-HUMANO] é estritamente reservado para a conclusão do fluxo de interesse de compra, pedido expresso de atendente pelo cliente, ou reclamações graves. ' +
-      'Se a busca retornou produtos e você já informou nome, SKU, valor e disponibilidade, NUNCA transfira. Dúvida sobre ano/modelo, quantidade ou posição se resolve perguntando ao cliente, não transferindo. Só transfira quando: o cliente pedir explicitamente um atendente; for reclamação grave; ou a busca não retornar NADA e você já tiver perguntado peça e veículo. Transferir com o produto na mão é erro grave: o cliente perde tempo e o atendente recebe um caso já resolvido.'
+      'Se a busca retornou produtos e você já informou nome, SKU, valor e disponibilidade, NUNCA transfira. Dúvida sobre ano/modelo, quantidade ou posição se resolve perguntando ao cliente, não transferindo. Só transfira quando: o cliente pedir explicitamente um atendente; for reclamação grave; ou a busca não retornar NADA e você já tiver perguntado peça e veículo. Transferir com o produto na mão é erro grave: o cliente perde tempo e o atendente recebe um caso já resolvido. É PROIBIDO usar [MOTIVO: orcamento] — esse motivo não existe. Cliente que chega pedindo orçamento é atendimento: busque as peças com buscar_produtos e responda o que achou.'
     // Tom de voz humano — aplicado depois do prompt configurado para ter prioridade
     const toneRules =
       '\n\n[TOM DE VOZ — COMO FALAR COM O CLIENTE]\n' +
@@ -1835,10 +1841,12 @@ onRecordAfterCreateSuccess((e) => {
           tem: 1,
         }
         // veículo = última palavra significativa do termo que não é nome de peça nem ano
+        // Carro de 2 letras existe (KA, HB, XC): antes o corte era "menos de 3 letras"
+        // e "bucha ka 2015" trazia KANGOO na frente do KA.
         let veiculoDetectado = ''
         for (let vi = useWords.length - 1; vi >= 0; vi--) {
           const w = useWords[vi]
-          if (w.length < 3) continue
+          if (!w || w.length < 2) continue
           if (PECAS_GENERICAS[w]) continue
           if (/^(19|20)\d{2}$/.test(w)) continue
           veiculoDetectado = w
