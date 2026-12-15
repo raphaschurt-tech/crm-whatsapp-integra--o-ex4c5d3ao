@@ -1443,35 +1443,40 @@ export default function OrderList() {
       </Dialog>
 
       {/* ================= MAQUININHA ================= */}
-      {selectedOrder && (
-        <MaquininhaDialog
-          open={maquininhaModal}
-          onClose={() => {
-            setMaquininhaModal(false)
-            setCobrancaMaquininha(null)
-          }}
-          orderId={cobrancaMaquininha?.orderId || selectedOrder.id}
-          orderCode={cobrancaMaquininha?.orderCode || (selectedOrder as any).code || ''}
-          amount={
-            cobrancaMaquininha
-              ? cobrancaMaquininha.amount
-              : Number((selectedOrder as any).total || 0)
-          }
-          method={cobrancaMaquininha?.method}
-          installments={cobrancaMaquininha?.installments}
-          preselectedTerminal={cobrancaMaquininha?.terminal}
-          onErro={(msg: string) => {
-            // O diálogo avisa aqui quando a cobrança falha, para o motivo ficar
-            // escrito na OS e não sumir quando o diálogo fechar.
-            setErroMaquininha(msg)
-          }}
-          onPago={() => {
-            setErroMaquininha('')
-            setCobrancaMaquininha(null)
-            void loadData()
-          }}
-        />
-      )}
+      {/* NÃO depende de selectedOrder: o botão "Cobrar na maquininha" também
+          existe dentro do modal de FATURAR, que abre direto da lista SEM passar
+          pelos Detalhes — aí selectedOrder é null e o diálogo não renderizava.
+          Era por isso que o clique "não acontecia nada" (Rafael, 15/12). */}
+      <MaquininhaDialog
+        open={maquininhaModal}
+        onClose={() => {
+          setMaquininhaModal(false)
+          setCobrancaMaquininha(null)
+        }}
+        orderId={cobrancaMaquininha?.orderId || selectedOrder?.id || faturarOrder?.id || ''}
+        orderCode={
+          cobrancaMaquininha?.orderCode ||
+          String((selectedOrder as any)?.code || (faturarOrder as any)?.code || '')
+        }
+        amount={
+          cobrancaMaquininha
+            ? cobrancaMaquininha.amount
+            : Number((selectedOrder as any)?.total || (faturarOrder as any)?.total || 0)
+        }
+        method={cobrancaMaquininha?.method}
+        installments={cobrancaMaquininha?.installments}
+        preselectedTerminal={cobrancaMaquininha?.terminal}
+        onErro={(msg: string) => {
+          // O diálogo avisa aqui quando a cobrança falha, para o motivo ficar
+          // escrito na OS e não sumir quando o diálogo fechar.
+          setErroMaquininha(msg)
+        }}
+        onPago={() => {
+          setErroMaquininha('')
+          setCobrancaMaquininha(null)
+          void loadData()
+        }}
+      />
 
       {/* ================= PIX ================= */}
       <Dialog open={pixModal} onOpenChange={setPixModal}>
