@@ -792,6 +792,14 @@ onRecordAfterCreateSuccess((e) => {
       isFirstAiReplyInConversation = true
     }
     let greetingInstruction = ''
+    // ENDEREÇO NA SAUDAÇÃO (decisão do dono, 15/12):
+    // "o endereço fica dentro da saudação" — para TODO cliente, não só o novo.
+    // Motivo (caso William, Ford Ka): o lead veio de anúncio, a IA respondeu sem
+    // dizer onde a loja fica, ele descobriu no fim e desistiu por ser longe.
+    // Dizer logo cedo deixa ele decidir se vale a pena vir.
+    // É a primeira resposta desta conversa (última mensagem há mais de 12h).
+    // O telefone da loja NÃO vai: o cliente já está falando no WhatsApp da loja.
+    const ENDERECO_LOJA = 'Rua Diniper, 159 — Vila Ipojuca, Lapa'
     if (identifiedCustomerName) {
       greetingInstruction =
         '\n\n[IDENTIFICAÇÃO DO CLIENTE]\n' +
@@ -799,13 +807,17 @@ onRecordAfterCreateSuccess((e) => {
         identifiedCustomerName +
         '".\n' +
         (isFirstAiReplyInConversation
-          ? 'Esta é a sua primeira resposta nesta conversa. Cumprimente pelo primeiro nome, de forma natural e curta (ex.: "Oi, ' +
+          ? 'Esta é a sua primeira resposta nesta conversa. Cumprimente pelo primeiro nome e diga onde a loja fica, emendando tudo na MESMA frase e direto no que ele pediu (ex.: "Oi, ' +
             identifiedCustomerName +
-            '! Tudo bem?") e emende direto no que ele pediu, na MESMA mensagem. Não escreva o nome da empresa e NÃO se apresente como "assistente virtual".'
-          : 'Trate o cliente pelo primeiro nome de vez em quando, com naturalidade — não em toda mensagem.')
+            '! Tudo bem? Estamos na ' +
+            ENDERECO_LOJA +
+            '. Como posso ajudar?"). O endereço vai DENTRO da saudação, curto assim — não faça um bloco de apresentação separado. Não escreva o nome da empresa e NÃO se apresente como "assistente virtual".'
+          : 'Trate o cliente pelo primeiro nome de vez em quando, com naturalidade — não em toda mensagem. Não repita o endereço.')
     } else {
       greetingInstruction = isFirstAiReplyInConversation
-        ? '\n\nEsta é a sua primeira resposta nesta conversa. Cumprimente de forma natural e curta (ex.: "Oi! Tudo bem?") e emende direto no que o cliente pediu, na MESMA mensagem. Não escreva o nome da empresa e NÃO se apresente como "assistente virtual".'
+        ? '\n\nEsta é a sua primeira resposta nesta conversa. Cumprimente de forma natural e curta, diga onde a loja fica e emende direto no que o cliente pediu, tudo na MESMA frase (ex.: "Oi! Tudo bem? Estamos na ' +
+          ENDERECO_LOJA +
+          '. Como posso ajudar?"). O endereço vai DENTRO da saudação, curto assim — não faça um bloco de apresentação separado. Não escreva o nome da empresa e NÃO se apresente como "assistente virtual".'
         : ''
     }
     const firstReplyInstruction = greetingInstruction
