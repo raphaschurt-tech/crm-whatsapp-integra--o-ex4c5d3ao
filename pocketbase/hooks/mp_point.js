@@ -880,21 +880,47 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
     if (p.indexOf('v1=') === 0) v1 = p.slice(3)
   }
 
-  const dataId = String((corpo && corpo.data && corpo.data.id) || (corpo && corpo.id) || '')
+  // O Mercado Pago manda o identificador de dois jeitos: no corpo (data.id) e
+  // na própria URL (?data.id=...). A assinatura é calculada sobre ELE, então
+  // conferimos as duas possibilidades antes de recusar — senão um aviso de
+  // pagamento de verdade seria barrado mesmo com o segredo certo.
+  let idQuery = ''
+  try {
+    const q = e.requestInfo().query || {}
+    idQuery = String(q['data.id'] || (q.data && q.data.id) || q.id || '')
+  } catch (_) {}
+
+  const idCorpo = String((corpo && corpo.data && corpo.data.id) || (corpo && corpo.id) || '')
+  const idsPossiveis = []
+  if (idCorpo) idsPossiveis.push(idCorpo)
+  if (idQuery && idQuery !== idCorpo) idsPossiveis.push(idQuery)
+  // último recurso: evento sem identificador, que o MP assina com id vazio
+  idsPossiveis.push('')
 
   if (!ts || !v1) {
     console.log('[MP-WEBHOOK-SEM-ASSINATURA]', JSON.stringify({ requestId: requestId }))
     return e.json(401, { ok: false, error: 'assinatura ausente' })
   }
 
-  // manifesto oficial: id:<data.id>;request-id:<x-request-id>;ts:<ts>;
-  const manifesto = 'id:' + dataId + ';request-id:' + requestId + ';ts:' + ts + ';'
-  const esperado = $security.hs256(manifesto, segredo)
+  let conferiu = false
+  for (let k = 0; k < idsPossiveis.length; k++) {
+    const manifesto = 'id:' + idsPossiveis[k] + ';request-id:' + requestId + ';ts:' + ts + ';'
+    const esperado = $security.hs256(manifesto, segredo)
+    if (String(esperado).toLowerCase() === String(v1).toLowerCase()) {
+      conferiu = true
+      break
+    }
+  }
 
-  if (String(esperado).toLowerCase() !== String(v1).toLowerCase()) {
-    console.log('[MP-WEBHOOK-ASSINATURA-INVALIDA]', JSON.stringify({ requestId: requestId }))
+  if (!conferiu) {
+    console.log(
+      '[MP-WEBHOOK-ASSINATURA-INVALIDA]',
+      JSON.stringify({ requestId: requestId, idCorpo: idCorpo, idQuery: idQuery }),
+    )
     return e.json(401, { ok: false, error: 'assinatura inválida' })
   }
+
+  const dataId = idCorpo || idQuery
 
   const tipo = String((corpo && corpo.type) || (corpo && corpo.topic) || '')
   const acao = String((corpo && corpo.action) || '')
