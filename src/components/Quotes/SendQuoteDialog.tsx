@@ -109,6 +109,8 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
     fallbackWaMe?: boolean
     paymentLinkMissing?: boolean
   } | null>(null)
+  // Confirmacao fixa do envio: para onde foi e a que horas saiu.
+  const [enviadoInfo, setEnviadoInfo] = useState<{ phone: string; hora: string } | null>(null)
 
   // Verificar se o molde de link de pagamento está configurado em Settings
   React.useEffect(() => {
@@ -192,6 +194,7 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
 
     setSending(true)
     setSendResultInfo(null)
+    setEnviadoInfo(null)
 
     try {
       // 1. Checar se o molde de link de pagamento está preenchido nas Configurações
@@ -254,6 +257,17 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
           viaZapi = true
           docSent = Boolean(sendRes.docSent)
           docError = sendRes.docError || null
+          // Carimbo visivel na tela: para ONDE foi e a que horas.
+          try {
+            setEnviadoInfo({
+              phone: cleanPhoneNumber(targetPhone),
+              hora: new Date().toLocaleTimeString('pt-BR', {
+                hour: '2-digit',
+                minute: '2-digit',
+                timeZone: 'America/Sao_Paulo',
+              }),
+            })
+          } catch (_) {}
         } else {
           // Z-API não configurada ou erro: abre fallback wa.me
           fallbackWaMe = true
@@ -551,6 +565,18 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
             </Button>
           </div>
         </DialogFooter>
+
+        {/* CONFIRMACAO DO ENVIO — fixa no rodape, sempre visivel.
+            Antes este aviso ficava acima da caixa de texto, fora da area
+            visivel: o envio saia e a tela parecia nao ter feito nada. */}
+        {enviadoInfo && (
+          <div className="px-4 py-2 bg-emerald-600 text-white flex items-center gap-2 text-xs font-semibold">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>
+              Enviado para {enviadoInfo.phone} as {enviadoInfo.hora}
+            </span>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   )

@@ -574,7 +574,12 @@ export default function QuoteForm() {
             collectionId: 'quote_items',
             collectionName: 'quote_items',
             quote: savedQuote.id,
+            // CORRECAO 15/12: o servico ia sem tipo e sem descricao, entao o
+            // dialogo mostrava o item como "Item" e o PDF nao achava o texto.
+            item_type: it.item_type,
             product: it.product,
+            service: it.service,
+            service_description: it.service_description,
             quantity: it.quantity,
             unit_price: it.unit_price,
             total: it.total,
