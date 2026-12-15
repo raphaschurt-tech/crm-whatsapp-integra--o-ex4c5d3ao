@@ -205,6 +205,8 @@ export default function OrderList() {
       )
       const livres = lista.filter((m) => !m.in_use && m.active && m.operating_mode === 'PDV')
       if (livres.length === 1) setTerminalEscolhido(livres[0].id)
+      // Se há UMA máquina em PDV livre, já deixa escolhida: a cobrança fica a
+      // um clique. Com várias, ele escolhe na hora.
     } catch (_) {
       setMaquininhas([])
     } finally {
@@ -371,7 +373,22 @@ export default function OrderList() {
       setClienteAceitaBoleto(false)
     }
 
-    // Uma linha por item, cada uma com a sua forma de pagamento.
+    // Uma linha por item. A forma de pagamento já está escolhida LÁ EM CIMA
+    // (uma por venda, regra 14/12); cada linha só carrega a mesma forma, para
+    // o botão Faturar não nascer travado. Antes as linhas nascim com method ''
+    // e o botão exigia forma item a item — ele tinha de clicar de novo em
+    // Débito para liberar (isso já foi reportado pelo Rafael em 15/12).
+    const metodoInicial = (order as any).payment_method
+    const metodoValido =
+      metodoInicial === 'debito' ||
+      metodoInicial === 'credito' ||
+      metodoInicial === 'credito_parcelado' ||
+      metodoInicial === 'pix' ||
+      metodoInicial === 'dinheiro' ||
+      metodoInicial === 'boleto'
+        ? String(metodoInicial)
+        : ''
+    const parcelasIniciais = Number((order as any).installments || 1) || 1
     try {
       const its = await getOrderItems(order.id)
       setFaturarItens(
@@ -382,8 +399,8 @@ export default function OrderList() {
           tipo: it.item_type || 'produto',
           qty: Number(it.quantity_ordered || 0),
           unit_price: Number(it.unit_price || 0),
-          method: '',
-          installments: 1,
+          method: metodoValido,
+          installments: parcelasIniciais,
         })),
       )
     } catch {
@@ -2089,12 +2106,36 @@ export default function OrderList() {
             >
               Cancelar
             </Button>
+            {/* COBRAR NA MAQUININHA direto do FATURAR (pedido dele 15/12):
+                "não tem nenhum botão de comunicação com a maquininha". Quando a
+                venda é no cartão, ele pode mandar a cobrança daqui mesmo, sem
+                fechar e abrir a OS de novo. */}
+            {ehCartaoVenda && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setCobrancaMaquininha({
+                    orderId: faturarOrder?.id || '',
+                    orderCode: String((faturarOrder as any)?.code || ''),
+                    amount: resumoPagamento().bruto || Number((faturarOrder as any)?.total || 0),
+                    method: pagamentoVenda.method,
+                    installments: pagamentoVenda.installments,
+                    terminal: terminalEscolhido,
+                  })
+                  setErroMaquininha('')
+                  setMaquininhaModal(true)
+                }}
+                className="text-xs text-violet-700 border-violet-300"
+                title="Manda o valor para a maquininha agora"
+              >
+                <CreditCard className="h-3.5 w-3.5 mr-1" /> Cobrar na maquininha
+              </Button>
+            )}
             <Button
               type="button"
               onClick={confirmarFaturar}
-              disabled={
-                faturando || faturarItens.length === 0 || faturarItens.some((x) => !x.method)
-              }
+              disabled={faturando || faturarItens.length === 0 || !pagamentoVenda.method}
               className="bg-emerald-600 hover:bg-emerald-700"
             >
               {faturando ? 'Faturando...' : 'OK, faturar'}
