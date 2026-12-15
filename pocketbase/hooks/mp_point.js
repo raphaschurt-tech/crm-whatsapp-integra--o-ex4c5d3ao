@@ -526,8 +526,33 @@ routerAdd(
       }
     }
 
+    // Mensagem legível do erro do Mercado Pago (15/12): quando a resposta não é
+    // JSON decodificável, resp.body vem em BYTES e o erro saía como
+    // "123,34,101,114,..." na tela do operador. Aqui monta o texto certo.
+    const mensagemMp = (dados, resp) => {
+      if (dados && dados.error) return String(dados.error)
+      if (dados && dados.message) return String(dados.message)
+      if (dados && dados.errors && dados.errors.length > 0) {
+        const p = dados.errors[0]
+        const det = p.details && p.details.length > 0 ? ' (' + p.details.join('; ') + ')' : ''
+        return String(p.code || 'erro') + ': ' + String(p.message || '') + det
+      }
+      let texto = ''
+      try {
+        texto = resp.body && resp.body.length ? String(resp.body).slice(0, 400) : ''
+      } catch (_) {
+        texto = ''
+      }
+      return texto || 'erro desconhecido'
+    }
+
     // A chave de idempotência evita cobrar duas vezes se a rede cair e a tela
     // reenviar. Uma por tentativa lógica: OS + valor + terminal.
+    // Uma chave por TENTATIVA, não por venda (correção 15/12). Antes era
+    // OS+valor+máquina: a segunda tentativa reusava a chave e o Mercado Pago
+    // respondia 409 "idempotency_key_already_used", travando o operador para
+    // sempre naquela venda. O carimbo de tempo torna cada envio único; a tela
+    // ainda pode mandar a sua própria em reenvio de rede.
     const idem =
       String(req.idempotency_key || '').trim() ||
       'rpa-' +
@@ -535,7 +560,9 @@ routerAdd(
         '-' +
         Math.round(valor * 100) +
         '-' +
-        terminalId.replace(/[^A-Za-z0-9]/g, '')
+        terminalId.replace(/[^A-Za-z0-9]/g, '') +
+        '-' +
+        Date.now()
 
     const corpo = {
       type: 'point',
@@ -593,7 +620,7 @@ routerAdd(
     }
 
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      const msg = (dados && (dados.message || dados.error)) || String(resp.body || '').slice(0, 300)
+      const msg = mensagemMp(dados, resp)
       console.log('[MP-COBRAR-HTTP]', resp.statusCode, String(msg).slice(0, 200))
       liberarTerminal()
       return e.json(502, {
