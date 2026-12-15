@@ -379,15 +379,34 @@ routerAdd(
   //   (b) O PRÓPRIO WEBHOOK do Mercado Pago, para faturar sozinho quando o
   //       pagamento é aprovado (regra do Raphael: não se fatura sem receber).
   // O webhook não tem sessão de usuário, então vem com X-Internal-Key.
-  // Um middleware NÃO chama e.next() (isso é de hook de evento): ele libera
-  // simplesmente retornando, e barra lançando BadRequest. Com `e.next()` aqui
-  // a rota passou a recusar até o usuário logado (visto no teste de 15/12).
+  // Recebe UM middleware só, então a checagem de usuário logado é feita aqui
+  // mesmo (o `$apis.requireAuth()` não cabe como segundo argumento).
   (e) => {
-    if (e.hasSuperuserAuth()) return
-    if (e.auth) return
+    // 1) chave interna (chamada do próprio webhook)
     const chave = String(e.request.header.get('X-Internal-Key') || '').trim()
     const esperada = String($secrets.get('MP_INTERNO_SECRET') || '').trim() || 'rpa-interno-15-12'
-    if (chave && chave === esperada) return
-    throw new UnauthorizedError('Não autorizado.')
+    if (chave && chave === esperada) return e.next()
+    // 2) usuário logado: confere o token na mão. `$apis.requireAuth()` não pode
+    // vir antes deste middleware (só existe um), então validamos aqui.
+    let autenticado = false
+    try {
+      const auth = e.requestInfo().auth
+      if (auth && auth.id) autenticado = true
+    } catch (_) {}
+    if (!autenticado) {
+      try {
+        const cab = String(e.request.header.get('Authorization') || '')
+        const token = cab.indexOf('Bearer ') === 0 ? cab.slice(7) : ''
+        if (token) {
+          const u = $app.findAuthRecordByToken(token, 'users')
+          if (u && u.id) autenticado = true
+        }
+      } catch (_) {
+        autenticado = false
+      }
+    }
+    if (e.hasSuperuserAuth()) autenticado = true
+    if (!autenticado) return e.json(401, { success: false, error: 'Não autorizado.' })
+    return e.next()
   },
 )
