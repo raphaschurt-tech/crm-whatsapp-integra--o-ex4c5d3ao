@@ -48,6 +48,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { toast } from '@/hooks/use-toast'
+import { MaquininhaDialog } from '@/components/Orders/MaquininhaDialog'
 
 type FiscalDoc = 'romaneio' | 'nfse' | 'nfe' | 'nfse_nfe'
 
