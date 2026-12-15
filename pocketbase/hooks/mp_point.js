@@ -992,17 +992,22 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
     } catch (_) {}
   }
 
-  // PAGO: dá baixa no título a receber
+  // PAGO: dá baixa nos títulos a receber daquela OS.
+  // CORREÇÃO 15/12 — antes o filtro exigia payment_method = "cartao" e só
+  // achava um formato; em parcelado há um título por parcela.
+  // Agora baixa todos os pendentes da OS e só fecha quando não sobra nenhum.
   if (statusFinal === 'processed') {
     const orderId = rec.getString('order')
     const valor = Number(rec.get('amount') || 0)
     let baixados = 0
+    let totalBaixado = 0
+    let restantes = 0
     try {
       const titulos = $app.findRecordsByFilter(
         'accounts_receivable',
-        'order = {:oid} && status = "pendente" && payment_method = "cartao"',
+        'order = {:oid} && status = "pendente"',
         'due_date',
-        50,
+        100,
         0,
         { oid: orderId },
       )
@@ -1011,7 +1016,21 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
         t.set('status', 'pago')
         t.set('paid_at', new Date().toISOString())
         $app.save(t)
+        totalBaixado += Number(t.get('amount') || 0)
         baixados++
+      }
+      try {
+        const ainda = $app.findRecordsByFilter(
+          'accounts_receivable',
+          'order = {:oid} && status = "pendente"',
+          'due_date',
+          100,
+          0,
+          { oid: orderId },
+        )
+        restantes = ainda.length
+      } catch (_) {
+        restantes = 0
       }
       if (baixados > 0) {
         try {
@@ -1019,6 +1038,20 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
           rec.set('paid_at', new Date().toISOString())
           $app.save(rec)
         } catch (_) {}
+      }
+      if (restantes === 0 && baixados > 0) {
+        try {
+          const os = $app.findRecordById('orders', orderId)
+          os.set('financial_status', 'pago')
+          $app.save(os)
+        } catch (eOs) {
+          console.log('[MP-WEBHOOK-OS-PAGO-ERR]', String(eOs).slice(0, 140))
+        }
+      } else if (restantes > 0) {
+        console.log(
+          '[MP-WEBHOOK-PARCIAL]',
+          JSON.stringify({ os: orderId, baixados: baixados, restantes: restantes }),
+        )
       }
     } catch (eBaixa) {
       console.log('[MP-WEBHOOK-BAIXA-ERR]', String(eBaixa).slice(0, 160))

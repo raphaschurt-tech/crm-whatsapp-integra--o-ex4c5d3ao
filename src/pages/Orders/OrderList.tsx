@@ -17,6 +17,7 @@ import {
   Copy,
   Send,
   BellRing,
+  AlertCircle,
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
 import { mpStatus, mpTerminais } from '@/services/mercadoPago'
@@ -145,6 +146,10 @@ export default function OrderList() {
   // Pix
   const [pixModal, setPixModal] = useState(false)
   const [maquininhaModal, setMaquininhaModal] = useState(false)
+  // ALARME DA MAQUININHA (15/12): "tem que mostrar um alarme, o que aconteceu,
+  // qual o problema que deu, em vez de ficar parado". Guarda o motivo da falha
+  // e mostra escrito na tela da OS, mesmo depois de fechar o diálogo.
+  const [erroMaquininha, setErroMaquininha] = useState<string>('')
   const [pixOrder, setPixOrder] = useState<Order | null>(null)
   const [pixCode, setPixCode] = useState('')
   const [pixMsg, setPixMsg] = useState('')
@@ -320,6 +325,26 @@ export default function OrderList() {
     setFaturarErro(null)
     setFaltaEstoque(null)
     setEnviarPixAoFaturar(true)
+    // FORMA DE PAGAMENTO JÁ ESCOLHIDA (15/12): o cliente escolhe no link de
+    // aprovação e isso fica gravado no pedido (payment_method). Antes a tela
+    // zerava a escolha e ele tinha que escolher de novo. Agora vem marcada.
+    const metodoDoPedido = String((order as any).payment_method || '').trim()
+    const parcelasDoPedido = Number((order as any).installments || 1)
+    if (
+      metodoDoPedido === 'debito' ||
+      metodoDoPedido === 'credito' ||
+      metodoDoPedido === 'credito_parcelado' ||
+      metodoDoPedido === 'pix' ||
+      metodoDoPedido === 'dinheiro' ||
+      metodoDoPedido === 'boleto'
+    ) {
+      setPagamentoVenda({
+        method: metodoDoPedido,
+        installments: parcelasDoPedido > 0 ? parcelasDoPedido : 1,
+      })
+    } else {
+      setPagamentoVenda({ method: '', installments: 1 })
+    }
     setCarregandoItensFaturar(true)
     setFaturarModal(true)
 
@@ -1182,6 +1207,25 @@ export default function OrderList() {
             </div>
           )}
 
+          {/* ALARME DA MAQUININHA: o motivo escrito, para nunca ficar no "cliquei
+              e não aconteceu nada". Fica na tela até ele resolver ou fechar. */}
+          {erroMaquininha && (
+            <div className="mx-4 mb-2 rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900 flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+              <div className="flex-1">
+                <p className="font-bold">A maquininha não recebeu a cobrança</p>
+                <p className="text-xs mt-0.5">{erroMaquininha}</p>
+              </div>
+              <button
+                type="button"
+                className="text-xs text-rose-700 hover:underline shrink-0"
+                onClick={() => setErroMaquininha('')}
+              >
+                Fechar
+              </button>
+            </div>
+          )}
+
           <DialogFooter className="gap-2 flex-wrap">
             {selectedOrder && (
               <Button
@@ -1212,10 +1256,32 @@ export default function OrderList() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => setMaquininhaModal(true)}
+                    title="Manda o valor para a maquininha na hora em que o cliente estiver no balcão"
+                    onClick={() => {
+                      // COBRAR NA MAQUININHA (pedido dele 15/12): a cobrança tem
+                      // que sair no momento em que o cliente está no balcão, não
+                      // junto com o faturar. Aqui ele aciona quando quiser.
+                      // A forma de pagamento vem do que está gravado na OS.
+                      const metodo = String((selectedOrder as any).payment_method || '').trim()
+                      const parcelas = Number((selectedOrder as any).installments || 1)
+                      const ehCartao =
+                        metodo === 'debito' ||
+                        metodo === 'credito' ||
+                        metodo === 'credito_parcelado'
+                      setCobrancaMaquininha({
+                        orderId: selectedOrder.id,
+                        orderCode: String((selectedOrder as any).code || ''),
+                        amount: Number((selectedOrder as any).total || 0),
+                        method: ehCartao ? metodo : '',
+                        installments: parcelas > 0 ? parcelas : 1,
+                        terminal: terminalEscolhido,
+                      })
+                      setErroMaquininha('')
+                      setMaquininhaModal(true)
+                    }}
                     className="text-xs text-violet-700"
                   >
-                    <CreditCard className="h-3.5 w-3.5 mr-1" /> Maquininha
+                    <CreditCard className="h-3.5 w-3.5 mr-1" /> Cobrar na maquininha
                   </Button>
                   <Button
                     type="button"
@@ -1376,7 +1442,13 @@ export default function OrderList() {
           method={cobrancaMaquininha?.method}
           installments={cobrancaMaquininha?.installments}
           preselectedTerminal={cobrancaMaquininha?.terminal}
+          onErro={(msg: string) => {
+            // O diálogo avisa aqui quando a cobrança falha, para o motivo ficar
+            // escrito na OS e não sumir quando o diálogo fechar.
+            setErroMaquininha(msg)
+          }}
           onPago={() => {
+            setErroMaquininha('')
             setCobrancaMaquininha(null)
             void loadData()
           }}

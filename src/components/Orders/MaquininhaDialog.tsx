@@ -17,15 +17,18 @@ import {
 
 // Maquininha do Mercado Pago Point.
 //
-// REGRA DO RAPHAEL (14/12/2026):
-//   "aqui na hora de faturar a OS não tem nenhum campo pra selecionar a máquina.
-//    Tinha que ter o campo pra selecionar qual máquina vai ser."
-//   -> a escolha acontece na TELA DE FATURAR, junto com a forma de pagamento.
-//      Este diálogo recebe a máquina já escolhida e só confirma a cobrança.
-//      Quando vem sem escolha (ex.: abriu pelo botão da OS), ele mesmo lista.
+// REGRA DO RAPHAEL (14/12 e 15/12):
+//   "abre o diálogo com a maquininha no momento em que o cliente estiver no
+//    balcão, não é qualquer momento... a gente teria que ter um botão para
+//    acionar a comunicação com a maquininha."
+//   -> a cobrança é acionada por um botão, quando o cliente está na frente.
+//      O operador NÃO digita nada: o valor aparece na tela da máquina.
 //
-// O valor aparece NA TELA da maquininha; o operador não digita nada. O webhook
-// é que confirma o pagamento e o CRM dá baixa no título.
+//   "não aconteceu nada com a maquininha... esse cinco tem que mostrar um
+//    alarme, o que aconteceu, qual o problema que deu, em vez de ficar parado"
+//   -> toda falha avisa: aqui no diálogo E na tela da OS (via onErro).
+//
+// O webhook do Mercado Pago é quem confirma o pagamento e dá baixa no título.
 
 interface Props {
   open: boolean
@@ -35,8 +38,10 @@ interface Props {
   amount: number
   method?: string
   installments?: number
-  /** Máquina escolhida na tela de faturar. Quando vem, já entra selecionada. */
+  /** Máquina já escolhida na tela de faturar. Quando vem, já entra selecionada. */
   preselectedTerminal?: string
+  /** Chamado quando a cobrança falha, para a tela da OS mostrar o motivo. */
+  onErro?: (mensagem: string) => void
   onPago?: () => void
 }
 
@@ -49,6 +54,7 @@ export function MaquininhaDialog({
   method,
   installments,
   preselectedTerminal,
+  onErro,
   onPago,
 }: Props) {
   const [terminais, setTerminais] = useState<MpTerminal[]>([])
@@ -58,6 +64,21 @@ export function MaquininhaDialog({
   const [enviando, setEnviando] = useState(false)
   const [cobranca, setCobranca] = useState<{ rec: string; status: string } | null>(null)
   const [erro, setErro] = useState<string>('')
+  // A máquina já foi escolhida (na tela de faturar ou é a única em PDV):
+  // então o diálogo abre PRONTO para cobrar, com o botão de enviar à vista.
+  // Antes ele abria no modo "escolha a máquina" e o operador ficava sem botão.
+  const [confirmado, setConfirmado] = useState(false)
+
+  const mostrarErro = (msg: string) => {
+    setErro(msg)
+    // Manda para a tela da OS também: o diálogo pode ser fechado e o motivo
+    // não pode desaparecer com ele.
+    try {
+      onErro?.(msg)
+    } catch (_) {
+      /* aviso é informativo: nunca pode derrubar a cobrança */
+    }
+  }
 
   const carregar = async (preferido?: string) => {
     setCarregando(true)
@@ -69,11 +90,18 @@ export function MaquininhaDialog({
       setTerminais(lista)
       const livres = lista.filter((t) => !t.in_use && t.active && t.operating_mode === 'PDV')
       const alvo = preferido || preselectedTerminal || ''
-      if (alvo && livres.some((t) => t.id === alvo)) setEscolhido(alvo)
-      else if (livres.length === 1) setEscolhido(livres[0].id)
-      else setEscolhido('')
+      if (alvo && livres.some((t) => t.id === alvo)) {
+        setEscolhido(alvo)
+        setConfirmado(true)
+      } else if (livres.length === 1) {
+        setEscolhido(livres[0].id)
+        setConfirmado(true)
+      } else {
+        setEscolhido('')
+        setConfirmado(false)
+      }
     } catch (e: any) {
-      setErro(e?.message || 'Não consegui carregar as maquininhas.')
+      mostrarErro(e?.message || 'Não consegui carregar as maquininhas.')
     } finally {
       setCarregando(false)
     }
@@ -83,6 +111,7 @@ export function MaquininhaDialog({
     if (open) {
       setCobranca(null)
       setErro('')
+      setConfirmado(false)
       setEscolhido(preselectedTerminal || '')
       void carregar(preselectedTerminal)
     }
@@ -90,7 +119,7 @@ export function MaquininhaDialog({
   }, [open])
 
   // Depois de mandar a cobrança, a tela consulta até o cliente passar o cartão.
-  // O webhook é quem dá a baixa; isso aqui é só para o operador ver acontecendo.
+  // O webhook é quem dá a baixa; isso aqui é para o operador ver acontecendo.
   useEffect(() => {
     if (!cobranca) return
     let vivo = true
@@ -102,6 +131,9 @@ export function MaquininhaDialog({
         // ~3 minutos: desiste e libera, senão a máquina fica presa
         clearInterval(timer)
         setCobranca(null)
+        mostrarErro(
+          'A maquininha não respondeu em 3 minutos. A máquina foi liberada — tente de novo.',
+        )
         toast({
           title: 'Sem resposta da maquininha',
           description: 'A máquina foi liberada. Tente de novo se precisar.',
@@ -126,6 +158,11 @@ export function MaquininhaDialog({
         if (r.status === 'canceled' || r.status === 'failed' || r.status === 'expired') {
           clearInterval(timer)
           setCobranca(null)
+          mostrarErro(
+            'A maquininha informou que a cobrança não foi concluída (' +
+              r.status +
+              '). Nada foi cobrado do cliente.',
+          )
           await carregar()
         }
       } catch (_) {
@@ -146,6 +183,7 @@ export function MaquininhaDialog({
       toast({ title: 'Maquininhas', description: r.message })
       await carregar()
     } catch (e: any) {
+      mostrarErro(e?.message || String(e))
       toast({
         title: 'Não consegui buscar as maquininhas',
         description: e?.message || String(e),
@@ -163,7 +201,7 @@ export function MaquininhaDialog({
       // pega a máquina antes de mandar: é isso que impede dois operadores
       const res = await mpReservarTerminal(t.id)
       if (!res.ok) {
-        setErro(res.error || 'Não consegui reservar a maquininha.')
+        mostrarErro(res.error || 'Não consegui reservar a maquininha.')
         await carregar()
         return
       }
@@ -175,7 +213,7 @@ export function MaquininhaDialog({
         installments,
       })
       if (!c.ok) {
-        setErro(c.error || 'A maquininha recusou a cobrança.')
+        mostrarErro(c.error || 'A maquininha recusou a cobrança.')
         await mpLiberarTerminal(t.id)
         await carregar()
         return
@@ -187,7 +225,7 @@ export function MaquininhaDialog({
         description: formatCurrency(amount) + ' — olhe a tela da maquininha.',
       })
     } catch (e: any) {
-      setErro(e?.message || 'Falha ao enviar a cobrança.')
+      mostrarErro(e?.message || 'Falha ao enviar a cobrança.')
     } finally {
       setEnviando(false)
     }
@@ -209,12 +247,20 @@ export function MaquininhaDialog({
   if (!open) return null
 
   const selecionada = terminais.find((t) => t.id === escolhido)
+  const rotuloForma =
+    method === 'debito'
+      ? 'Débito'
+      : method === 'credito'
+        ? 'Crédito 1x'
+        : method === 'credito_parcelado'
+          ? 'Crédito ' + (installments || 1) + 'x'
+          : ''
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="w-full max-w-lg rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900">
         <div className="mb-1 flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Maquininha</h2>
+          <h2 className="text-lg font-semibold">Cobrar na maquininha</h2>
           <button
             className="text-sm text-slate-500 hover:text-slate-800"
             onClick={onClose}
@@ -226,6 +272,9 @@ export function MaquininhaDialog({
 
         <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">
           {orderCode} — <strong>{formatCurrency(amount)}</strong>
+          {rotuloForma ? (
+            <span className="ml-2 text-xs text-slate-500">({rotuloForma})</span>
+          ) : null}
         </p>
 
         {configurado === false && (
@@ -237,7 +286,7 @@ export function MaquininhaDialog({
 
         {erro && (
           <div className="mb-3 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-            {erro}
+            <strong>Não deu para cobrar:</strong> {erro}
           </div>
         )}
 
@@ -254,8 +303,9 @@ export function MaquininhaDialog({
           </div>
         ) : (
           <>
-            {/* Já veio escolhida da tela de faturar: mostra qual e vai direto. */}
-            {selecionada ? (
+            {selecionada && confirmado ? (
+              /* PRONTO PARA COBRAR: a máquina já está escolhida. O botão de
+                 enviar fica à vista, sem precisar escolher de novo. */
               <div className="rounded border border-violet-300 bg-violet-50 p-3">
                 <div className="text-xs uppercase text-slate-500">Vai cobrar em</div>
                 <div className="text-base font-semibold">{selecionada.name}</div>
@@ -270,10 +320,21 @@ export function MaquininhaDialog({
                   >
                     {enviando ? 'Enviando…' : 'Enviar ' + formatCurrency(amount)}
                   </Button>
-                  <Button variant="outline" onClick={() => setEscolhido('')} disabled={enviando}>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setConfirmado(false)
+                      setEscolhido('')
+                    }}
+                    disabled={enviando}
+                  >
                     Trocar
                   </Button>
                 </div>
+                <p className="mt-2 text-[11px] text-slate-600">
+                  Ao enviar, o valor aparece na tela da máquina. O cliente passa o cartão e o CRM
+                  recebe a confirmação sozinho.
+                </p>
               </div>
             ) : (
               <>
@@ -307,7 +368,10 @@ export function MaquininhaDialog({
                       <button
                         key={t.id}
                         disabled={!podeUsar || enviando}
-                        onClick={() => cobrar(t)}
+                        onClick={() => {
+                          setEscolhido(t.id)
+                          setConfirmado(true)
+                        }}
                         className={
                           'flex w-full items-center justify-between rounded border p-3 text-left ' +
                           (podeUsar
