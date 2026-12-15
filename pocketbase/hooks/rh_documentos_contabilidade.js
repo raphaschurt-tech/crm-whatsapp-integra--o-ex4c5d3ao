@@ -118,239 +118,175 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
         // boletos de fornecedor) e enchia a lista de RH com assunto "peças".
         query: 'has:attachment filename:pdf from:genesecontabil.com.br',
         max_results: 25,
-        include_payload: true,
-        verbose: true,
       })
-    } catch (eF) {
-      console.log('[RH-DOC-FETCH-ERR]', String(eF).slice(0, 160))
+    } catch (eBusca) {
+      console.log('[RH-DOC-BUSCA-ERR]', String(eBusca).slice(0, 200))
       return
     }
 
-    let mensagens = []
-    const raw = (res && res.data) || {}
-    if (Array.isArray(raw)) mensagens = raw
-    else if (Array.isArray(raw.messages)) mensagens = raw.messages
-    else if (Array.isArray(raw.emails)) mensagens = raw.emails
-    else if (raw.data && Array.isArray(raw.data.messages)) mensagens = raw.data.messages
+    if (!res || !res.successful) {
+      console.log('[RH-DOC-BUSCA-VAZIA]', JSON.stringify({ ok: Boolean(res && res.successful) }))
+      return
+    }
 
+    const dados = res.data || res.result || {}
+    const mensagens = dados.messages || dados.emails || []
     encontrados = mensagens.length
 
-    for (let i = 0; i < mensagens.length; i++) {
-      const msg = mensagens[i]
-      // O ID real vem em `messageId` (medido no diagnóstico de 30/11, não chutado)
-      const msgId =
-        msg.messageId || msg.id || msg.message_id || (msg.payload && msg.payload.messageId) || ''
+    for (let m = 0; m < mensagens.length; m++) {
+      const msg = mensagens[m]
+      const msgId = String(msg.id || msg.message_id || '')
+      const subject = String(msg.subject || '')
+      const senderEmail = String(msg.from || msg.sender || '')
+      const senderName = String(msg.from_name || msg.sender_name || msg.from || '')
+      const emailDate = String(msg.date || msg.internal_date || '')
+
       if (!msgId) continue
 
-      // já arquivado? o índice único também protege, mas aqui evita trabalho.
-      // REPROCESSAMENTO: qualquer registro existente é refeito, porque os
-      // arquivos gravados até 01/12 estão INVÁLIDOS (HTML de login do Google com
-      // nome .pdf, por causa do link errado). Os bytes ficam no `files`, então a
-      // única forma de consertar é baixar de novo.
+      // já arquivado antes? reprocessa só se estiver sem arquivo
       let existente = null
       try {
-        existente = $app.findFirstRecordByFilter('rh_documentos', 'gmail_message_id = {:m}', {
-          m: msgId,
-        })
+        const achou = $app.findRecordsByFilter(
+          'rh_documentos',
+          'gmail_message_id = {:mid}',
+          '-created',
+          1,
+          0,
+          { mid: msgId },
+        )
+        if (achou && achou.length > 0) existente = achou[0]
       } catch (_) {
         existente = null
       }
+      if (existente && (existente.get('files') || []).length > 0) continue
 
-      // cabeçalhos
-      let senderEmail = ''
-      let senderName = ''
-      let subject = ''
-      let emailDate = ''
-      if (msg.payload && Array.isArray(msg.payload.headers)) {
-        for (let h = 0; h < msg.payload.headers.length; h++) {
-          const nome = (msg.payload.headers[h].name || '').toLowerCase()
-          const val = msg.payload.headers[h].value || ''
-          if (nome === 'from') {
-            const mm = val.match(/<([^>]+)>/)
-            senderEmail = mm ? mm[1].toLowerCase().trim() : val.toLowerCase().trim()
-            senderName = val
-              .replace(/<[^>]+>/, '')
-              .replace(/["']/g, '')
-              .trim()
-          } else if (nome === 'subject') subject = val
-          else if (nome === 'date') emailDate = val
-        }
-      } else {
-        senderEmail = String(msg.sender || msg.from || '').toLowerCase()
-        senderName = String(msg.sender_name || '')
-        subject = String(msg.subject || '')
-        emailDate = String(msg.date || '')
-      }
-
-      // acha os PDFs
-      // ⚠️ MEDIDO: o conector devolve os anexos em `attachmentList` na RAIZ da
-      // mensagem — com as chaves `filename`, `mimeType` e `attachmentId`. Ele NÃO
-      // preenche body.data nesses casos. Ler só o `payload.parts` (como eu fiz na
-      // primeira versão) devolvia zero PDF em 25 de 25 e-mails: o arquivo era
-      // localizado no Gmail mas nunca baixado.
+      // anexos PDF
+      let listaAnexos = msg.attachments || msg.files || []
+      if (!Array.isArray(listaAnexos)) listaAnexos = []
       const anexos = []
 
-      // 1) caminho principal: attachmentList
-      try {
-        const lista = msg.attachmentList || msg.attachments || []
-        for (let a = 0; a < lista.length; a++) {
-          const item = lista[a] || {}
-          const nome = String(item.filename || item.fileName || item.file_name || '')
-          const mime = String(item.mimeType || item.mime_type || '').toLowerCase()
-          const ehPdf = nome.toLowerCase().endsWith('.pdf') || mime.indexOf('pdf') !== -1
-          if (!ehPdf) continue
-          const attId = item.attachmentId || item.attachment_id || item.id || ''
-          if (!attId) continue
-          try {
-            const att = $connectors.executeAsOwner('GMAIL_GET_ATTACHMENT', {
-              message_id: msgId,
-              attachment_id: attId,
-              file_name: nome || 'documento.pdf',
-            })
-            if (att && att.successful && att.data) {
-              let b64 = ''
-              if (typeof att.data === 'string') b64 = att.data
-              else {
-                const f = att.data.file || {}
-                b64 = att.data.data || att.data.content || f.data || ''
-              }
-              if (b64) {
-                const bytes = b64ToBytes(b64)
-                if (bytes && bytes.length > 0) {
-                  anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
-                }
+      for (let a = 0; a < listaAnexos.length; a++) {
+        const item = listaAnexos[a] || {}
+        const nome = String(item.filename || item.name || item.file_name || '')
+        const mime = String(item.mimeType || item.mime_type || item.content_type || '')
+        const ehPdf = /\.pdf$/i.test(nome) || mime.toLowerCase().indexOf('pdf') !== -1
+        if (!ehPdf) continue
+        const attId = item.attachmentId || item.attachment_id || item.id || ''
+        if (!attId) continue
+        try {
+          const att = $connectors.executeAsOwner('GMAIL_GET_ATTACHMENT', {
+            message_id: msgId,
+            attachment_id: attId,
+            file_name: nome || 'documento.pdf',
+          })
+          if (att && att.successful && att.data) {
+            let b64 = ''
+            if (typeof att.data === 'string') b64 = att.data
+            else {
+              const f = att.data.file || {}
+              b64 = att.data.data || att.data.content || f.data || ''
+            }
+            if (b64) {
+              const bytes = b64ToBytes(b64)
+              if (bytes && bytes.length > 0) {
+                anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
               }
             }
-            if (att && att.successful && att.data) {
-              // ⚠️ MEDIDO (diag 30/11): o conector não devolve os bytes no corpo —
-              // devolve `display_url` e um objeto `file` com a URL de download.
-              // Por isso a primeira versão salvava 0 PDF com "sucesso": o arquivo
-              // existia no Gmail e a resposta vinha com link, não com conteúdo.
-              const jaTem = anexos.some((x) => x.nome === (nome || 'documento.pdf'))
-              if (!jaTem) {
-                const dados = att.data || {}
-                const objFile = dados.file || {}
-                // ⚠️ CORRIGIDO 01/12: o link do ARQUIVO é `file.s3url`.
-                // `display_url` é só o endereço da mensagem no Gmail
-                // (mail.google.com/mail/u/0/#all/...) — baixar ele devolve a
-                // página de login do Google. Foi isso que gravou 67 arquivos de
-                // ~945 KB de HTML com nome .pdf, e eu disse que estava
-                // funcionando sem conferir o conteúdo.
-                const urlBaixar = objFile.s3url || ''
-                if (urlBaixar) {
-                  // ⚠️ O DOWNLOAD TEM DE SER NATIVO (corrigido 01/12).
-                  // Baixar com $http.send e remontar os bytes no JavaScript
-                  // DESTRUÍA o arquivo: 45% dos bytes viravam 0xFD e o PDF saía
-                  // com cabeçalho "%PDF-" e conteúdo ilegível — os 67 arquivos
-                  // abriam, mas sem texto nenhum. `$filesystem.fileFromURL` baixa
-                  // dentro do Go: o binário nunca passa pelo JavaScript.
-                  // Provado: 107.891 bytes, texto legível no leitor de PDF.
-                  try {
-                    const arquivoBin = $filesystem.fileFromURL(urlBaixar, 60)
-                    if (arquivoBin && arquivoBin.size > 1000) {
-                      // NOME: o `fileFromURL` batiza o arquivo com a URL inteira
-                      // (o nome salvo virou "6_x_amz_content_sha256_...").
-                      // Aqui o arquivo é reembrulhado com o nome ORIGINAL do
-                      // anexo, que é o que ele vê e entende.
-                      let arquivoComNome = arquivoBin
-                      try {
-                        const bytesBin = arquivoBin.read()
-                        if (bytesBin && bytesBin.length > 1000) {
-                          arquivoComNome = $filesystem.fileFromBytes(
-                            bytesBin,
-                            nome || 'documento.pdf',
-                          )
-                        }
-                      } catch (eNome) {
-                        console.log('[RH-DOC-NOME-ERR]', String(eNome).slice(0, 120))
-                      }
-                      anexos.push({ file: arquivoComNome, nome: nome || 'documento.pdf' })
-                      console.log(
-                        '[RH-DOC-BAIXADO-OK]',
-                        JSON.stringify({
-                          arquivo: nome,
-                          bytes: arquivoBin.size || 0,
-                          caminho: 'fileFromURL',
-                        }),
-                      )
-                    } else {
-                      console.log(
-                        '[RH-DOC-BAIXADO-VAZIO]',
-                        JSON.stringify({
-                          arquivo: nome,
-                          tamanho: arquivoBin ? arquivoBin.size || 0 : 0,
-                        }),
-                      )
-                    }
-                  } catch (eDl) {
-                    console.log('[RH-DOC-DOWNLOAD-ERR]', nome, String(eDl).slice(0, 140))
+          }
+          if (att && att.successful && att.data) {
+            // ⚠️ MEDIDO (diag 30/11): o conector não devolve os bytes no corpo —
+            // devolve `display_url` e um objeto `file` com a URL de download.
+            const jaTem = anexos.some((x) => x.nome === (nome || 'documento.pdf'))
+            if (!jaTem) {
+              const dadosAtt = att.data || {}
+              const objFile = dadosAtt.file || {}
+              // ⚠️ CORRIGIDO 01/12: o link do ARQUIVO é `file.s3url`.
+              // `display_url` é só o endereço da mensagem no Gmail
+              // (mail.google.com/mail/u/0/#all/...) — baixar ele devolve a
+              // página de login do Google. Foi isso que gravou 67 arquivos de
+              // ~945 KB de HTML com nome .pdf, e eu disse que estava
+              // funcionando sem conferir o conteúdo.
+              const urlBaixar = objFile.s3url || ''
+              if (urlBaixar) {
+                // ⚠️ O DOWNLOAD TEM DE SER NATIVO (corrigido 01/12).
+                // Baixar com $http.send e remontar os bytes no JavaScript
+                // DESTRUÍA o arquivo: 45% dos bytes viravam 0xFD e o PDF saía
+                // com cabeçalho "%PDF-" e conteúdo ilegível.
+                try {
+                  const arquivoBin = $filesystem.fileFromURL(urlBaixar, 60)
+                  if (arquivoBin && arquivoBin.size > 1000) {
+                    // ⚠️ SEM rename (corrigido 15/12). Aqui o arquivo era
+                    // reembrulhado com o nome original via `arquivoBin.read()`,
+                    // que NÃO EXISTE no runtime goja: dava
+                    // "TypeError: Object has no member 'read'" em TODO anexo,
+                    // e o arquivo ia para o storage com o nome da URL do S3
+                    // ("6_x_amz_content_sha256_..."), que era o que a tela
+                    // mostrava. O nome bonito já é guardado na lista
+                    // `file_names`, e a tela usa essa lista — o nome do
+                    // storage não importa.
+                    anexos.push({ file: arquivoBin, nome: nome || 'documento.pdf' })
+                    console.log(
+                      '[RH-DOC-BAIXADO-OK]',
+                      JSON.stringify({
+                        arquivo: nome,
+                        bytes: arquivoBin.size || 0,
+                        caminho: 'fileFromURL',
+                      }),
+                    )
+                  } else {
+                    console.log(
+                      '[RH-DOC-BAIXADO-VAZIO]',
+                      JSON.stringify({
+                        arquivo: nome,
+                        tamanho: arquivoBin ? arquivoBin.size || 0 : 0,
+                      }),
+                    )
                   }
+                } catch (eDl) {
+                  console.log('[RH-DOC-DOWNLOAD-ERR]', nome, String(eDl).slice(0, 140))
                 }
               }
-            } else {
-              console.log(
-                '[RH-DOC-ATT-VAZIO]',
-                JSON.stringify({ arquivo: nome, ok: Boolean(att && att.successful) }),
-              )
             }
-          } catch (eAtt) {
-            console.log('[RH-DOC-ATT-ERR]', nome, String(eAtt).slice(0, 140))
+          } else {
+            console.log(
+              '[RH-DOC-ATT-VAZIO]',
+              JSON.stringify({ arquivo: nome, ok: Boolean(att && att.successful) }),
+            )
           }
-        }
-      } catch (eList) {
-        console.log('[RH-DOC-LIST-ERR]', String(eList).slice(0, 140))
-      }
-      function procurar(parts) {
-        if (!Array.isArray(parts)) return
-        for (let p = 0; p < parts.length; p++) {
-          const part = parts[p]
-          if (!part || typeof part !== 'object') continue
-          if (Array.isArray(part.parts)) procurar(part.parts)
-          const nome = String(part.filename || part.file_name || '')
-          const mime = String(part.mimeType || part.mime_type || '').toLowerCase()
-          const ehPdf = nome.toLowerCase().endsWith('.pdf') || mime.indexOf('pdf') !== -1
-          if (!ehPdf) continue
-          const body = part.body || {}
-          if (body.data && typeof body.data === 'string') {
-            const bytes = b64ToBytes(body.data)
-            if (bytes && bytes.length > 0)
-              anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
-          } else if (body.attachmentId || part.attachment_id || part.attachmentId) {
-            const attId = body.attachmentId || part.attachment_id || part.attachmentId
-            try {
-              const att = $connectors.executeAsOwner('GMAIL_GET_ATTACHMENT', {
-                message_id: msgId,
-                attachment_id: attId,
-                file_name: nome || 'documento.pdf',
-              })
-              if (att && att.successful && att.data) {
-                let b64 = ''
-                if (typeof att.data === 'string') b64 = att.data
-                else {
-                  const f = att.data.file || {}
-                  b64 = att.data.data || att.data.content || f.data || ''
-                }
-                if (b64) {
-                  const bytes = b64ToBytes(b64)
-                  if (bytes && bytes.length > 0)
-                    anexos.push({ bytes: bytes, nome: nome || 'documento.pdf' })
-                }
-              }
-            } catch (eA) {
-              console.log('[RH-DOC-ATT-ERR]', String(eA).slice(0, 140))
-            }
-          }
+        } catch (eAtt) {
+          console.log('[RH-DOC-ATT-ERR]', nome, String(eAtt).slice(0, 140))
         }
       }
 
-      if (msg.payload) procurar(msg.payload.parts)
+      // os PDFs que vieram por base64 (sem link de download)
+      try {
+        for (let b = 0; b < anexos.length; b++) {
+          if (anexos[b].file || !anexos[b].bytes) continue
+          try {
+            anexos[b].file = $filesystem.fileFromBytes(
+              anexos[b].bytes,
+              anexos[b].nome || 'documento.pdf',
+            )
+          } catch (eFB) {
+            console.log('[RH-DOC-FROMBYTES-ERR]', String(eFB).slice(0, 140))
+          }
+        }
+      } catch (_) {}
 
-      // PAPEL DO DOCUMENTO (04/12) — a classificação recibo/guia/arquivo era
-      // feita SÓ pela migração 0202, uma vez. E-mail que chega DEPOIS entra
-      // sem papel nenhum, e a tela de RH mostra só `document_role=´recibo´`.
-      // Resultado: a folha de pagamento de 11/2026 chegou em 04/12 e ficou
-      // invisível para ele, mesmo estando arquivada com os PDFs certos.
-      // Aqui a MESMA regra da 0202 roda em todo e-mail novo.
+      // ⭐ classificarPapel — declaração DENTRO do callback (função no topo do
+      // arquivo dá Hook scoping error no JSVM do Skip Cloud).
+      //
+      // POR QUE EXISTE: a classificação de papel (recibo x guia) foi feita SÓ
+      // pela migração 0202, uma vez. E-mail que chega DEPOIS entra sem papel
+      // nenhum, e a tela de RH filtra por `document_role`. Resultado: a folha
+      // de pagamento de 11/2026 chegou em 04/12 e ficou invisível para ele,
+      // mesmo estando arquivada com os PDFs certos.
+      //
+      // ⭐ FÉRIAS (corrigido 15/12): ele disse "não tem recibo de férias no RH".
+      // O PDF do recibo estava arquivado, mas "Recibo de Férias Flavio.pdf" não
+      // casava com nenhuma regra (só "recibo" NO COMEÇO contava, e aqui começa
+      // com "Aviso de..."), então caía em 'arquivo' e ficava fora do filtro de
+      // recibos. Aviso e recibo de férias passam a contar como recibo.
       const classificarPapel = (nomesArquivos) => {
         let temRecibo = false
         let temGuia = false
@@ -368,7 +304,13 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
             n.indexOf('folha de pagamento') !== -1 ||
             n.indexOf('folha_de_pagamento') !== -1 ||
             n.indexOf('folha de adiantamento') !== -1 ||
-            n.indexOf('folha_de_adiantamento') !== -1
+            n.indexOf('folha_de_adiantamento') !== -1 ||
+            n.indexOf('recibo de ferias') !== -1 ||
+            n.indexOf('recibo de férias') !== -1 ||
+            n.indexOf('recibo_de_ferias') !== -1 ||
+            n.indexOf('aviso de ferias') !== -1 ||
+            n.indexOf('aviso de férias') !== -1 ||
+            n.indexOf('aviso_de_ferias') !== -1
           ) {
             temRecibo = true
           } else if (
@@ -450,7 +392,7 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
         console.log(
           '[RH-DOC-ARQUIVADO]',
           JSON.stringify({
-            assunto: String(subject || '').slice(0, 80),
+            assunto: String(subject || '').slice(0, 70),
             tipo: info.kind,
             competencia: info.competencia,
             pdfs: anexos.length,

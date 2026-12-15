@@ -6,13 +6,11 @@ import {
   RefreshCw,
   AlertCircle,
   CalendarDays,
-  ExternalLink,
   FileText,
 } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { toast } from '@/hooks/use-toast'
 
@@ -22,13 +20,8 @@ import { toast } from '@/hooks/use-toast'
 // pagamento e décimo terceiro etc, no e-mail já lançar e imprimir, pode ficar no
 // RH"
 //
-// O QUE FALTAVA: os e-mails da Genese JÁ chegavam no CRM, mas o PDF era jogado
-// fora — o robô tentava ler como DANFE de nota fiscal, não conseguia (é folha de
-// pagamento) e descartava. Agora o arquivo fica guardado aqui, com o PDF anexado.
-//
 // SOBRE "IMPRIMIR AUTOMÁTICO": um site não manda para a impressora sem alguém
 // confirmar — o navegador bloqueia de propósito. Aqui o PDF abre e você confirma.
-// O que dá para automatizar (e está feito) é o arquivamento e a organização.
 
 interface Doc {
   id: string
@@ -42,6 +35,8 @@ interface Doc {
   email_date: string
   status: string
   files: string[]
+  /** JSON com os nomes ORIGINAIS dos anexos ("Recibo de Férias Flavio.pdf"). */
+  file_names?: string
   notes?: string
   created: string
 }
@@ -74,6 +69,37 @@ function urlDoArquivo(doc: Doc, arquivo: string) {
   return `${window.location.origin}/api/files/rh_documentos/${doc.id}/${arquivo}`
 }
 
+// ⚠️ CORRIGIDO 15/12 — o nome do arquivo salvo é a URL do S3
+// ("6_x_amz_content_sha256_unsigned_payload_..._itl7k8i5mm.pdf"). O Rafael abriu
+// a tela e disse "não tem recibo de férias": os recibos ESTAVAM lá, com esse
+// nome ilegível. O `file_names` guarda o nome original de cada anexo, na mesma
+// ordem — aqui ele volta a aparecer.
+function nomesOriginais(doc: Doc): string[] {
+  if (!doc.file_names) return []
+  try {
+    const arr = JSON.parse(doc.file_names)
+    return Array.isArray(arr) ? arr.map((x: any) => String(x || '')) : []
+  } catch {
+    return []
+  }
+}
+
+function nomeDoArquivo(doc: Doc, arquivo: string, idx: number): string {
+  const nomes = nomesOriginais(doc)
+  const doIndice = String(nomes[idx] || '').trim()
+  if (doIndice) return doIndice
+  // sem a lista: tenta achar pelo começo do nome guardado
+  const achado = nomes.find((n) => arquivo.indexOf(n.replace(/\s+/g, '_')) >= 0)
+  if (achado) return achado
+  if (arquivo.indexOf('x_amz_content') >= 0) return 'documento.pdf'
+  return arquivo
+}
+
+// Nome feio que nunca deve aparecer na tela do usuário.
+function ehNomeIlegivel(arquivo: string): boolean {
+  return arquivo.indexOf('x_amz_content') >= 0 || arquivo.length > 45
+}
+
 export default function RHDocumentosPage() {
   const [docs, setDocs] = useState<Doc[]>([])
   const [loading, setLoading] = useState(true)
@@ -103,22 +129,25 @@ export default function RHDocumentosPage() {
     carregar()
   }, [])
 
+  // A busca precisa alcançar o NOME DO ANEXO também: é por "recibo de férias"
+  // que ele procura.
   const filtrados = useMemo(() => {
     return docs.filter((d) => {
       if (filtroTipo && d.kind !== filtroTipo) return false
       if (filtroMes && (d.competencia || '') !== filtroMes) return false
       const q = busca.trim().toLowerCase()
       if (!q) return true
+      const nomes = nomesOriginais(d).join(' ').toLowerCase()
       return (
         (d.title || '').toLowerCase().includes(q) ||
         (d.subject || '').toLowerCase().includes(q) ||
         (d.employee_names || '').toLowerCase().includes(q) ||
-        (d.competencia || '').includes(q)
+        (d.competencia || '').includes(q) ||
+        nomes.includes(q)
       )
     })
   }, [docs, busca, filtroTipo, filtroMes])
 
-  // competências que existem, para o filtro de mês
   const competencias = useMemo(() => {
     const s = new Set<string>()
     docs.forEach((d) => {
@@ -191,7 +220,7 @@ export default function RHDocumentosPage() {
         <div className="flex items-center gap-2 flex-wrap">
           <div className="relative flex-1 min-w-[180px]">
             <Input
-              placeholder="Buscar por assunto, funcionário ou mês..."
+              placeholder="Buscar por assunto, funcionário, anexo ou mês..."
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
               className="h-8 text-sm"
@@ -321,17 +350,26 @@ export default function RHDocumentosPage() {
 
                 {arquivos.length > 1 && (
                   <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
-                    {arquivos.map((a) => (
-                      <button
-                        key={a}
-                        onClick={() => abrirImpressao(d, a)}
-                        className="text-[10px] bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 hover:border-emerald-300 hover:bg-emerald-50 flex items-center gap-1"
-                      >
-                        <FileText className="w-3 h-3 text-slate-400" />
-                        {a.length > 30 ? a.slice(0, 28) + '…' : a}
-                      </button>
-                    ))}
+                    {arquivos.map((a, i) => {
+                      const nome = nomeDoArquivo(d, a, i)
+                      return (
+                        <button
+                          key={a}
+                          onClick={() => abrirImpressao(d, a)}
+                          title={nome}
+                          className="text-[10px] bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 hover:border-emerald-300 hover:bg-emerald-50 flex items-center gap-1"
+                        >
+                          <FileText className="w-3 h-3 text-slate-400" />
+                          {nome.length > 34 ? nome.slice(0, 32) + '…' : nome}
+                        </button>
+                      )
+                    })}
                   </div>
+                )}
+                {arquivos.length === 1 && ehNomeIlegivel(arquivos[0]) && (
+                  <p className="mt-1 text-[10px] text-slate-500">
+                    Arquivo: {nomeDoArquivo(d, arquivos[0], 0)}
+                  </p>
                 )}
               </div>
             )
