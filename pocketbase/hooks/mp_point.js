@@ -848,11 +848,18 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
       segredo = String(lista[0].getString('mp_webhook_secret') || '').trim()
   } catch (_) {}
 
+  // Este runtime entrega os cabeçalhos com UNDERLINE (x_request_id), não com
+  // hífen. Procurar "x-request-id" devolvia vazio e o webhook respondia
+  // "assinatura ausente" sempre — nem a do teste, nem a do Mercado Pago real.
+  // Normalizo os dois jeitos antes de procurar.
   const headers = {}
   try {
     const h = e.requestInfo().headers || {}
     const chaves = Object.keys(h)
-    for (let i = 0; i < chaves.length; i++) headers[chaves[i].toLowerCase()] = h[chaves[i]]
+    for (let i = 0; i < chaves.length; i++) {
+      const nome = String(chaves[i]).toLowerCase().replace(/_/g, '-')
+      headers[nome] = h[chaves[i]]
+    }
   } catch (_) {}
 
   const assinatura = String(headers['x-signature'] || '')
