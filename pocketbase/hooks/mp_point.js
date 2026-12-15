@@ -505,6 +505,27 @@ routerAdd(
     }
     const codigoOs = order.getString('code') || ''
 
+    // LIBERA A MÁQUINA EM QUALQUER FALHA (15/12). A máquina é reservada ANTES de
+    // falar com o Mercado Pago; se a cobrança falhasse no meio, ela ficava
+    // "em uso por Rafael" sem nada na tela — travada até alguém liberar. Uma
+    // declaração só, dentro do callback (função no topo do arquivo = Hook
+    // scoping error).
+    const liberarTerminal = () => {
+      try {
+        const t = $app.findRecordById('mp_terminals', terminal.id)
+        t.set('in_use', false)
+        t.set('in_use_by', '')
+        t.set('in_use_by_name', '')
+        t.set('in_use_since', null)
+        t.set('in_use_order_id', '')
+        t.set('last_status', 'falha_ao_cobrar')
+        $app.save(t)
+        console.log('[MP-COBRAR-LIBEROU]', JSON.stringify({ terminal: t.getString('name') }))
+      } catch (eLib) {
+        console.log('[MP-COBRAR-LIBERAR-ERR]', String(eLib).slice(0, 140))
+      }
+    }
+
     // A chave de idempotência evita cobrar duas vezes se a rede cair e a tela
     // reenviar. Uma por tentativa lógica: OS + valor + terminal.
     const idem =
@@ -518,7 +539,7 @@ routerAdd(
 
     const corpo = {
       type: 'point',
-      external_reference: codigoOs + '|' + orderId,
+      external_reference: codigoOs,
       expiration_time: 'PT15M',
       transactions: {
         payments: [
@@ -535,16 +556,12 @@ routerAdd(
       },
     }
 
-    // Quando a tela já sabe a modalidade, manda junto: débito ou crédito em Nx.
-    const metodo = String(req.method || '').trim()
-    if (metodo === 'debito' || metodo === 'credito' || metodo === 'credito_parcelado') {
-      const parcelas = Math.max(1, Number(req.installments || 1))
-      corpo.transactions.payments[0].payment_method = {
-        id: metodo === 'debito' ? 'debit_card' : 'credit_card',
-        type: metodo === 'debito' ? 'debit_card' : 'credit_card',
-        installments: metodo === 'debito' ? 1 : parcelas,
-      }
-    }
+    // A forma de pagamento NÃO vai no corpo. A API /v1/orders do Point recusa
+    // qualquer payment_method / payment_type / payment_method_id (testado em
+    // 15/12: "additionalProperties 'payment_method' not allowed"). Quem escolhe
+    // débito ou crédito é o cliente NA TELA DA MAQUININHA — o CRM só manda o
+    // valor e qual máquina. O formato registrado aqui é o que o cliente passou,
+    // e é ele que o webhook grava de volta em mp_orders.method.
 
     let resp = null
     try {
@@ -561,6 +578,7 @@ routerAdd(
       })
     } catch (err) {
       console.log('[MP-COBRAR-ERR]', String(err).slice(0, 200))
+      liberarTerminal()
       return e.json(502, {
         ok: false,
         error: 'Não consegui falar com o Mercado Pago: ' + String(err),
@@ -577,6 +595,7 @@ routerAdd(
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       const msg = (dados && (dados.message || dados.error)) || String(resp.body || '').slice(0, 300)
       console.log('[MP-COBRAR-HTTP]', resp.statusCode, String(msg).slice(0, 200))
+      liberarTerminal()
       return e.json(502, {
         ok: false,
         error: 'Mercado Pago recusou a cobrança (' + resp.statusCode + '): ' + msg,
