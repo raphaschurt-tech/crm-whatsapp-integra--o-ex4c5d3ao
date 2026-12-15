@@ -80,10 +80,18 @@ export const mpCobrar = (params: {
   installments?: number
 }) => post<MpCobranca>('/backend/v1/mp/cobrar', params as unknown as Record<string, unknown>)
 
-/** Consulta se já pagou (para a tela que fica esperando). */
-export const mpConsultar = (mp_order_rec: string) =>
+/**
+ * Consulta se já pagou (para a tela que fica esperando).
+ *
+ * Aceita o registro local (`mp_order_rec`) OU o id do Mercado Pago
+ * (`mp_order_id`). Antes só o registro valia: quando a gravação dele falhava, a
+ * tela consultava vazio e recebia 400 a cada 4s por três minutos, mesmo com o
+ * pagamento já feito (visto em 15/12).
+ */
+export const mpConsultar = (mp_order_rec: string, mp_order_id?: string) =>
   post<{ ok: boolean; status: string; pago: boolean; error?: string }>('/backend/v1/mp/consultar', {
     mp_order_rec,
+    mp_order_id: mp_order_id || '',
   })
 
 /** Cancela e libera a máquina. */

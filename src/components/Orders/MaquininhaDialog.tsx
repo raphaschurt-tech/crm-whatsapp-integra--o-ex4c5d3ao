@@ -24,9 +24,15 @@ import {
 //   -> a cobrança é acionada por um botão, quando o cliente está na frente.
 //      O operador NÃO digita nada: o valor aparece na tela da máquina.
 //
-//   "não aconteceu nada com a maquininha... esse cinco tem que mostrar um
-//    alarme, o que aconteceu, qual o problema que deu, em vez de ficar parado"
+//   "não aconteceu nada com a maquininha... tem que mostrar um alarme, o que
+//    aconteceu, qual o problema que deu, em vez de ficar parado"
 //   -> toda falha avisa: aqui no diálogo E na tela da OS (via onErro).
+//
+//   "ela ficou um tempão esperando o cliente na maquininha... já tinha pago"
+//   -> CORRIGIDO 15/12: o acompanhamento consultava com um registro local que
+//      podia vir vazio e falhava a cada 4s por 3 minutos, sem nunca perceber o
+//      pagamento. Agora consulta também pelo id do Mercado Pago e, se a
+//      consulta não for possível, para de insistir e libera.
 //
 // O webhook do Mercado Pago é quem confirma o pagamento e dá baixa no título.
 
@@ -43,6 +49,14 @@ interface Props {
   /** Chamado quando a cobrança falha, para a tela da OS mostrar o motivo. */
   onErro?: (mensagem: string) => void
   onPago?: () => void
+}
+
+type CobrancaAtiva = {
+  /** Registro em mp_orders (pode vir vazio se a gravação falhou). */
+  rec: string
+  /** Id da ordem no Mercado Pago (ORD01M9...). Sempre vem quando a cobrança sai. */
+  mpOrderId: string
+  status: string
 }
 
 export function MaquininhaDialog({
@@ -62,11 +76,10 @@ export function MaquininhaDialog({
   const [configurado, setConfigurado] = useState<boolean | null>(null)
   const [escolhido, setEscolhido] = useState<string>('')
   const [enviando, setEnviando] = useState(false)
-  const [cobranca, setCobranca] = useState<{ rec: string; status: string } | null>(null)
+  const [cobranca, setCobranca] = useState<CobrancaAtiva | null>(null)
   const [erro, setErro] = useState<string>('')
   // A máquina já foi escolhida (na tela de faturar ou é a única em PDV):
   // então o diálogo abre PRONTO para cobrar, com o botão de enviar à vista.
-  // Antes ele abria no modo "escolha a máquina" e o operador ficava sem botão.
   const [confirmado, setConfirmado] = useState(false)
 
   const mostrarErro = (msg: string) => {
@@ -122,8 +135,16 @@ export function MaquininhaDialog({
   // O webhook é quem dá a baixa; isso aqui é para o operador ver acontecendo.
   useEffect(() => {
     if (!cobranca) return
+    // Sem nenhum identificador não há o que consultar: não adianta ficar batendo.
+    if (!cobranca.rec && !cobranca.mpOrderId) {
+      mostrarErro(
+        'A cobrança foi para a máquina mas não consegui acompanhar o resultado aqui. Confira na tela da maquininha.',
+      )
+      return
+    }
     let vivo = true
     let tentativas = 0
+    let falhasSeguidas = 0
     const timer = setInterval(async () => {
       tentativas += 1
       if (!vivo) return
@@ -142,10 +163,25 @@ export function MaquininhaDialog({
         return
       }
       try {
-        const r = await mpConsultar(cobranca.rec)
+        const r = await mpConsultar(cobranca.rec, cobranca.mpOrderId)
         if (!vivo) return
+        if (!r.ok) {
+          // Consulta recusada: não é "ainda não pagou", é "não consigo ver".
+          // Insistir por 3 minutos foi o que travou a tela do Rafael em 15/12.
+          falhasSeguidas += 1
+          if (falhasSeguidas >= 2) {
+            clearInterval(timer)
+            setCobranca(null)
+            mostrarErro(
+              'Não consegui confirmar o resultado da cobrança pelo CRM. Se o cliente pagou, confirme na tela da máquina.',
+            )
+            await carregar()
+          }
+          return
+        }
+        falhasSeguidas = 0
         if (r.status && r.status !== cobranca.status) {
-          setCobranca({ rec: cobranca.rec, status: r.status })
+          setCobranca({ rec: cobranca.rec, mpOrderId: cobranca.mpOrderId, status: r.status })
         }
         if (r.pago) {
           clearInterval(timer)
@@ -155,7 +191,14 @@ export function MaquininhaDialog({
           onPago?.()
           onClose()
         }
-        if (r.status === 'canceled' || r.status === 'failed' || r.status === 'expired') {
+        // estados finais de falha do Mercado Pago
+        if (
+          r.status === 'canceled' ||
+          r.status === 'cancelled' ||
+          r.status === 'failed' ||
+          r.status === 'expired' ||
+          r.status === 'rejected'
+        ) {
           clearInterval(timer)
           setCobranca(null)
           mostrarErro(
@@ -218,7 +261,11 @@ export function MaquininhaDialog({
         await carregar()
         return
       }
-      setCobranca({ rec: c.mp_order_rec || '', status: c.status || 'created' })
+      setCobranca({
+        rec: c.mp_order_rec || '',
+        mpOrderId: c.mp_order_id || '',
+        status: c.status || 'created',
+      })
       await carregar()
       toast({
         title: 'Cobrança enviada',
@@ -234,14 +281,15 @@ export function MaquininhaDialog({
   const cancelar = async () => {
     if (!cobranca) return
     try {
-      const r = await mpCancelar(cobranca.rec)
-      toast({ title: 'Cobrança cancelada', description: r.message })
-      setCobranca(null)
-      await carregar()
+      if (cobranca.rec) {
+        const r = await mpCancelar(cobranca.rec)
+        toast({ title: 'Cobrança cancelada', description: r.message })
+      }
     } catch (_) {
-      setCobranca(null)
-      await carregar()
+      /* segue para liberar a tela */
     }
+    setCobranca(null)
+    await carregar()
   }
 
   if (!open) return null

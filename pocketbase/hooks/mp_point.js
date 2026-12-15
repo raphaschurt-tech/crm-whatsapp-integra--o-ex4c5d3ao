@@ -151,6 +151,10 @@ routerAdd(
     let url = 'https://api.mercadopago.com/terminals/v1/list?limit=50&offset=0'
     if (storeId) url += '&store_id=' + encodeURIComponent(storeId)
 
+    // O que o cliente passou na máquina é registrado aqui para o título a
+    // receber; se a máquina escolher diferente, o webhook corrige.
+    const metodo = String(req.method || '').trim()
+
     let resp = null
     try {
       resp = $http.send({
@@ -936,10 +940,19 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
     idQuery = String(q['data.id'] || (q.data && q.data.id) || q.id || '')
   } catch (_) {}
 
+  // ⭐ REGRA DO MERCADO PAGO (documentação oficial, confirmada 15/12):
+  //   - o identificador usado no manifesto é o `data.id` da URL;
+  //   - "Se o data.id for alfanumérico, deverá ser enviado em MINÚSCULO".
+  // As ordens do Point têm id tipo ORD01M9XVAG... (maiúsculo) e o Mercado Pago
+  // assina em minúsculo — por isso o webhook real dava 401 "assinatura
+  // inválida" mesmo com o segredo certo. Tentamos as duas formas.
   const idCorpo = String((corpo && corpo.data && corpo.data.id) || (corpo && corpo.id) || '')
+  const base = idQuery || idCorpo
   const idsPossiveis = []
-  if (idCorpo) idsPossiveis.push(idCorpo)
-  if (idQuery && idQuery !== idCorpo) idsPossiveis.push(idQuery)
+  if (base) {
+    idsPossiveis.push(base)
+    idsPossiveis.push(base.toLowerCase())
+  }
   // último recurso: evento sem identificador, que o MP assina com id vazio
   idsPossiveis.push('')
 
