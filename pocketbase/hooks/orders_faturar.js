@@ -379,11 +379,15 @@ routerAdd(
   //   (b) O PRÓPRIO WEBHOOK do Mercado Pago, para faturar sozinho quando o
   //       pagamento é aprovado (regra do Raphael: não se fatura sem receber).
   // O webhook não tem sessão de usuário, então vem com X-Internal-Key.
+  // Um middleware NÃO chama e.next() (isso é de hook de evento): ele libera
+  // simplesmente retornando, e barra lançando BadRequest. Com `e.next()` aqui
+  // a rota passou a recusar até o usuário logado (visto no teste de 15/12).
   (e) => {
-    if (e.hasSuperuserAuth()) return e.next()
+    if (e.hasSuperuserAuth()) return
+    if (e.auth) return
     const chave = String(e.request.header.get('X-Internal-Key') || '').trim()
     const esperada = String($secrets.get('MP_INTERNO_SECRET') || '').trim() || 'rpa-interno-15-12'
-    if (chave && chave === esperada) return e.next()
-    return e.json(401, { success: false, error: 'Não autorizado.' })
+    if (chave && chave === esperada) return
+    throw new UnauthorizedError('Não autorizado.')
   },
 )
