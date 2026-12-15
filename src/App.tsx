@@ -41,7 +41,7 @@ import NfeFilaRevisaoPage from './pages/Financial/NfeFilaRevisaoPage'
 import NfeNotasPage from './pages/Financial/NfeNotasPage'
 import NotFound from './pages/NotFound'
 import ErrorBoundary from './components/ErrorBoundary'
-
+import { Toaster } from './components/ui/toaster'
 export function App() {
   return (
     <ErrorBoundary>
@@ -200,6 +200,7 @@ export function App() {
 
               <Route path="*" element={<NotFound />} />
             </Routes>
+            <Toaster />
           </TabsProvider>
         </BrowserRouter>
       </AuthProvider>
