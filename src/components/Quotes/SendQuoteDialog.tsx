@@ -267,7 +267,9 @@ export const SendQuoteDialog: React.FC<SendQuoteDialogProps> = ({
                 timeZone: 'America/Sao_Paulo',
               }),
             })
-          } catch (_) {}
+          } catch (_) {
+            // carimbo e so informativo: se falhar, o envio ja deu certo
+          }
         } else {
           // Z-API não configurada ou erro: abre fallback wa.me
           fallbackWaMe = true
