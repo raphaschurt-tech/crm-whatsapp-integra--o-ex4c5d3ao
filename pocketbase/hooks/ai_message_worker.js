@@ -3128,23 +3128,30 @@ onRecordAfterCreateSuccess((e) => {
       // PERMANENTE: procura no historico se este telefone ja recebeu o aviso.
       let jaRecebeuAviso = false
       try {
+        // O banco NAO responde a filtro que COMBINA phone.phone com status ou
+        // messageId (testado 16/12: zero resultados mesmo existindo o registro).
+        // Por isso a checagem e feita em memoria: pega as mensagens deste
+        // telefone e olha se alguma delas e o aviso de ferias.
         const cleanBusca = String(phone || '').replace(/'/g, "\\'")
-        const anteriores = $app.findRecordsByFilter(
+        const msgsPhone = $app.findRecordsByFilter(
           'webhook_received',
-          "(phone.phone = '" +
-            cleanBusca +
-            "' || chat.phone = '" +
-            cleanBusca +
-            "') && status = 'agent_sent' && messageId ~ 'agent_aviso_'",
+          "phone.phone = '" + cleanBusca + "'",
           '-created',
-          1,
+          60,
           0,
         )
-        if (anteriores && anteriores.length > 0) jaRecebeuAviso = true
+        if (msgsPhone && msgsPhone.length > 0) {
+          for (let im = 0; im < msgsPhone.length; im++) {
+            const mid = String(msgsPhone[im].getString('messageId') || '')
+            if (mid.indexOf('agent_aviso_') === 0) {
+              jaRecebeuAviso = true
+              break
+            }
+          }
+        }
       } catch (eJaRec) {
         console.log('[AVISO-FERIAS-CHECK-ERR]', String(eJaRec).slice(0, 160))
       }
-
       if (jaRecebeuAviso) {
         console.log(
           '[AVISO-FERIAS-JA-ENVIADO]',
