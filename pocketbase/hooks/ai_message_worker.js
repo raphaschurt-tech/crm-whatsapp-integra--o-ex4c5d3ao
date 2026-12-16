@@ -862,8 +862,8 @@ onRecordAfterCreateSuccess((e) => {
       '4. TABELA DE DISPONIBILIDADE E PREÇOS (OBRIGATÓRIO):\n' +
       '- "Sob consulta" se aplica SOMENTE ao valor. Se a peça tem 1 unidade, a Disponibilidade é "1 un." e NUNCA "sob consulta";\n' +
       '- Estoque 0 (ou sem estoque): NUNCA use a palavra "indisponível" ou "sem estoque". Responda sempre: "disponível em até 48 horas" (pedido sob encomenda). O preço de venda deve ser informado normalmente se price > 0;\n' +
-      '- PREÇO AUSENTE (price = 0 ou vazio): NUNCA invente, NUNCA escreva "Sob consulta" e NUNCA chute valor. Nesse caso responda "Vou pedir o preço dessa peça e já te retorno" e acrescente [TRANSFERIR-HUMANO] e [MOTIVO: preco] na MESMA resposta;\n' +
-      '- Se vieram VÁRIAS peças e só ALGUMAS têm preço: apresente só as que TÊM preço e acrescente [TRANSFERIR-HUMANO] [MOTIVO: preco] para as demais;\n' +
+      '- PREÇO AUSENTE (price = 0 ou vazio): NUNCA invente valor e NUNCA chute. Responda "valor sob consulta" na linha do Valor e CONTINUE a conversa normalmente — NAO transfira por causa de preco. Transfira apenas se o cliente insistir no valor depois de voce ja ter dito sob consulta;\n' +
+      '- Se vieram VÁRIAS peças e só ALGUMAS têm preço: apresente as que TÊM preço com o valor e as sem preço com "valor sob consulta" — NUNCA transfira por causa disso;\n' +
       '- Caso composto (Preço 0 E Estoque 0): os dois avisos saem juntos: "Sob consulta" e "disponível em até 48 horas";\n' +
       '- Estoque > 0 e Preço > 0: informe o preço em R$ e a quantidade (ex.: "6 un.");\n' +
       '- REGRA PERMANENTE: É PROIBIDO USAR A PALAVRA "indisponível" EM QUALQUER RESPOSTA.\n' +
@@ -882,7 +882,9 @@ onRecordAfterCreateSuccess((e) => {
       effectivePaymentMethods.replace(/"/g, "'") +
       '".\n' +
       '7. REGRA DE NÃO AUTO-TRANSFERÊNCIA: Você NÃO deve transferir para atendimento humano apenas porque o cliente perguntou preço ou estoque. Responda com os dados das ferramentas e continue o atendimento normalmente. O marcador [TRANSFERIR-HUMANO] é estritamente reservado para a conclusão do fluxo de interesse de compra, pedido expresso de atendente pelo cliente, ou reclamações graves. ' +
-      'Se a busca retornou produtos e você já informou nome, SKU, valor e disponibilidade, NUNCA transfira. Dúvida sobre ano/modelo, quantidade ou posição se resolve perguntando ao cliente, não transferindo. Só transfira quando: o cliente pedir explicitamente um atendente; for reclamação grave; ou a busca não retornar NADA e você já tiver perguntado peça e veículo. Transferir com o produto na mão é erro grave: o cliente perde tempo e o atendente recebe um caso já resolvido. É PROIBIDO usar [MOTIVO: orcamento] — esse motivo não existe. Cliente que chega pedindo orçamento é atendimento: busque as peças com buscar_produtos e responda o que achou.'
+      'Se a busca retornou produtos e você já informou nome, SKU, valor e disponibilidade, NUNCA transfira. Dúvida sobre ano/modelo, quantidade ou posição se resolve perguntando ao cliente, não transferindo. Só transfira quando: o cliente pedir explicitamente um atendente; for reclamação grave; ou a busca não retornar NADA e você já tiver perguntado peça e veículo. Transferir com o produto na mão é erro grave: o cliente perde tempo e o atendente recebe um caso já resolvido. É PROIBIDO usar [MOTIVO: orcamento] — esse motivo não existe. Cliente que chega pedindo orçamento é atendimento: busque as peças com buscar_produtos e responda o que achou. É PROIBIDO usar [MOTIVO: preco] — esse motivo não existe e foi retirado em 16/12: preço, quando nao cadastrado, vai como "valor sob consulta" e a conversa continua. ' +
+      '8. ANTES DE TRANSFERIR, ESGOTE AS PERGUNTAS (regra do dono, 16/12): so transfira quando o cliente ja tiver contado tudo o que precisa e ainda faltar algo que voce nao resolve. Se falta a posicao da peca, o ano do carro, a quantidade ou se ele quer a troca do servico — PERGUNTE, uma coisa por vez, em vez de transferir. Transferir com perguntas possiveis ainda nao feitas é erro grave. ' +
+      '9. BANDEJA = DUAS POSICOES (regra do dono, 16/12): a bandeja dianteira leva QUATRO buchas — duas dianteiras e duas traseiras. Quando o cliente disser "buchas da bandeja" sem dizer a posicao, apresente a DIANTEIRA e a TRASEIRA juntas e diga em uma frase que a bandeja leva 4 (2 de cada). Nunca apresente so a dianteira fingindo que acabou. Se o cliente disser "duas bandejas" ou "quatro buchas", some: duas bandejas = 8 buchas (4 de cada posicao). Confira a conta com ele antes de seguir.'
     // Tom de voz humano — aplicado depois do prompt configurado para ter prioridade
     const toneRules =
       '\n\n[TOM DE VOZ — COMO FALAR COM O CLIENTE]\n' +
@@ -1952,7 +1954,7 @@ onRecordAfterCreateSuccess((e) => {
           })
         }
         scored.sort((a, b) => b.score - a.score)
-        const top5 = scored.slice(0, 5)
+        const top5 = scored.slice(0, 12)
         console.log(
           '[TOOL-BUSCAR-PRODUTOS-RANKING]',
           JSON.stringify({
@@ -2515,7 +2517,7 @@ onRecordAfterCreateSuccess((e) => {
         preFoundList.join('\n') +
         '\n\nREGRA MANDATÓRIA: Os produtos acima EXISTEM em nosso estoque/catálogo. NUNCA responda "não encontrei", "não temos" ou "não trabalho com isso". Estoque 0 significa "disponível em até 48 horas". ' +
         (preSearchTemSemPreco
-          ? 'ATENÇÃO: uma ou mais peças acima estão SEM PREÇO cadastrado. Para essas NUNCA escreva "Sob consulta" nem invente valor: diga "Vou pedir o preço dessa peça e já te retorno" e acrescente [TRANSFERIR-HUMANO] e [MOTIVO: preco] na mesma resposta. As que TÊM preço podem ser apresentadas normalmente.'
+          ? 'ATENÇÃO: uma ou mais peças acima estão SEM PREÇO cadastrado. Para essas, NUNCA invente valor: escreva "valor sob consulta" no Valor e CONTINUE a conversa normalmente — NÃO transfira por causa de preço. As que TÊM preço podem ser apresentadas normalmente.'
           : 'Todas as peças acima têm preço cadastrado: apresente o valor em R$ normalmente.') +
         ' Nunca junte os dois avisos quando houver estoque.'
       chatMessages.push({
