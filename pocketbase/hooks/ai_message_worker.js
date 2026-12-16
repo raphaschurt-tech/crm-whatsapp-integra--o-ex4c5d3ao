@@ -3252,7 +3252,11 @@ onRecordAfterCreateSuccess((e) => {
                 try {
                   const colAv = $app.findCollectionByNameOrId('webhook_received')
                   const wAv = new Record(colAv)
-                  wAv.set('phone', phone)
+                  // O campo phone e um OBJETO ({phone:"..."}). Gravar texto solto
+                  // fazia o registro nao ser encontrado pela trava (que busca
+                  // phone.phone), e por isso a imagem saia de novo a cada
+                  // conversa. Grava no mesmo formato das mensagens reais.
+                  wAv.set('phone', { phone: phone })
                   wAv.set('text', { message: '[IMAGEM ENVIADA] ' + legendaAviso })
                   wAv.set('fromMe', true)
                   wAv.set('status', 'agent_sent')
