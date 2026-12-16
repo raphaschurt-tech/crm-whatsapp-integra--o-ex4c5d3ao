@@ -3108,6 +3108,196 @@ onRecordAfterCreateSuccess((e) => {
       return
     }
 
+    // ===== AVISO DE RECESSO EM IMAGEM (pedido do Raphael 15/12/2026) =====
+    // "todas as pessoas que entrarem em contato voce envia a imagem das ferias,
+    //  com excecao ao meu numero. O atendimento permanece e acrescenta a imagem."
+    //
+    // Regras: so na PRIMEIRA resposta; ate 03/01/2027; nunca para o dono.
+    let avisoEnviado = false
+    try {
+      const DONO = '5511947518805'
+      const digitosPhone = String(phone || '').replace(/\D/g, '')
+      const ehDono =
+        digitosPhone === DONO ||
+        (digitosPhone.length >= 12 && digitosPhone.slice(2) === DONO.slice(2))
+
+      // JA RECEBEU? (pergunta do dono 15/12: "da pra distinguir quem ja foi
+      // enviada essa imagem pra nao enviar duas vezes?")
+      // O isFirstAiReplyInConversation nao serve: ele volta a ser true depois de
+      // 12h sem conversa, e o cliente receberia a imagem de novo. A marca aqui e
+      // PERMANENTE: procura no historico se este telefone ja recebeu o aviso.
+      let jaRecebeuAviso = false
+      try {
+        const cleanBusca = String(phone || '').replace(/'/g, "\\'")
+        const anteriores = $app.findRecordsByFilter(
+          'webhook_received',
+          "(phone.phone = '" +
+            cleanBusca +
+            "' || chat.phone = '" +
+            cleanBusca +
+            "') && status = 'agent_sent' && messageId ~ 'agent_aviso_'",
+          '-created',
+          1,
+          0,
+        )
+        if (anteriores && anteriores.length > 0) jaRecebeuAviso = true
+      } catch (eJaRec) {
+        console.log('[AVISO-FERIAS-CHECK-ERR]', String(eJaRec).slice(0, 160))
+      }
+
+      if (jaRecebeuAviso) {
+        console.log(
+          '[AVISO-FERIAS-JA-ENVIADO]',
+          JSON.stringify({ timestamp: new Date().toISOString(), phone: maskedPhone }),
+        )
+      }
+
+      if (!ehDono && !jaRecebeuAviso) {
+        const cfgAvisoRecs = $app.findRecordsByFilter('settings', 'id != ""', '-created', 1, 0)
+        const cfgAviso = cfgAvisoRecs && cfgAvisoRecs.length > 0 ? cfgAvisoRecs[0] : null
+        if (cfgAviso) {
+          let arquivoAviso = ''
+          try {
+            const fAviso = cfgAviso.get('aviso_ferias_imagem')
+            if (Array.isArray(fAviso) && fAviso.length > 0) arquivoAviso = String(fAviso[0])
+            else if (typeof fAviso === 'string' && fAviso.length > 0)
+              arquivoAviso = fAviso.split(',')[0]
+          } catch (_) {}
+
+          const agoraMs = Date.now()
+          const fimAvisoMs = Date.UTC(2027, 0, 4, 3, 0, 0) // 04/01/2027 00:00 BRT
+          const dentroJanela = agoraMs < fimAvisoMs
+
+          if (arquivoAviso && dentroJanela) {
+            let bytesAviso = null
+            let fsAviso = null
+            let rdAviso = null
+            try {
+              fsAviso = $app.newFilesystem()
+              rdAviso = fsAviso.getReader(cfgAviso.baseFilesPath() + '/' + arquivoAviso)
+              if (typeof toBytes !== 'undefined') bytesAviso = toBytes(rdAviso)
+            } finally {
+              try {
+                rdAviso && rdAviso.close()
+              } catch (_) {}
+              try {
+                fsAviso && fsAviso.close()
+              } catch (_) {}
+            }
+
+            if (bytesAviso && bytesAviso.length) {
+              const ALF = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+              let b64Aviso = ''
+              let ia = 0
+              for (; ia + 2 < bytesAviso.length; ia += 3) {
+                const n = (bytesAviso[ia] << 16) | (bytesAviso[ia + 1] << 8) | bytesAviso[ia + 2]
+                b64Aviso +=
+                  ALF[(n >> 18) & 63] + ALF[(n >> 12) & 63] + ALF[(n >> 6) & 63] + ALF[n & 63]
+              }
+              if (ia < bytesAviso.length) {
+                const r = bytesAviso.length - ia
+                const n2 = (bytesAviso[ia] << 16) | (r > 1 ? bytesAviso[ia + 1] << 8 : 0)
+                b64Aviso +=
+                  ALF[(n2 >> 18) & 63] +
+                  ALF[(n2 >> 12) & 63] +
+                  (r > 1 ? ALF[(n2 >> 6) & 63] : '=') +
+                  '='
+              }
+
+              const legendaAviso = String(
+                cfgAviso.getString('aviso_ferias_legenda') ||
+                  'AVISO DE FERIAS: trabalhamos ate 18/12. Retornamos em 04/01/2027.',
+              ).slice(0, 500)
+              const extAv = arquivoAviso.toLowerCase()
+              const mimeAv = extAv.indexOf('.png') >= 0 ? 'image/png' : 'image/jpeg'
+
+              const resAviso = $http.send({
+                url:
+                  'https://api.z-api.io/instances/' +
+                  encodeURIComponent(zapiInstance) +
+                  '/token/' +
+                  encodeURIComponent(zapiToken) +
+                  '/send-image',
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Client-Token': zapiClientToken,
+                },
+                body: JSON.stringify({
+                  phone: phone,
+                  image: 'data:' + mimeAv + ';base64,' + b64Aviso,
+                  caption: legendaAviso,
+                }),
+                timeout: 40,
+              })
+              avisoEnviado = resAviso.statusCode >= 200 && resAviso.statusCode < 300
+              console.log(
+                '[AVISO-FERIAS-ENVIADO]',
+                JSON.stringify({
+                  timestamp: new Date().toISOString(),
+                  phone: maskedPhone,
+                  http: resAviso.statusCode,
+                  enviado: avisoEnviado,
+                  bytes: bytesAviso.length,
+                }),
+              )
+              if (avisoEnviado) {
+                try {
+                  const colAv = $app.findCollectionByNameOrId('webhook_received')
+                  const wAv = new Record(colAv)
+                  wAv.set('phone', phone)
+                  wAv.set('text', { message: '[IMAGEM ENVIADA] ' + legendaAviso })
+                  wAv.set('fromMe', true)
+                  wAv.set('status', 'agent_sent')
+                  wAv.set('messageId', 'agent_aviso_' + Date.now())
+                  wAv.set('type', 'image')
+                  $app.save(wAv)
+                } catch (_) {}
+              }
+            } else {
+              console.log('[AVISO-FERIAS] arquivo ilegivel ou vazio')
+            }
+          }
+        }
+      }
+    } catch (eAviso) {
+      console.log('[AVISO-FERIAS-ERR]', String(eAviso).slice(0, 200))
+    }
+
+    // ===== 19/12 a 03/01: SEM ATENDIMENTO, SO A IMAGEM =====
+    // "No dia 19 manda somente a imagem, porque eu nao tenho atendimento.
+    //  No dia 4 volta tudo normal." (Raphael, 15/12/2026)
+    try {
+      const agoraRecesso = Date.now()
+      const inicioRecesso = Date.UTC(2026, 11, 19, 3, 0, 0) // 19/12/2026 00:00 BRT
+      const fimRecesso = Date.UTC(2027, 0, 4, 3, 0, 0) // 04/01/2027 00:00 BRT
+      const emRecesso = agoraRecesso >= inicioRecesso && agoraRecesso < fimRecesso
+      if (emRecesso) {
+        console.log(
+          '[RECESSO-SO-IMAGEM]',
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            phone: maskedPhone,
+            imagemEnviada: avisoEnviado,
+            textoSuprimido: true,
+          }),
+        )
+        try {
+          procRecord.set('status', 'completed')
+          procRecord.set(
+            'notes',
+            avisoEnviado
+              ? 'Recesso: somente a imagem do aviso foi enviada, sem texto de atendimento'
+              : 'Recesso: imagem nao pode ser enviada',
+          )
+          $app.save(procRecord)
+        } catch (_) {}
+        return
+      }
+    } catch (eRec) {
+      console.log('[RECESSO-ERR]', String(eRec).slice(0, 160))
+    }
+
     try {
       const zapiSendUrl =
         'https://api.z-api.io/instances/' +
