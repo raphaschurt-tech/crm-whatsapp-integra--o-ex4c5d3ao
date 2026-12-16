@@ -562,8 +562,9 @@ export default function QuoteForm() {
       toast({ title: 'Orçamento salvo com sucesso!' })
       markDirty(false)
       // Salvou: o rascunho da aba não serve mais (senão ele reaparece vazio na
-      // próxima vez que abrir o formulário).
-      if (!id) setTabState({ quoteDraft: undefined })
+      // próxima vez que abrir o formulário). Vale também para EDIÇÃO: o rascunho
+      // fica na aba do navegador, não no orçamento, e reapareceria num novo.
+      setTabState({ quoteDraft: undefined })
 
       if (andSendWhatsApp) {
         const cust = customers.find((c) => c.id === clienteId)
@@ -596,7 +597,10 @@ export default function QuoteForm() {
         return
       }
 
-      navigate(`/orcamentos/${savedQuote.id}`)
+      // REGRA DO DONO (16/12): salvou o orcamento, a tela fecha e volta para a
+      // LISTA de orcamentos - tanto faz se e novo ou edicao, se foi rascunho ou
+      // envio. Antes ia para a tela daquele orcamento e ele tinha de voltar.
+      navigate('/orcamentos')
     } catch (e: any) {
       // Antes o catch engolia o motivo: o botão não fazia nada e a tela ficava
       // muda. Agora o erro real aparece escrito para ele e no console.
@@ -1137,17 +1141,17 @@ export default function QuoteForm() {
         <SendQuoteDialog
           isOpen={Boolean(sendDialogQuote)}
           onClose={() => {
-            const qId = sendDialogQuote.quote.id
+            // Fechou a janela de envio: volta para a lista, nao para o orcamento.
             setSendDialogQuote(null)
-            navigate(`/orcamentos/${qId}`)
+            navigate('/orcamentos')
           }}
           quote={sendDialogQuote.quote}
           items={sendDialogQuote.items}
           customer={customers.find((c) => c.id === selectedCustomer)}
           onSuccess={() => {
-            const qId = sendDialogQuote.quote.id
+            // Enviou: mesma coisa - lista de orcamentos.
             setSendDialogQuote(null)
-            navigate(`/orcamentos/${qId}`)
+            navigate('/orcamentos')
           }}
         />
       )}
