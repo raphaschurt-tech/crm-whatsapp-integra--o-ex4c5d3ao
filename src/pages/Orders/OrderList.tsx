@@ -515,6 +515,18 @@ export default function OrderList() {
       return
     }
 
+    // REGRA DELE (15/12): aqui so BOLETO, ou excecao com senha de ADMIN.
+    if (!temBoleto && !podeForcar) {
+      setFaturarErro(
+        'Esta tela fatura boleto. Cartao, Pix e dinheiro: use "Cobrar na maquininha" - o pagamento fatura a OS sozinho. Se a maquina falhou, confirme a senha de administrador.',
+      )
+      return
+    }
+    if (!temBoleto && podeForcar && !motivoForcar.trim()) {
+      setFaturarErro('Escreva o motivo do faturamento por excecao.')
+      return
+    }
+
     await handleFaturar(faturarOrder, {
       payment_split: faturarItens.map((x) => ({
         item_id: x.item_id,
@@ -523,6 +535,8 @@ export default function OrderList() {
       })),
       fiscal_document: faturarFiscal,
       boleto_terms: boletoPrazos,
+      forcar: !temBoleto && podeForcar,
+      motivo: motivoForcar,
     })
   }
 
@@ -532,6 +546,8 @@ export default function OrderList() {
       payment_split?: { item_id: string; method: string; installments: number }[]
       fiscal_document?: string
       boleto_terms?: number[]
+      forcar?: boolean
+      motivo?: string
     },
   ) => {
     setFaturando(true)
@@ -546,6 +562,9 @@ export default function OrderList() {
           fiscal_document: extra?.fiscal_document || undefined,
           invoice_mode: extra?.fiscal_document === 'romaneio' ? 'sem_nota' : 'nota',
           boleto_terms: extra?.boleto_terms || [],
+          forcar: extra?.forcar ? 'sim' : '',
+          motivo: extra?.motivo || '',
+          autorizado_por: extra?.forcar ? String((pb as any).authStore?.model?.email || '') : '',
         },
       })
       if (res.success) {
@@ -1704,9 +1723,56 @@ export default function OrderList() {
 
           <div className="space-y-4 py-1">
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
-              <Label className="text-xs uppercase text-slate-500">
-                Forma de pagamento da venda
-              </Label>
+              <Label className="text-xs uppercase text-slate-500">Faturar manualmente</Label>
+              {/* 15/12: o normal e cobrar na maquina e o pagamento faturar a OS.
+                  Aqui so boleto; as outras formas so com senha de ADMIN. */}
+              <div className="rounded bg-emerald-50 border border-emerald-200 px-2.5 py-2 text-[11px] text-emerald-900">
+                <strong>Boleto</strong> fatura por aqui. Cartao, Pix e dinheiro entram pelo
+                <strong> Cobrar na maquininha</strong> - o recebimento fatura a OS sozinho.
+              </div>
+              {!podeForcar ? (
+                <div className="rounded border border-amber-300 bg-amber-50 p-2.5 space-y-1.5">
+                  <p className="text-[11px] text-amber-900">
+                    <strong>A maquina falhou e o cliente pagou por fora?</strong> Um administrador
+                    confirma a senha e libera.
+                  </p>
+                  <div className="flex gap-1.5">
+                    <Input
+                      type="password"
+                      value={senhaAdmin}
+                      onChange={(e) => setSenhaAdmin(e.target.value)}
+                      placeholder="Senha do administrador"
+                      className="h-8 text-xs"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void conferirSenhaAdmin()
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-8 text-xs bg-amber-600 hover:bg-amber-700"
+                      onClick={() => void conferirSenhaAdmin()}
+                      disabled={conferindoSenha}
+                    >
+                      {conferindoSenha ? 'Conferindo...' : 'Liberar'}
+                    </Button>
+                  </div>
+                  {senhaErro && <p className="text-[11px] text-rose-700">{senhaErro}</p>}
+                </div>
+              ) : (
+                <div className="rounded border border-emerald-400 bg-emerald-50 p-2.5 space-y-1.5">
+                  <p className="text-[11px] text-emerald-900">
+                    <strong>Liberado por senha de administrador.</strong> Escreva o motivo - ele
+                    fica gravado na OS.
+                  </p>
+                  <Input
+                    value={motivoForcar}
+                    onChange={(e) => setMotivoForcar(e.target.value)}
+                    placeholder="Motivo: ex. maquina nao conectou, cliente pagou em dinheiro"
+                    className="h-8 text-xs"
+                  />
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 <Button
                   type="button"
