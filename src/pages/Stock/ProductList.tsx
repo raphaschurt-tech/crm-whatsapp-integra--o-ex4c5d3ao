@@ -538,9 +538,9 @@ export default function ProductList() {
                           >
                             {p.images && p.images.length > 0 ? (
                               <img
-                                src={`${pb.baseUrl}/api/files/products/${p.id}/${p.images[0]}?thumb=400x400`}
+                                src={`${pb.baseUrl}/api/files/products/${p.id}/${p.images[0]}?thumb=400x400f`}
                                 alt={p.name}
-                                className="h-full w-full object-cover"
+                                className="h-full w-full object-contain"
                                 loading="lazy"
                               />
                             ) : (

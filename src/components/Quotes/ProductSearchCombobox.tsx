@@ -566,7 +566,7 @@ export function ProductSearchCombobox({
                         <div className="relative w-full aspect-[4/3] bg-white border-b border-slate-100 p-2">
                           {foto ? (
                             <img
-                              src={`${pb.baseUrl}/api/files/products/${p.id}/${foto}?thumb=400x400`}
+                              src={`${pb.baseUrl}/api/files/products/${p.id}/${foto}?thumb=400x400f`}
                               alt={p.name}
                               className="h-full w-full object-contain"
                               loading="lazy"
