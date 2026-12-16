@@ -1714,6 +1714,7 @@ export default function OrderList() {
                   variant={pagamentoVenda.method === 'pix' ? 'default' : 'outline'}
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('pix', 1)}
+                  disabled={!podeForcar}
                 >
                   Pix
                 </Button>
@@ -1723,6 +1724,7 @@ export default function OrderList() {
                   variant={pagamentoVenda.method === 'dinheiro' ? 'default' : 'outline'}
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('dinheiro', 1)}
+                  disabled={!podeForcar}
                 >
                   Dinheiro
                 </Button>
@@ -1732,6 +1734,7 @@ export default function OrderList() {
                   variant={pagamentoVenda.method === 'debito' ? 'default' : 'outline'}
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('debito', 1)}
+                  disabled={!podeForcar}
                 >
                   Débito
                 </Button>
@@ -1741,6 +1744,7 @@ export default function OrderList() {
                   variant={pagamentoVenda.method === 'credito' ? 'default' : 'outline'}
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito', 1)}
+                  disabled={!podeForcar}
                 >
                   Crédito 1x
                 </Button>
@@ -1755,6 +1759,7 @@ export default function OrderList() {
                   }
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito_parcelado', 2)}
+                  disabled={!podeForcar}
                 >
                   2x
                 </Button>
@@ -1769,6 +1774,7 @@ export default function OrderList() {
                   }
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito_parcelado', 3)}
+                  disabled={!podeForcar}
                 >
                   3x
                 </Button>
@@ -1783,6 +1789,7 @@ export default function OrderList() {
                   }
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito_parcelado', 4)}
+                  disabled={!podeForcar}
                 >
                   4x
                 </Button>
