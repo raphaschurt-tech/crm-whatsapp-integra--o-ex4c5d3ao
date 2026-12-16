@@ -792,9 +792,9 @@ export default function QuoteForm() {
                         </div>
                       ) : selectedProd && selectedProd.images && selectedProd.images.length > 0 ? (
                         <img
-                          src={`${pb.baseUrl}/api/files/products/${selectedProd.id}/${selectedProd.images[0]}?thumb=400x400`}
+                          src={`${pb.baseUrl}/api/files/products/${selectedProd.id}/${selectedProd.images[0]}?thumb=400x400f`}
                           alt={selectedProd.name}
-                          className="h-full w-full object-cover"
+                          className="h-full w-full object-contain"
                           loading="lazy"
                         />
                       ) : (
