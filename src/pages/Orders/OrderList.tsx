@@ -124,6 +124,51 @@ export default function OrderList() {
     method: '',
     installments: 1,
   })
+
+  // FATURAMENTO POR EXCECAO (16/12): a tela fatura BOLETO. Cartao, Pix e
+  // dinheiro entram pela maquininha, que fatura sozinha. Quando a maquininha
+  // falha e o cliente ja pagou por fora, ele libera com a senha de
+  // administrador. Sem a senha, nada de forcar.
+  const [senhaAdmin, setSenhaAdmin] = useState('')
+  const [podeForcar, setPodeForcar] = useState(false)
+  const [motivoForcar, setMotivoForcar] = useState('')
+  const [conferindoSenha, setConferindoSenha] = useState(false)
+  const [senhaErro, setSenhaErro] = useState('')
+
+  const conferirSenhaAdmin = async () => {
+    if (!senhaAdmin.trim()) {
+      setSenhaErro('Digite a senha do administrador.')
+      return
+    }
+    setConferindoSenha(true)
+    setSenhaErro('')
+    try {
+      const res = await fetch('/backend/v1/auth/confirmar-senha', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ senha: senhaAdmin }),
+      })
+      const dados = await res.json().catch(() => ({}))
+      if (!res.ok || !dados.ok) {
+        setSenhaErro(dados.error || 'Senha incorreta.')
+        setPodeForcar(false)
+        return
+      }
+      if (!dados.admin) {
+        setSenhaErro('Esta senha nao e de administrador.')
+        setPodeForcar(false)
+        return
+      }
+      setPodeForcar(true)
+      setSenhaErro('')
+    } catch (e: any) {
+      setSenhaErro(e?.message || 'Nao foi possivel confirmar a senha.')
+      setPodeForcar(false)
+    } finally {
+      setConferindoSenha(false)
+    }
+  }
+
   const [faturarItens, setFaturarItens] = useState<PagamentoItem[]>([])
   const [carregandoItensFaturar, setCarregandoItensFaturar] = useState(false)
   const [boletoPrazos, setBoletoPrazos] = useState<number[]>([14])
