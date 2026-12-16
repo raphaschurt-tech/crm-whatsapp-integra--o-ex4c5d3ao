@@ -143,14 +143,15 @@ export default function OrderList() {
     setConferindoSenha(true)
     setSenhaErro('')
     try {
-      const res = await fetch('/backend/v1/auth/confirmar-senha', {
+      // Igual ao resto do app: U.send() do cliente PocketBase resolve o host da
+      // API. Um fetch("/backend/...") cru cai no nginx do dominio publico e
+      // volta 405 "Not Allowed" — o codigo lia isso como liberacao.
+      const dados = await pb.send('/backend/v1/auth/confirmar-senha', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ senha: senhaAdmin }),
+        body: { senha: senhaAdmin },
       })
-      const dados = await res.json().catch(() => ({}))
-      if (!res.ok || !dados.ok) {
-        setSenhaErro(dados.error || 'Senha incorreta.')
+      if (!dados || !dados.ok) {
+        setSenhaErro((dados && dados.error) || 'Senha incorreta.')
         setPodeForcar(false)
         return
       }
