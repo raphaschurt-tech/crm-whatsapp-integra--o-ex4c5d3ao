@@ -20,6 +20,15 @@
 //   "o valor aparece na maquininha e o CRM já identifica o pagamento."
 //   -> POST /v1/orders com o terminal_id: a cobrança aparece na tela. O retorno
 //      vem pelo webhook, que dá baixa no título a receber.
+//
+// CORREÇÃO 16/12 (caso PED-0009, cobrança de R$1,00 na 8915):
+//   `const metodo` estava declarado na rota /terminais/sync, onde `req` nem
+//   existe, e era USADO em /cobrar. Resultado:
+//     [MP-COBRAR-SAVE-ERR] ReferenceError: metodo is not defined
+//   O catch engolia, mp_orders ficava vazio, o webhook respondia
+//   [MP-WEBHOOK-SEM-REGISTRO] e a máquina ficava travada "em uso" sem que
+//   ninguém conseguisse acompanhar a cobrança. Agora a declaração está em
+//   /cobrar, e falha ao registrar DEVOLVE ERRO em vez de seguir calada.
 
 // ═══════════════════════════════════════════════════════════════════════════
 // GET /backend/v1/mp/status
@@ -150,10 +159,6 @@ routerAdd(
 
     let url = 'https://api.mercadopago.com/terminals/v1/list?limit=50&offset=0'
     if (storeId) url += '&store_id=' + encodeURIComponent(storeId)
-
-    // O que o cliente passou na máquina é registrado aqui para o título a
-    // receber; se a máquina escolher diferente, o webhook corrige.
-    const metodo = String(req.method || '').trim()
 
     let resp = null
     try {
@@ -437,6 +442,11 @@ routerAdd(
     const orderId = String(req.order_id || '').trim()
     const terminalRecId = String(req.terminal || '').trim()
     const valor = Math.round(Number(req.amount || 0) * 100) / 100
+    // Correção 16/12: `metodo` é usado ao gravar mp_orders e precisa nascer
+    // AQUI. Antes a declaração tinha sobrado na rota /terminais/sync (onde `req`
+    // nem existe): dava ReferenceError dentro do try, o catch engolia,
+    // mp_orders ficava vazio e o webhook respondia [MP-WEBHOOK-SEM-REGISTRO].
+    const metodo = String(req.method || '').trim()
 
     if (!orderId) return e.json(400, { ok: false, error: 'order_id é obrigatório' })
     if (!terminalRecId) return e.json(400, { ok: false, error: 'Escolha a maquininha.' })
@@ -551,8 +561,7 @@ routerAdd(
     }
 
     // A chave de idempotência evita cobrar duas vezes se a rede cair e a tela
-    // reenviar. Uma por tentativa lógica: OS + valor + terminal.
-    // Uma chave por TENTATIVA, não por venda (correção 15/12). Antes era
+    // reenviar. Uma por TENTATIVA, não por venda (correção 15/12). Antes era
     // OS+valor+máquina: a segunda tentativa reusava a chave e o Mercado Pago
     // respondia 409 "idempotency_key_already_used", travando o operador para
     // sempre naquela venda. O carimbo de tempo torna cada envio único; a tela
@@ -657,7 +666,20 @@ routerAdd(
       $app.save(rec)
       mpOrderRecId = rec.id
     } catch (eSave) {
+      // Sem o registro a tela não acompanha a cobrança e o webhook não acha a
+      // OS. Não pode seguir calado: libera a máquina e devolve erro (16/12).
       console.log('[MP-COBRAR-SAVE-ERR]', String(eSave).slice(0, 200))
+      try {
+        liberarTerminal()
+      } catch (_) {}
+      return e.json(500, {
+        ok: false,
+        error:
+          'A cobrança foi para a maquininha mas não consegui registrar aqui (' +
+          String(eSave).slice(0, 120) +
+          '). Confira na tela da máquina antes de repetir.',
+        mp_order_id: mpOrderId,
+      })
     }
 
     try {
@@ -726,16 +748,21 @@ routerAdd(
     }
 
     const recId = String(req.mp_order_rec || '').trim()
-    if (!recId) return e.json(400, { ok: false, error: 'mp_order_rec é obrigatório' })
+    const mpOrderIdReq = String(req.mp_order_id || '').trim()
+    if (!recId && !mpOrderIdReq)
+      return e.json(400, { ok: false, error: 'mp_order_rec ou mp_order_id é obrigatório' })
 
     let rec = null
-    try {
-      rec = $app.findRecordById('mp_orders', recId)
-    } catch (_) {
-      return e.json(404, { ok: false, error: 'Cobrança não encontrada.' })
+    let mpOrderId = ''
+    if (recId) {
+      try {
+        rec = $app.findRecordById('mp_orders', recId)
+        mpOrderId = String(rec.getString('mp_order_id') || '')
+      } catch (_) {
+        rec = null
+      }
     }
-
-    const mpOrderId = String(rec.getString('mp_order_id') || '')
+    if (!mpOrderId) mpOrderId = mpOrderIdReq
     if (!mpOrderId)
       return e.json(400, { ok: false, error: 'Esta cobrança não tem id do Mercado Pago.' })
 
@@ -777,11 +804,13 @@ routerAdd(
       status: status,
       pago: status === 'processed',
       dados: dados,
-      registro: {
-        id: rec.id,
-        status: rec.getString('status') || '',
-        amount: Number(rec.get('amount') || 0),
-      },
+      registro: rec
+        ? {
+            id: rec.id,
+            status: rec.getString('status') || '',
+            amount: Number(rec.get('amount') || 0),
+          }
+        : null,
     })
   },
   $apis.requireAuth(),

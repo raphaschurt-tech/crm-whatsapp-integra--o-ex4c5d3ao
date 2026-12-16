@@ -233,6 +233,21 @@ export default function OrderList() {
     pagamentoVenda.method === 'credito' ||
     pagamentoVenda.method === 'credito_parcelado'
 
+  // ⭐ REGRA DO DONO (16/12): o botao OK, faturar NAO nasce liberado.
+  // Ele so libera em tres casos:
+  //   - BOLETO, quando o cliente esta liberado para boleto;
+  //   - DINHEIRO, que e a venda na hora, sem maquina;
+  //   - quando o administrador confirmou a senha (excecao: a maquina falhou
+  //     e o cliente pagou por fora).
+  // Cartao e Pix NAO faturam por aqui: entram pela maquininha, que fatura
+  // sozinha quando o pagamento aprova.
+  const podeFaturarAgora =
+    faturarItens.length > 0 &&
+    Boolean(pagamentoVenda.method) &&
+    ((pagamentoVenda.method === 'boleto' && clienteAceitaBoleto !== false) ||
+      pagamentoVenda.method === 'dinheiro' ||
+      podeForcar)
+
   const carregarMaquininhas = async () => {
     setCarregandoMaquininhas(true)
     try {
@@ -1785,6 +1800,8 @@ export default function OrderList() {
                   <div className="flex gap-1.5">
                     <Input
                       type="password"
+                      autoComplete="new-password"
+                      name="rpa-senha-admin"
                       value={senhaAdmin}
                       onChange={(e) => setSenhaAdmin(e.target.value)}
                       placeholder="Senha do administrador"
@@ -2259,7 +2276,7 @@ export default function OrderList() {
             <Button
               type="button"
               onClick={confirmarFaturar}
-              disabled={faturando || faturarItens.length === 0 || !pagamentoVenda.method}
+              disabled={faturando || !podeFaturarAgora}
               className="bg-emerald-600 hover:bg-emerald-700"
             >
               {faturando ? 'Faturando...' : 'OK, faturar'}

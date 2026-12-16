@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { toast } from '@/hooks/use-toast'
 import { formatCurrency } from '@/lib/whatsapp'
+import pb from '@/lib/pocketbase/client'
 import {
   MpTerminal,
   mpTerminais,
@@ -120,13 +121,46 @@ export function MaquininhaDialog({
     }
   }
 
+  // 16/12: o operador fechava o dialogo com a cobranca JA ENVIADA para a
+  // maquina e, ao reabrir, a tela comecava do zero - a cobranca existia no
+  // servidor mas ninguem mais a acompanhava ("ficou esperando e parou por ai").
+  // Agora, ao abrir, procura uma cobranca viva desta OS e volta a acompanhar.
+  const recuperarEmAndamento = async () => {
+    if (!orderId) return null
+    try {
+      const lista = await pb.collection('mp_orders').getFullList({
+        filter: `order = "${orderId}" && (status = "created" || status = "at_terminal")`,
+        sort: '-created',
+      })
+      if (lista.length === 0) return null
+      const ord = lista[0] as any
+      return {
+        rec: ord.id,
+        mpOrderId: String(ord.mp_order_id || ''),
+        status: String(ord.status || 'created'),
+      } as CobrancaAtiva
+    } catch (_) {
+      return null
+    }
+  }
+
   useEffect(() => {
     if (open) {
-      setCobranca(null)
       setErro('')
       setConfirmado(false)
       setEscolhido(preselectedTerminal || '')
-      void carregar(preselectedTerminal)
+      setCobranca(null)
+      void (async () => {
+        const viva = await recuperarEmAndamento()
+        if (viva && viva.rec) {
+          setCobranca(viva)
+          toast({
+            title: 'Cobranca em andamento',
+            description: 'Voltando a acompanhar a cobranca que ja foi para a maquininha.',
+          })
+        }
+        await carregar(preselectedTerminal)
+      })()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
@@ -305,7 +339,7 @@ export function MaquininhaDialog({
           : ''
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
       <div className="w-full max-w-lg rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900">
         <div className="mb-1 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Cobrar na maquininha</h2>
