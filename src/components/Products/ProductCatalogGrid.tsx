@@ -43,7 +43,7 @@ export function ProductCatalogGrid({ products, selectedIds, onToggleSelect }: Pr
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
       {products.map((p) => {
         const foto = p.images && p.images.length > 0 ? p.images[0] : ''
         const marcado = selectedIds.includes(p.id)
@@ -68,7 +68,7 @@ export function ProductCatalogGrid({ products, selectedIds, onToggleSelect }: Pr
               >
                 {foto ? (
                   <img
-                    src={`${pb.baseUrl}/api/files/products/${p.id}/${foto}?thumb=400x400`}
+                    src={`${pb.baseUrl}/api/files/products/${p.id}/${foto}?thumb=600x600f`}
                     alt={p.name}
                     className="h-full w-full object-contain transition-transform group-hover:scale-[1.03]"
                     loading="lazy"
