@@ -464,7 +464,10 @@ onRecordAfterCreateSuccess((e) => {
       clientPart +
       '\nMotivo: ' +
       reasonLabel +
-      (notaTransf ? ' | ' + notaTransf : '') +
+      // 17/12: a nota da transferência era o INÍCIO da conversa colado no
+      // cabeçalho — exatamente o que ele reclamou ("repete o início da
+      // conversa"). Com resumo, ela é redundante; sem resumo, ainda serve.
+      (notaTransf && !resumoIA ? ' | ' + notaTransf : '') +
       ' · ' +
       timeStr +
       '\n\n' +
@@ -1060,7 +1063,10 @@ onRecordAfterUpdateSuccess((e) => {
       clientPart +
       '\nMotivo: ' +
       reasonLabel +
-      (notaTransf ? ' | ' + notaTransf : '') +
+      // 17/12: a nota da transferência era o INÍCIO da conversa colado no
+      // cabeçalho — exatamente o que ele reclamou ("repete o início da
+      // conversa"). Com resumo, ela é redundante; sem resumo, ainda serve.
+      (notaTransf && !resumoIA ? ' | ' + notaTransf : '') +
       ' · ' +
       timeStr +
       '\n\n' +
