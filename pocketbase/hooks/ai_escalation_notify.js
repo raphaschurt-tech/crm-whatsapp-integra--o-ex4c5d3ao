@@ -19,6 +19,17 @@
 // (1) não avisar quando ELE está atendendo nem quando ele escreveu primeiro;
 // (2) motivo real da IA; (3) conversa decodificada (campo `text` vem em BYTES);
 // (4) recorte das últimas mensagens; (5) "O QUE ELE QUER" = última fala do cliente.
+//
+// 17/12 — PEDIDO DO RAPHAEL (voz): "chega repetindo várias vezes o início da
+// conversa... o motivo que ele realmente mandou não fala. Se der um resumo do
+// que ele tá falando é o ideal".
+// Causas provadas no caso do Pedro (17/12 20:00):
+//   (a) a Z-API entrega o MESMO messageId duas vezes e o webhook gravava duas
+//       linhas — a mesma fala ocupava metade do recorte. Agora há DEDUPE.
+//   (b) o aviso copiava as mensagens cruas em 160 caracteres, sem dizer o que
+//       o cliente quer. Agora a IA escreve um RESUMO curto.
+//   (c) o dono pediu poder desligar: `escalation_summary_enabled` (para de
+//       gastar IA e mantém o aviso) e `escalation_notify_enabled` (sem aviso).
 
 onRecordAfterCreateSuccess((e) => {
   try {
@@ -168,6 +179,10 @@ onRecordAfterCreateSuccess((e) => {
     // recorte das últimas 4 mensagens, sempre com uma fala do cliente.
     let conversa = ''
     let ultimaFalaCliente = ''
+    // ⚠️ linhasConversa PRECISA nascer aqui, fora do try: o resumo com IA lê
+    // esta variável depois do catch. Declarada dentro do try, daria
+    // "ReferenceError: linhasConversa is not defined" e derrubaria o aviso.
+    let linhasConversa = []
     try {
       // ⭐ O campo `text` chega como ARRAY DE BYTES ([123,34,109,...] =
       // {"message":"..."}). String() devolve "123,34,109..." e nada casa: era
@@ -243,12 +258,37 @@ onRecordAfterCreateSuccess((e) => {
           pdig = sP.replace(/\D/g, '')
         } catch (_) {}
         if (pdig.indexOf(digitosCliente) !== -1) hist.push(recentes[ri])
-        if (hist.length >= 8) break
+        if (hist.length >= 16) break
       }
 
-      const linhasConversa = []
-      for (let hi = hist.length - 1; hi >= 0; hi--) {
-        const h = hist[hi]
+      // ⭐ DEDUPE (17/12): a Z-API entrega o MESMO messageId duas vezes e o
+      // webhook grava duas linhas. Era isso que fazia o aviso repetir a mesma
+      // fala ("Boa noite, sei que passou o expediente...") ocupando o recorte
+      // inteiro. Aqui, o mesmo messageId só entra UMA vez no histórico.
+      const histUnico = []
+      const idsVistos = {}
+      for (let hd = 0; hd < hist.length; hd++) {
+        let idMsg = ''
+        try {
+          idMsg = String(hist[hd].get('messageId') || '').trim()
+        } catch (_) {
+          idMsg = ''
+        }
+        if (idMsg === '') {
+          try {
+            idMsg = 'txt:' + String(lerCampo(hist[hd].get('text')) || '').slice(0, 120)
+          } catch (_) {
+            idMsg = 'idx:' + hd
+          }
+        }
+        if (idsVistos[idMsg]) continue
+        idsVistos[idMsg] = true
+        histUnico.push(hist[hd])
+      }
+
+      linhasConversa = []
+      for (let hi = histUnico.length - 1; hi >= 0; hi--) {
+        const h = histUnico[hi]
         let txt = ''
         try {
           const s = lerCampo(h.get('text'))
@@ -318,6 +358,7 @@ onRecordAfterCreateSuccess((e) => {
           precisa: digitosCliente,
           lidos: recentes.length,
           achados: hist.length,
+          unicos: histUnico.length,
           linhas: linhasConversa.length,
           recorte: recorte.length,
           tamanho: conversa.length,
@@ -327,8 +368,97 @@ onRecordAfterCreateSuccess((e) => {
       console.log('[ESCALATION-CONVERSA-ERR]', String(eConv).slice(0, 300))
     }
 
+    // ---------- Interruptores (17/12) ----------
+    // Raphael: "se eu pedir para cancelar essa escalada, para de consumir?
+    // mas eu quero continuar por enquanto". Lidos de settings, com padrão LIGADO
+    // para não mudar comportamento se o campo ainda não existir.
+    let resumoLigado = true
+    let avisoLigado = true
+    try {
+      const setEsc = $app.findRecordsByFilter('settings', 'id != ""', '-created', 1, 0)
+      if (setEsc && setEsc.length > 0) {
+        const vRes = setEsc[0].get('escalation_summary_enabled')
+        if (vRes === false) resumoLigado = false
+        const vAv = setEsc[0].get('escalation_notify_enabled')
+        if (vAv === false) avisoLigado = false
+      }
+    } catch (_) {}
+
+    if (!avisoLigado) {
+      console.log(
+        '[ESCALATION-NOTIFY-OFF]',
+        JSON.stringify({ reason: 'desligado em settings', phone: phone }),
+      )
+      return
+    }
+
+    // ---------- Resumo com IA (17/12) ----------
+    // Antes o aviso repetia a conversa crua em 4 linhas cortadas em 160
+    // caracteres - o "início da conversa" aparecia duas vezes e o motivo real
+    // nunca. Agora a IA lê a conversa inteira e escreve um resumo curto.
+    // Desligando `escalation_summary_enabled`, não há chamada de IA nenhuma.
+    let resumoIA = ''
+    if (resumoLigado && linhasConversa.length > 0) {
+      try {
+        let historicoIA = ''
+        for (let li = 0; li < linhasConversa.length; li++) {
+          const l = linhasConversa[li]
+          historicoIA += (l.deMim ? 'Atendente: ' : 'Cliente: ') + l.txt + '\n'
+        }
+        const respIA = $ai.chat({
+          model: 'fast',
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Voce resume conversas de WhatsApp de uma autopecas para o dono da loja. ' +
+                'Responda em portugues do Brasil, no maximo 4 linhas curtas. ' +
+                'Diga, nesta ordem e sem rotulos: (1) o que o cliente quer, em uma frase; ' +
+                '(2) o que ja foi respondido a ele; (3) o que falta decidir ou responder. ' +
+                'Nao cumprimente, nao repita o texto do cliente, nao invente nada. ' +
+                'Se o cliente citou veiculo, peca ou valor, inclua.',
+            },
+            {
+              role: 'user',
+              content: 'Conversa:\n' + historicoIA + '\nMotivo da transferencia: ' + reasonLabel,
+            },
+          ],
+        })
+        resumoIA = String(
+          (respIA && respIA.choices && respIA.choices[0] && respIA.choices[0].message
+            ? respIA.choices[0].message.content
+            : '') || '',
+        ).trim()
+        console.log(
+          '[ESCALATION-RESUMO-IA]',
+          JSON.stringify({ ok: resumoIA.length > 0, tamanho: resumoIA.length }),
+        )
+      } catch (eIA) {
+        // IA fora do ar não pode impedir o aviso: cai no texto de reserva.
+        console.log('[ESCALATION-RESUMO-IA-ERR]', String(eIA).slice(0, 200))
+        resumoIA = ''
+      }
+    }
+
     // ---------- Mensagem final ----------
     const clientPart = customerName ? customerName + ' (' + phoneDisplay + ')' : phoneDisplay
+    let corpoAviso = ''
+    if (resumoIA) {
+      // Caminho novo: resumo da IA + a última fala do cliente, uma vez só.
+      corpoAviso =
+        '*RESUMO*\n' +
+        resumoIA +
+        (ultimaFalaCliente ? '\n\n*ÚLTIMA MENSAGEM DO CLIENTE*\n' + ultimaFalaCliente : '')
+    } else {
+      // Sem IA (desligada ou falhou): mantém o formato antigo, mas já sem as
+      // mensagens duplicadas (o dedupe por messageId roda antes).
+      corpoAviso =
+        '*CONVERSA*\n' +
+        (conversa || '(sem mensagens registradas)') +
+        '\n\n*O QUE ELE QUER*\n' +
+        (ultimaFalaCliente || subject)
+    }
+
     const finalMessage =
       '🔔 *ESCALADA* — ' +
       clientPart +
@@ -337,16 +467,19 @@ onRecordAfterCreateSuccess((e) => {
       (notaTransf ? ' | ' + notaTransf : '') +
       ' · ' +
       timeStr +
-      '\n\n*CONVERSA*\n' +
-      (conversa || '(sem mensagens registradas)') +
-      '\n\n*O QUE ELE QUER*\n' +
-      (ultimaFalaCliente || subject) +
+      '\n\n' +
+      corpoAviso +
       '\n\n_Para responder: segure ESTA mensagem, escolha Responder e escreva. ' +
       'A IA arruma o texto e envia a ele._'
 
     console.log(
       '[ESCALATION-NOTIFY-PREPARED]',
-      JSON.stringify({ target: '5511947518805', message: finalMessage, motivo: reasonLabel }),
+      JSON.stringify({
+        target: '5511947518805',
+        message: finalMessage,
+        motivo: reasonLabel,
+        comResumoIA: resumoIA.length > 0,
+      }),
     )
 
     // ---------- Vínculo para o comando /r ----------
@@ -663,6 +796,10 @@ onRecordAfterUpdateSuccess((e) => {
     // ---------- A CONVERSA (recorte curto) ----------
     let conversa = ''
     let ultimaFalaCliente = ''
+    // ⚠️ linhasConversa PRECISA nascer aqui, fora do try: o resumo com IA lê
+    // esta variável depois do catch. Declarada dentro do try, daria
+    // "ReferenceError: linhasConversa is not defined" e derrubaria o aviso.
+    let linhasConversa = []
     try {
       // ⭐ `text` chega como ARRAY DE BYTES: decodifica UTF-8 de verdade.
       const lerCampo = (valor) => {
@@ -735,12 +872,34 @@ onRecordAfterUpdateSuccess((e) => {
           pdig = sP.replace(/\D/g, '')
         } catch (_) {}
         if (pdig.indexOf(digitosCliente) !== -1) hist.push(recentes[ri])
-        if (hist.length >= 8) break
+        if (hist.length >= 16) break
       }
 
-      const linhasConversa = []
-      for (let hi = hist.length - 1; hi >= 0; hi--) {
-        const h = hist[hi]
+      // ⭐ DEDUPE (17/12)
+      const histUnico = []
+      const idsVistos = {}
+      for (let hd = 0; hd < hist.length; hd++) {
+        let idMsg = ''
+        try {
+          idMsg = String(hist[hd].get('messageId') || '').trim()
+        } catch (_) {
+          idMsg = ''
+        }
+        if (idMsg === '') {
+          try {
+            idMsg = 'txt:' + String(lerCampo(hist[hd].get('text')) || '').slice(0, 120)
+          } catch (_) {
+            idMsg = 'idx:' + hd
+          }
+        }
+        if (idsVistos[idMsg]) continue
+        idsVistos[idMsg] = true
+        histUnico.push(hist[hd])
+      }
+
+      linhasConversa = []
+      for (let hi = histUnico.length - 1; hi >= 0; hi--) {
+        const h = histUnico[hi]
         let txt = ''
         try {
           const s = lerCampo(h.get('text'))
@@ -805,6 +964,7 @@ onRecordAfterUpdateSuccess((e) => {
           precisa: digitosCliente,
           lidos: recentes.length,
           achados: hist.length,
+          unicos: histUnico.length,
           linhas: linhasConversa.length,
           recorte: recorte.length,
           tamanho: conversa.length,
@@ -814,8 +974,87 @@ onRecordAfterUpdateSuccess((e) => {
       console.log('[ESCALATION-CONVERSA-ERR]', String(eConv).slice(0, 300))
     }
 
+    // ---------- Interruptores (17/12) ----------
+    let resumoLigado = true
+    let avisoLigado = true
+    try {
+      const setEsc = $app.findRecordsByFilter('settings', 'id != ""', '-created', 1, 0)
+      if (setEsc && setEsc.length > 0) {
+        const vRes = setEsc[0].get('escalation_summary_enabled')
+        if (vRes === false) resumoLigado = false
+        const vAv = setEsc[0].get('escalation_notify_enabled')
+        if (vAv === false) avisoLigado = false
+      }
+    } catch (_) {}
+
+    if (!avisoLigado) {
+      console.log(
+        '[ESCALATION-NOTIFY-OFF]',
+        JSON.stringify({ reason: 'desligado em settings', phone: phone }),
+      )
+      return
+    }
+
+    // ---------- Resumo com IA (17/12) ----------
+    let resumoIA = ''
+    if (resumoLigado && linhasConversa.length > 0) {
+      try {
+        let historicoIA = ''
+        for (let li = 0; li < linhasConversa.length; li++) {
+          const l = linhasConversa[li]
+          historicoIA += (l.deMim ? 'Atendente: ' : 'Cliente: ') + l.txt + '\n'
+        }
+        const respIA = $ai.chat({
+          model: 'fast',
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Voce resume conversas de WhatsApp de uma autopecas para o dono da loja. ' +
+                'Responda em portugues do Brasil, no maximo 4 linhas curtas. ' +
+                'Diga, nesta ordem e sem rotulos: (1) o que o cliente quer, em uma frase; ' +
+                '(2) o que ja foi respondido a ele; (3) o que falta decidir ou responder. ' +
+                'Nao cumprimente, nao repita o texto do cliente, nao invente nada. ' +
+                'Se o cliente citou veiculo, peca ou valor, inclua.',
+            },
+            {
+              role: 'user',
+              content: 'Conversa:\n' + historicoIA + '\nMotivo da transferencia: ' + reasonLabel,
+            },
+          ],
+        })
+        resumoIA = String(
+          (respIA && respIA.choices && respIA.choices[0] && respIA.choices[0].message
+            ? respIA.choices[0].message.content
+            : '') || '',
+        ).trim()
+        console.log(
+          '[ESCALATION-RESUMO-IA]',
+          JSON.stringify({ ok: resumoIA.length > 0, tamanho: resumoIA.length }),
+        )
+      } catch (eIA) {
+        // IA fora do ar não pode impedir o aviso: cai no texto de reserva.
+        console.log('[ESCALATION-RESUMO-IA-ERR]', String(eIA).slice(0, 200))
+        resumoIA = ''
+      }
+    }
+
     // ---------- Mensagem final ----------
     const clientPart = customerName ? customerName + ' (' + phoneDisplay + ')' : phoneDisplay
+    let corpoAviso = ''
+    if (resumoIA) {
+      corpoAviso =
+        '*RESUMO*\n' +
+        resumoIA +
+        (ultimaFalaCliente ? '\n\n*ÚLTIMA MENSAGEM DO CLIENTE*\n' + ultimaFalaCliente : '')
+    } else {
+      corpoAviso =
+        '*CONVERSA*\n' +
+        (conversa || '(sem mensagens registradas)') +
+        '\n\n*O QUE ELE QUER*\n' +
+        (ultimaFalaCliente || subject)
+    }
+
     const finalMessage =
       '🔔 *ESCALADA* — ' +
       clientPart +
@@ -824,16 +1063,19 @@ onRecordAfterUpdateSuccess((e) => {
       (notaTransf ? ' | ' + notaTransf : '') +
       ' · ' +
       timeStr +
-      '\n\n*CONVERSA*\n' +
-      (conversa || '(sem mensagens registradas)') +
-      '\n\n*O QUE ELE QUER*\n' +
-      (ultimaFalaCliente || subject) +
+      '\n\n' +
+      corpoAviso +
       '\n\n_Para responder: segure ESTA mensagem, escolha Responder e escreva. ' +
       'A IA arruma o texto e envia a ele._'
 
     console.log(
       '[ESCALATION-NOTIFY-PREPARED]',
-      JSON.stringify({ target: '5511947518805', message: finalMessage, motivo: reasonLabel }),
+      JSON.stringify({
+        target: '5511947518805',
+        message: finalMessage,
+        motivo: reasonLabel,
+        comResumoIA: resumoIA.length > 0,
+      }),
     )
 
     // ---------- Vínculo para o comando /r ----------
