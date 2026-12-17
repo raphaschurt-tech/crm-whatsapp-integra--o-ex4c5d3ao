@@ -68,7 +68,7 @@ export const Barcode128: React.FC<Barcode128Props> = ({
   const larguraMm = totalWidthModules * moduleWidthMm
 
   return (
-    <div className={`flex flex-col items-center ${className}`}>
+    <div className={`flex flex-col items-start ${className}`}>
       <svg
         viewBox={`0 0 ${totalWidthModules} ${totalHeight}`}
         preserveAspectRatio="none"

@@ -82,8 +82,8 @@ export const ProductLabel: React.FC<ProductLabelProps> = ({
       {/* Contêiner da área útil 66mm x 26mm */}
       <div className="w-full h-full flex flex-col justify-between leading-none overflow-hidden box-border">
         {/* BLOCO SUPERIOR: Código de Barras Code 128 (do SKU) */}
-        <div className="w-full flex flex-col items-center pt-0">
-          <div className="w-full max-w-[66mm] h-[9mm] flex items-center justify-center overflow-hidden">
+        <div className="w-full flex flex-col items-start pt-0">
+          <div className="w-full max-w-[66mm] h-[9mm] flex items-center justify-start overflow-hidden">
             {/* ⭐ 17/12: o código NÃO é mais esticado (era w-full -> 1,16mm por
                 barra e o leitor não lia). A largura sai de moduleWidthMm, com
                 margem branca de 10 módulos de cada lado, como o padrão manda. */}
