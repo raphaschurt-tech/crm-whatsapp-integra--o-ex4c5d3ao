@@ -92,6 +92,50 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
     }
   }
 
+  // ⭐ 18/12 — CHAVE DE DUPLICATA (o bloqueio que ele pediu)
+  // "eu quero um recibo só referente ao mês, não duplicidade de recibo... se
+  // mandar dois, ele lança os dois recibos. Coloca um bloqueio para não colocar
+  // duplicidade do recibo do mesmo mês."
+  // A contabilidade mandou as férias duas vezes (12/11 e 18/11), com os mesmos
+  // nomes de arquivo e valores diferentes. O dedupe antigo olha
+  // `gmail_message_id`, e são dois e-mails de verdade: passou batido. O assunto
+  // também não serve — um é "AVISOS E RECIBOS DE FÉRIAS FLAVIO, CAETANO E
+  // KENNEDY" e o outro "FÉRIAS KENNEDY, CAETANO E FLAVIO": mesmos nomes, outra
+  // ordem.
+  // A chave usa o que NÃO muda entre reenvios: mês + tipo + papel + a lista
+  // ORDENADA dos nomes dos anexos, sem acento e sem pontuação.
+  function normalizarNome(bruto) {
+    let s = String(bruto || '').toLowerCase()
+    s = s
+      .replace(/[áàâãä]/g, 'a')
+      .replace(/[éèêë]/g, 'e')
+      .replace(/[íìîï]/g, 'i')
+      .replace(/[óòôõö]/g, 'o')
+      .replace(/[úùûü]/g, 'u')
+      .replace(/ç/g, 'c')
+    s = s.replace(/\.pdf$/g, '')
+    s = s.replace(/[^a-z0-9]+/g, '')
+    return s
+  }
+
+  function chaveDedupe(comp, kind, papel, nomes) {
+    const limpos = []
+    for (let i = 0; i < nomes.length; i++) {
+      const n = normalizarNome(nomes[i])
+      if (n) limpos.push(n)
+    }
+    limpos.sort()
+    return (
+      String(comp || '') +
+      '|' +
+      String(kind || '') +
+      '|' +
+      String(papel || '') +
+      '|' +
+      limpos.join(',')
+    )
+  }
+
   function classificar(assunto, dataEmail) {
     const s = String(assunto || '').toUpperCase()
     let kind = 'outro'
@@ -252,7 +296,7 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
       } catch (_) {
         existente = null
       }
-      // ⭐ 18/12 — PAPEL RECALCULADO EM REGISTRO JÁ ARQUIVADO
+      // ⭐ 18/12 — PAPEL E MÊS RECALCULADOS EM REGISTRO JÁ ARQUIVADO
       // Antes era `continue` puro: documento que já tinha PDF nunca mais era
       // reclassificado. O lote que chegou em 01/12 ficou preso com
       // document_role='arquivo' e status='sem_anexo' APESAR de ter os PDFs
@@ -438,14 +482,66 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
         rec.set('status', anexos.length > 0 ? 'arquivado' : 'sem_anexo')
 
         // papel do documento: recibo (o funcionário assina), guia (paga) ou arquivo
+        let nomesParaPapel = []
         try {
-          const nomesParaPapel = []
           for (let q = 0; q < anexos.length; q++) {
             nomesParaPapel.push(anexos[q].nome)
           }
           rec.set('document_role', classificarPapel(nomesParaPapel))
         } catch (ePapel) {
           console.log('[RH-DOC-PAPEL-ERR]', String(ePapel).slice(0, 120))
+        }
+
+        // ⭐ 18/12 — BLOQUEIO DE DUPLICATA DO MESMO MÊS
+        // Se já existe documento ATIVO com a mesma chave (mesmo mês, mesmo
+        // tipo, mesmos anexos), este e-mail é um REENVIO da contabilidade.
+        // Fica ativo o mais NOVO — no caso das férias o reenvio de 18/11 tinha
+        // o salário de dezembro e o de 12/11 o de setembro. O antigo sai da
+        // lista de impressão, mas não é apagado: recibo é documento assinado.
+        try {
+          const papelDoRec = classificarPapel(nomesParaPapel)
+          const chave = chaveDedupe(info.competencia, info.kind, papelDoRec, nomesParaPapel)
+          // id do registro que está sendo gravado (vazio na criação: rec.id só
+          // existe depois do save)
+          let meuId = ''
+          try {
+            if (existente && existente.id) meuId = String(existente.id)
+          } catch (_) {
+            meuId = ''
+          }
+          rec.set('dedupe_key', chave)
+          rec.set('ativo', true)
+          if (chave.length > 20) {
+            const iguais = $app.findRecordsByFilter(
+              'rh_documentos',
+              'dedupe_key = {:k} && ativo = true',
+              '-created',
+              10,
+              0,
+              { k: chave },
+            )
+            for (let d = 0; d < iguais.length; d++) {
+              if (meuId && iguais[d].id === meuId) continue
+              iguais[d].set('ativo', false)
+              iguais[d].set('status', 'duplicado')
+              iguais[d].set(
+                'notes',
+                'Desativado em 18/12/2026: chegou outro e-mail da contabilidade com o ' +
+                  'mesmo mês, mesmo tipo e mesmos anexos. Fica valendo o mais recente.',
+              )
+              $app.save(iguais[d])
+              console.log(
+                '[RH-DOC-DUPLICATA-BLOQUEADA]',
+                JSON.stringify({
+                  chave: chave.slice(0, 90),
+                  desativado: iguais[d].id,
+                  assuntoAntigo: String(iguais[d].getString('title') || '').slice(0, 60),
+                }),
+              )
+            }
+          }
+        } catch (eDup) {
+          console.log('[RH-DOC-DUPLICATA-ERR]', String(eDup).slice(0, 160))
         }
 
         if (anexos.length > 0) {

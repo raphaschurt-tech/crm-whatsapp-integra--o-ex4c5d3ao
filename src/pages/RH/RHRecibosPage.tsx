@@ -62,6 +62,9 @@ interface DocContab {
   file_names?: string
   created: string
   document_role?: string
+  /** ⭐ 18/12 — false = duplicata de outro e-mail da contabilidade. */
+  ativo?: boolean
+  status?: string
 }
 
 const MESES = [
@@ -514,7 +517,17 @@ export default function RHRecibosPage() {
       // SÓ RECIBO (pedido 01/12): guia de pagamento vai para Contas a Pagar e
       // relatório de conferência não é recibo. Aqui fica o que o funcionário
       // assina — é o que ele faz: clica, imprime e pede a assinatura.
-      setDocs((documentos as DocContab[]).filter((d) => d.document_role === 'recibo'))
+      // ⭐ 18/12 — SÓ O RECIBO ATIVO. Ele reclamou: "você enviou dois de cada
+      // funcionário, tá errado, né?... coloca um bloqueio para não colocar
+      // duplicidade". A contabilidade mandou as férias duas vezes (12/11 e
+      // 18/11, valores diferentes) e a tela listava os dois lotes. O bloqueio
+      // desativa o mais antigo (`ativo = false`, `status = 'duplicado'`) e
+      // aqui ele deixa de aparecer, sem ser apagado.
+      setDocs(
+        (documentos as DocContab[]).filter(
+          (d) => d.document_role === 'recibo' && d.ativo !== false && d.status !== 'duplicado',
+        ),
+      )
     } catch (err: any) {
       toast({
         title: 'Erro ao carregar',
