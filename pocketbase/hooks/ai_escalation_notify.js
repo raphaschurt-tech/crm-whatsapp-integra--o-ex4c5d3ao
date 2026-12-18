@@ -30,6 +30,16 @@
 //       o cliente quer. Agora a IA escreve um RESUMO curto.
 //   (c) o dono pediu poder desligar: `escalation_summary_enabled` (para de
 //       gastar IA e mantém o aviso) e `escalation_notify_enabled` (sem aviso).
+//
+// 18/12 — O RESUMO VEIO ERRADO (reclamação dele, mesmo caso do Pedro):
+//   "ele enviou as imagens oferecendo um serviço, não tem nada a ver com o que
+//    você tá falando aí... tem que analisar toda a conversa".
+//   Causa: `txt` era cortado em 160 caracteres ANTES de ir para a IA. A
+//   mensagem do Pedro tem 748 e o pedido real está no FIM ("criei uns dois
+//   modelinhos... a gente pode ver uma curva de 10 a 20 peças"). A IA leu só
+//   a apresentação e chutou "estoque das fotos".
+//   Correções: (1) a IA recebe o texto INTEIRO; (2) `curto` fica só para
+//   exibir no aviso; (3) prompt proíbe supor assunto e manda ler até o fim.
 
 onRecordAfterCreateSuccess((e) => {
   try {
@@ -306,7 +316,13 @@ onRecordAfterCreateSuccess((e) => {
             .trim()
         } catch (_) {}
         if (!txt) continue
-        if (txt.length > 160) txt = txt.slice(0, 157) + '...'
+        // ⭐ 18/12 (caso Pedro): o texto era cortado em 160 caracteres ANTES de
+        // chegar à IA. A mensagem do Pedro tinha 748 e ela leu só até "...moro
+        // em São Paulo, estou cursando direito" — nunca viu que ele oferecia
+        // modelos de arte para o anúncio, e resumiu como "estoque das fotos".
+        // Não foi análise errada: o conteúdo nunca chegou. Agora `txt` vai
+        // INTEIRO para a IA e `curto` é só o recorte que aparece no aviso.
+        const curto = txt.length > 160 ? txt.slice(0, 157) + '...' : txt
         const deMim = Boolean(h.get('fromMe'))
         let hora = ''
         try {
@@ -317,7 +333,7 @@ onRecordAfterCreateSuccess((e) => {
             hora = String(hhBr).padStart(2, '0') + ':' + mh[2]
           }
         } catch (_) {}
-        linhasConversa.push({ deMim: deMim, hora: hora, txt: txt })
+        linhasConversa.push({ deMim: deMim, hora: hora, txt: txt, curto: curto })
       }
 
       // Recorte: últimas 4 mensagens; se nenhuma for do cliente, puxa a última
@@ -338,7 +354,7 @@ onRecordAfterCreateSuccess((e) => {
       conversa = recorte
         .map(
           (l) =>
-            (l.deMim ? 'Rafael' : 'Cliente') + (l.hora ? ' (' + l.hora + ')' : '') + ': ' + l.txt,
+            (l.deMim ? 'Rafael' : 'Cliente') + (l.hora ? ' (' + l.hora + ')' : '') + ': ' + l.curto,
         )
         .join('\n')
 
@@ -347,7 +363,7 @@ onRecordAfterCreateSuccess((e) => {
       // "Solicitação de atendimento humano" (caso Fernando, 01/12).
       for (let qi = linhasConversa.length - 1; qi >= 0; qi--) {
         if (!linhasConversa[qi].deMim) {
-          ultimaFalaCliente = linhasConversa[qi].txt
+          ultimaFalaCliente = linhasConversa[qi].curto
           break
         }
       }
@@ -392,10 +408,8 @@ onRecordAfterCreateSuccess((e) => {
       return
     }
 
-    // ---------- Resumo com IA (17/12) ----------
-    // Antes o aviso repetia a conversa crua em 4 linhas cortadas em 160
-    // caracteres - o "início da conversa" aparecia duas vezes e o motivo real
-    // nunca. Agora a IA lê a conversa inteira e escreve um resumo curto.
+    // ---------- Resumo com IA (17/12, reforçado 18/12) ----------
+    // A IA lê a conversa INTEIRA (texto sem corte) e escreve um resumo curto.
     // Desligando `escalation_summary_enabled`, não há chamada de IA nenhuma.
     let resumoIA = ''
     if (resumoLigado && linhasConversa.length > 0) {
@@ -411,12 +425,21 @@ onRecordAfterCreateSuccess((e) => {
             {
               role: 'system',
               content:
-                'Voce resume conversas de WhatsApp de uma autopecas para o dono da loja. ' +
+                'Voce resume conversas de WhatsApp para o dono de uma autopecas (RPA Auto Pecas). ' +
                 'Responda em portugues do Brasil, no maximo 4 linhas curtas. ' +
-                'Diga, nesta ordem e sem rotulos: (1) o que o cliente quer, em uma frase; ' +
+                'REGRAS OBRIGATORIAS:\n' +
+                '1. Leia a conversa INTEIRA antes de resumir. A mensagem do cliente pode ser ' +
+                'longa e o pedido real costuma estar no FINAL, nao no comeco.\n' +
+                '2. NUNCA suponha o assunto. Nao diga que o cliente quer peca, estoque, preco ' +
+                'ou prazo se ele nao escreveu isso. Muitos contatos NAO sao sobre peca: ' +
+                'podem ser vendedor oferecendo servico, fornecedor, curriculo, cobranca.\n' +
+                '3. Se o cliente esta OFERECENDO algo a loja (servico, arte, produto, ' +
+                'marketing), diga isso com clareza e o que ele propoe.\n' +
+                '4. Nao copie saudacao nem o texto do cliente. Nao invente numero, prazo ou ' +
+                'valor que nao esteja escrito.\n' +
+                'Formato: (1) quem e o cliente e o que ele quer ou propoe, em uma frase; ' +
                 '(2) o que ja foi respondido a ele; (3) o que falta decidir ou responder. ' +
-                'Nao cumprimente, nao repita o texto do cliente, nao invente nada. ' +
-                'Se o cliente citou veiculo, peca ou valor, inclua.',
+                'Sem rotulos, sem cumprimentar.',
             },
             {
               role: 'user',
@@ -920,7 +943,8 @@ onRecordAfterUpdateSuccess((e) => {
             .trim()
         } catch (_) {}
         if (!txt) continue
-        if (txt.length > 160) txt = txt.slice(0, 157) + '...'
+        // ⭐ 18/12: texto INTEIRO para a IA; recorte só para exibir.
+        const curto = txt.length > 160 ? txt.slice(0, 157) + '...' : txt
         const deMim = Boolean(h.get('fromMe'))
         let hora = ''
         try {
@@ -931,7 +955,7 @@ onRecordAfterUpdateSuccess((e) => {
             hora = String(hhBr).padStart(2, '0') + ':' + mh[2]
           }
         } catch (_) {}
-        linhasConversa.push({ deMim: deMim, hora: hora, txt: txt })
+        linhasConversa.push({ deMim: deMim, hora: hora, txt: txt, curto: curto })
       }
 
       let recorte = linhasConversa.slice(-4)
@@ -950,13 +974,13 @@ onRecordAfterUpdateSuccess((e) => {
       conversa = recorte
         .map(
           (l) =>
-            (l.deMim ? 'Rafael' : 'Cliente') + (l.hora ? ' (' + l.hora + ')' : '') + ': ' + l.txt,
+            (l.deMim ? 'Rafael' : 'Cliente') + (l.hora ? ' (' + l.hora + ')' : '') + ': ' + l.curto,
         )
         .join('\n')
 
       for (let qi = linhasConversa.length - 1; qi >= 0; qi--) {
         if (!linhasConversa[qi].deMim) {
-          ultimaFalaCliente = linhasConversa[qi].txt
+          ultimaFalaCliente = linhasConversa[qi].curto
           break
         }
       }
@@ -998,7 +1022,7 @@ onRecordAfterUpdateSuccess((e) => {
       return
     }
 
-    // ---------- Resumo com IA (17/12) ----------
+    // ---------- Resumo com IA (17/12, reforçado 18/12) ----------
     let resumoIA = ''
     if (resumoLigado && linhasConversa.length > 0) {
       try {
@@ -1013,12 +1037,21 @@ onRecordAfterUpdateSuccess((e) => {
             {
               role: 'system',
               content:
-                'Voce resume conversas de WhatsApp de uma autopecas para o dono da loja. ' +
+                'Voce resume conversas de WhatsApp para o dono de uma autopecas (RPA Auto Pecas). ' +
                 'Responda em portugues do Brasil, no maximo 4 linhas curtas. ' +
-                'Diga, nesta ordem e sem rotulos: (1) o que o cliente quer, em uma frase; ' +
+                'REGRAS OBRIGATORIAS:\n' +
+                '1. Leia a conversa INTEIRA antes de resumir. A mensagem do cliente pode ser ' +
+                'longa e o pedido real costuma estar no FINAL, nao no comeco.\n' +
+                '2. NUNCA suponha o assunto. Nao diga que o cliente quer peca, estoque, preco ' +
+                'ou prazo se ele nao escreveu isso. Muitos contatos NAO sao sobre peca: ' +
+                'podem ser vendedor oferecendo servico, fornecedor, curriculo, cobranca.\n' +
+                '3. Se o cliente esta OFERECENDO algo a loja (servico, arte, produto, ' +
+                'marketing), diga isso com clareza e o que ele propoe.\n' +
+                '4. Nao copie saudacao nem o texto do cliente. Nao invente numero, prazo ou ' +
+                'valor que nao esteja escrito.\n' +
+                'Formato: (1) quem e o cliente e o que ele quer ou propoe, em uma frase; ' +
                 '(2) o que ja foi respondido a ele; (3) o que falta decidir ou responder. ' +
-                'Nao cumprimente, nao repita o texto do cliente, nao invente nada. ' +
-                'Se o cliente citou veiculo, peca ou valor, inclua.',
+                'Sem rotulos, sem cumprimentar.',
             },
             {
               role: 'user',
