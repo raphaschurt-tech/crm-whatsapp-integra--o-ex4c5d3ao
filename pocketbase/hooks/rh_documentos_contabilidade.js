@@ -59,7 +59,40 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
   }
 
   // "RPA - FOLHA DE ADIANTAMENTO 10.2026." -> { kind, competencia, employee }
-  function classificar(assunto) {
+  //
+  // ⭐ 18/12 — COMPETÊNCIA DE RESERVA PELA DATA DO E-MAIL
+  // Raphael: "segunda parcela do décimo terceiro não tá aqui também... férias
+  // não apareceu nenhuma". O assunto "RPA - FOLHA 13º PARCELA 02 E GUIA INSS
+  // 13º." e "RPA - AVISOS E RECIBOS DE FÉRIAS..." NÃO têm "MM.AAAA" — a
+  // competência saía vazia, e a tela de Recibos esconde tudo que não tem mês
+  // quando ele filtra por um mês. O documento estava lá, fora de alcance.
+  // Sem data no assunto, vale o mês em que o e-mail chegou.
+  function competenciaDaData(dataEmail) {
+    try {
+      const m = String(dataEmail || '').match(/(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})/)
+      if (!m) return ''
+      const meses = {
+        jan: '01',
+        feb: '02',
+        mar: '03',
+        apr: '04',
+        may: '05',
+        jun: '06',
+        jul: '07',
+        aug: '08',
+        sep: '09',
+        oct: '10',
+        nov: '11',
+        dec: '12',
+      }
+      const mm = meses[m[2].toLowerCase()]
+      return mm ? m[3] + '-' + mm : ''
+    } catch (_) {
+      return ''
+    }
+  }
+
+  function classificar(assunto, dataEmail) {
     const s = String(assunto || '').toUpperCase()
     let kind = 'outro'
     if (s.indexOf('ADIANTAMENTO') !== -1) kind = 'adiantamento'
@@ -96,6 +129,8 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
         .trim()
         .slice(0, 200)
     }
+
+    if (!competencia) competencia = competenciaDaData(dataEmail)
 
     return { kind: kind, competencia: competencia, employee: employee }
   }
@@ -238,9 +273,20 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
           const papelNovo = classificarPapel(nomesExist)
           const papelAntigo = String(existente.getString('document_role') || '')
           const statusAntigo = String(existente.getString('status') || '')
-          if (papelNovo !== papelAntigo || statusAntigo !== 'arquivado') {
+          // Competência vazia tira o documento de TODOS os filtros de mês:
+          // o 13º parcela 2 e os recibos de férias estavam arquivados e
+          // invisíveis. Preenche só quando está vazia, para não sobrescrever
+          // mês que veio certo no assunto do e-mail.
+          const compAntiga = String(existente.getString('competencia') || '')
+          const compNova = compAntiga || competenciaDaData(emailDate)
+          if (
+            papelNovo !== papelAntigo ||
+            statusAntigo !== 'arquivado' ||
+            compNova !== compAntiga
+          ) {
             existente.set('document_role', papelNovo)
             existente.set('status', 'arquivado')
+            if (compNova && compNova !== compAntiga) existente.set('competencia', compNova)
             $app.save(existente)
             console.log(
               '[RH-DOC-PAPEL-CORRIGIDO]',
@@ -249,6 +295,7 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
                 de: papelAntigo,
                 para: papelNovo,
                 statusAntigo: statusAntigo,
+                competencia: compNova,
               }),
             )
           }
@@ -371,7 +418,7 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
         }
       } catch (_) {}
 
-      const info = classificar(subject)
+      const info = classificar(subject, emailDate)
 
       // grava o registro, com ou sem anexo (sem anexo também é informação:
       // mostra que a contabilidade mandou e-mail sem arquivo)
