@@ -143,6 +143,65 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
 
       if (!msgId) continue
 
+      // ⭐ classificarPapel — declaração DENTRO do callback (função no topo do
+      // arquivo dá Hook scoping error no JSVM do Skip Cloud).
+      //
+      // POR QUE EXISTE: a classificação de papel (recibo x guia) foi feita SÓ
+      // pela migração 0202, uma vez. E-mail que chega DEPOIS entra sem papel
+      // nenhum, e a tela de RH filtra por `document_role`. Resultado: a folha
+      // de pagamento de 11/2026 chegou em 04/12 e ficou invisível para ele,
+      // mesmo estando arquivada com os PDFs certos.
+      //
+      // ⭐ FÉRIAS (corrigido 15/12): ele disse "não tem recibo de férias no RH".
+      // O PDF do recibo estava arquivado, mas "Recibo de Férias Flavio.pdf" não
+      // casava com nenhuma regra (só "recibo" NO COMEÇO contava, e aqui começa
+      // com "Aviso de..."), então caía em 'arquivo' e ficava fora do filtro de
+      // recibos. Aviso e recibo de férias passam a contar como recibo.
+      //
+      // ⚠️ Tem de ficar ANTES do bloco que resolve o registro existente: o
+      // recálculo de papel de quem já tem arquivo (18/12) usa esta função.
+      const classificarPapel = (nomesArquivos) => {
+        let temRecibo = false
+        let temGuia = false
+        for (let p = 0; p < nomesArquivos.length; p++) {
+          const n = String(nomesArquivos[p] || '').toLowerCase()
+          if (
+            n.indexOf('recibo') === 0 ||
+            n.indexOf('recibos') === 0 ||
+            n.indexOf('aviso_de_f') !== -1 ||
+            n.indexOf('aviso de f') !== -1 ||
+            n.indexOf('termo_de_rescis') !== -1 ||
+            n.indexOf('termo de rescis') !== -1 ||
+            n.indexOf('termo_de_quita') !== -1 ||
+            n.indexOf('termo de quita') !== -1 ||
+            n.indexOf('folha de pagamento') !== -1 ||
+            n.indexOf('folha_de_pagamento') !== -1 ||
+            n.indexOf('folha de adiantamento') !== -1 ||
+            n.indexOf('folha_de_adiantamento') !== -1 ||
+            n.indexOf('recibo de ferias') !== -1 ||
+            n.indexOf('recibo de férias') !== -1 ||
+            n.indexOf('recibo_de_ferias') !== -1 ||
+            n.indexOf('aviso de ferias') !== -1 ||
+            n.indexOf('aviso de férias') !== -1 ||
+            n.indexOf('aviso_de_ferias') !== -1
+          ) {
+            temRecibo = true
+          } else if (
+            n.indexOf('guia') === 0 ||
+            n.indexOf('pgdasd') !== -1 ||
+            n.indexOf('dare') !== -1 ||
+            n.indexOf('guia_iss') !== -1 ||
+            n.indexOf('_das_') !== -1 ||
+            n.indexOf('guia ') === 0
+          ) {
+            temGuia = true
+          }
+        }
+        if (temRecibo) return 'recibo'
+        if (temGuia) return 'guia'
+        return 'arquivo'
+      }
+
       // já arquivado antes? reprocessa só se estiver sem arquivo
       let existente = null
       try {
@@ -158,7 +217,46 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
       } catch (_) {
         existente = null
       }
-      if (existente && (existente.get('files') || []).length > 0) continue
+      // ⭐ 18/12 — PAPEL RECALCULADO EM REGISTRO JÁ ARQUIVADO
+      // Antes era `continue` puro: documento que já tinha PDF nunca mais era
+      // reclassificado. O lote que chegou em 01/12 ficou preso com
+      // document_role='arquivo' e status='sem_anexo' APESAR de ter os PDFs
+      // dentro. A aba RH → Recibos filtra por document_role === 'recibo':
+      // a folha e o adiantamento de 09/2026 estavam lá, com 4 e 2 PDFs, e
+      // simplesmente não apareciam para ele ("não tô encontrando nada").
+      // Agora quem já tem arquivo tem papel e status recalculados pelos nomes
+      // guardados em `file_names` — sem baixar anexo de novo.
+      if (existente && (existente.get('files') || []).length > 0) {
+        try {
+          let nomesExist = []
+          try {
+            nomesExist = JSON.parse(String(existente.getString('file_names') || '[]'))
+          } catch (_) {
+            nomesExist = []
+          }
+          if (!Array.isArray(nomesExist)) nomesExist = []
+          const papelNovo = classificarPapel(nomesExist)
+          const papelAntigo = String(existente.getString('document_role') || '')
+          const statusAntigo = String(existente.getString('status') || '')
+          if (papelNovo !== papelAntigo || statusAntigo !== 'arquivado') {
+            existente.set('document_role', papelNovo)
+            existente.set('status', 'arquivado')
+            $app.save(existente)
+            console.log(
+              '[RH-DOC-PAPEL-CORRIGIDO]',
+              JSON.stringify({
+                assunto: String(subject || '').slice(0, 60),
+                de: papelAntigo,
+                para: papelNovo,
+                statusAntigo: statusAntigo,
+              }),
+            )
+          }
+        } catch (eRe) {
+          console.log('[RH-DOC-PAPEL-RECALC-ERR]', String(eRe).slice(0, 140))
+        }
+        continue
+      }
 
       // anexos PDF
       let listaAnexos = msg.attachments || msg.files || []
@@ -272,62 +370,6 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
           }
         }
       } catch (_) {}
-
-      // ⭐ classificarPapel — declaração DENTRO do callback (função no topo do
-      // arquivo dá Hook scoping error no JSVM do Skip Cloud).
-      //
-      // POR QUE EXISTE: a classificação de papel (recibo x guia) foi feita SÓ
-      // pela migração 0202, uma vez. E-mail que chega DEPOIS entra sem papel
-      // nenhum, e a tela de RH filtra por `document_role`. Resultado: a folha
-      // de pagamento de 11/2026 chegou em 04/12 e ficou invisível para ele,
-      // mesmo estando arquivada com os PDFs certos.
-      //
-      // ⭐ FÉRIAS (corrigido 15/12): ele disse "não tem recibo de férias no RH".
-      // O PDF do recibo estava arquivado, mas "Recibo de Férias Flavio.pdf" não
-      // casava com nenhuma regra (só "recibo" NO COMEÇO contava, e aqui começa
-      // com "Aviso de..."), então caía em 'arquivo' e ficava fora do filtro de
-      // recibos. Aviso e recibo de férias passam a contar como recibo.
-      const classificarPapel = (nomesArquivos) => {
-        let temRecibo = false
-        let temGuia = false
-        for (let p = 0; p < nomesArquivos.length; p++) {
-          const n = String(nomesArquivos[p] || '').toLowerCase()
-          if (
-            n.indexOf('recibo') === 0 ||
-            n.indexOf('recibos') === 0 ||
-            n.indexOf('aviso_de_f') !== -1 ||
-            n.indexOf('aviso de f') !== -1 ||
-            n.indexOf('termo_de_rescis') !== -1 ||
-            n.indexOf('termo de rescis') !== -1 ||
-            n.indexOf('termo_de_quita') !== -1 ||
-            n.indexOf('termo de quita') !== -1 ||
-            n.indexOf('folha de pagamento') !== -1 ||
-            n.indexOf('folha_de_pagamento') !== -1 ||
-            n.indexOf('folha de adiantamento') !== -1 ||
-            n.indexOf('folha_de_adiantamento') !== -1 ||
-            n.indexOf('recibo de ferias') !== -1 ||
-            n.indexOf('recibo de férias') !== -1 ||
-            n.indexOf('recibo_de_ferias') !== -1 ||
-            n.indexOf('aviso de ferias') !== -1 ||
-            n.indexOf('aviso de férias') !== -1 ||
-            n.indexOf('aviso_de_ferias') !== -1
-          ) {
-            temRecibo = true
-          } else if (
-            n.indexOf('guia') === 0 ||
-            n.indexOf('pgdasd') !== -1 ||
-            n.indexOf('dare') !== -1 ||
-            n.indexOf('guia_iss') !== -1 ||
-            n.indexOf('_das_') !== -1 ||
-            n.indexOf('guia ') === 0
-          ) {
-            temGuia = true
-          }
-        }
-        if (temRecibo) return 'recibo'
-        if (temGuia) return 'guia'
-        return 'arquivo'
-      }
 
       const info = classificar(subject)
 
