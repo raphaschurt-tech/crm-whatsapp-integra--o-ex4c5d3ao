@@ -303,8 +303,8 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
       // dentro. A aba RH → Recibos filtra por document_role === 'recibo':
       // a folha e o adiantamento de 09/2026 estavam lá, com 4 e 2 PDFs, e
       // simplesmente não apareciam para ele ("não tô encontrando nada").
-      // Agora quem já tem arquivo tem papel e status recalculados pelos nomes
-      // guardados em `file_names` — sem baixar anexo de novo.
+      // Agora quem já tem arquivo tem papel, status e mês recalculados pelos
+      // nomes guardados em `file_names` — sem baixar anexo de novo.
       if (existente && (existente.get('files') || []).length > 0) {
         try {
           let nomesExist = []
@@ -495,9 +495,11 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
         // ⭐ 18/12 — BLOQUEIO DE DUPLICATA DO MESMO MÊS
         // Se já existe documento ATIVO com a mesma chave (mesmo mês, mesmo
         // tipo, mesmos anexos), este e-mail é um REENVIO da contabilidade.
-        // Fica ativo o mais NOVO — no caso das férias o reenvio de 18/11 tinha
-        // o salário de dezembro e o de 12/11 o de setembro. O antigo sai da
-        // lista de impressão, mas não é apagado: recibo é documento assinado.
+        // Fica ativo o e-mail MAIS NOVO — no caso das férias o reenvio de 18/11
+        // tinha o salário de dezembro e o de 12/11 o de setembro.
+        // O antigo sai da lista de impressão, mas NÃO é apagado: recibo é
+        // documento assinado, e apagar impediria provar depois qual versão foi
+        // entregue ao funcionário.
         try {
           const papelDoRec = classificarPapel(nomesParaPapel)
           const chave = chaveDedupe(info.competencia, info.kind, papelDoRec, nomesParaPapel)
@@ -520,14 +522,66 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
               0,
               { k: chave },
             )
+            // ⚠️ QUEM FICA ATIVO É O E-MAIL MAIS NOVO, NÃO O GRAVADO POR ÚLTIMO.
+            // Na primeira versão eu comparava pela ordem de gravação e errei:
+            // os dois e-mails de férias entraram no MESMO lote em 01/12 02:40,
+            // e o antigo (12/11) foi gravado 13 segundos DEPOIS do novo (18/11).
+            // Resultado: ficou ativo o cálculo velho, com salário de setembro.
+            // `email_date` vem no formato do Gmail ("Wed, 18 Nov 2026 12:11:19
+            // -0300"); vira AAAAMMDD para comparar como texto.
+            const dataDeEmail = (bruta) => {
+              const m2 = String(bruta || '').match(/(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})/)
+              if (!m2) return ''
+              const mm = {
+                jan: '01',
+                feb: '02',
+                mar: '03',
+                apr: '04',
+                may: '05',
+                jun: '06',
+                jul: '07',
+                aug: '08',
+                sep: '09',
+                oct: '10',
+                nov: '11',
+                dec: '12',
+              }[m2[2].toLowerCase()]
+              if (!mm) return ''
+              const dia = m2[1].length < 2 ? '0' + m2[1] : m2[1]
+              return m2[3] + mm + dia
+            }
+            const dataNova = dataDeEmail(emailDate)
+            let perdeu = false
             for (let d = 0; d < iguais.length; d++) {
               if (meuId && iguais[d].id === meuId) continue
+              const dataAntiga = dataDeEmail(iguais[d].getString('email_date'))
+              // este e-mail é mais VELHO que o que já está gravado: quem sai de
+              // cena é ele, e o outro continua ativo.
+              if (dataNova && dataAntiga && dataNova < dataAntiga) {
+                rec.set('ativo', false)
+                rec.set('status', 'duplicado')
+                rec.set(
+                  'notes',
+                  'Desativado: já existe documento ativo do mesmo mês, com anexos ' +
+                    'iguais, de e-mail mais recente (' +
+                    dataAntiga +
+                    ' contra ' +
+                    dataNova +
+                    ').',
+                )
+                console.log(
+                  '[RH-DOC-DUPLICATA-ANTIGA]',
+                  JSON.stringify({ chave: chave.slice(0, 90), data: dataNova }),
+                )
+                perdeu = true
+                break
+              }
               iguais[d].set('ativo', false)
               iguais[d].set('status', 'duplicado')
               iguais[d].set(
                 'notes',
-                'Desativado em 18/12/2026: chegou outro e-mail da contabilidade com o ' +
-                  'mesmo mês, mesmo tipo e mesmos anexos. Fica valendo o mais recente.',
+                'Desativado: chegou outro e-mail da contabilidade com o mesmo mês, ' +
+                  'mesmo tipo e mesmos anexos. Fica valendo o mais recente.',
               )
               $app.save(iguais[d])
               console.log(
@@ -539,6 +593,7 @@ cronAdd('rh-contabilidade-documentos', '*/10 * * * *', () => {
                 }),
               )
             }
+            if (perdeu) rec.set('dedupe_key', chave)
           }
         } catch (eDup) {
           console.log('[RH-DOC-DUPLICATA-ERR]', String(eDup).slice(0, 160))
