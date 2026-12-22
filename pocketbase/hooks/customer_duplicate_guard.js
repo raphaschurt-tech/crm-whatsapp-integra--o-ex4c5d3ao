@@ -65,7 +65,70 @@ onRecordCreateRequest((e) => {
   const targetGroupType = getGroupType(record.getString('customer_type'))
   const entityLabel = targetGroupType === 'fornecedor' ? 'fornecedor' : 'cliente'
 
-  const allActive = $app.findRecordsByFilter('customers', 'deleted = false', 'created', 10000, 0)
+  // Consulta direcionada (antes carregava todos os clientes ativos a cada save):
+  // traz so os cadastros que podem colidir por CNPJ, CPF ou telefone. As regras
+  // de comparacao exata continuam no loop abaixo, sem mudanca.
+  const SEM_VALOR = '#sem-valor#'
+  const extrasCore = String(record.getString('phones_extra') || '')
+    .split(';')
+    .map(function (x) {
+      return getCorePhoneKey(x)
+    })
+    .filter(function (x) {
+      return Boolean(x)
+    })
+  // Os 8 ultimos digitos do nucleo do telefone aparecem em qualquer variacao
+  // (com/sem DDI 55, com/sem o 9 do celular), entao casam com phones_all.
+  const cauda = function (core) {
+    return core ? core.slice(-8) : SEM_VALOR
+  }
+  const cnpjBusca = cleanCnpj.length === 14 ? cleanCnpj : SEM_VALOR
+  const cnpjFmt =
+    cleanCnpj.length === 14
+      ? cleanCnpj.slice(0, 2) +
+        '.' +
+        cleanCnpj.slice(2, 5) +
+        '.' +
+        cleanCnpj.slice(5, 8) +
+        '/' +
+        cleanCnpj.slice(8, 12) +
+        '-' +
+        cleanCnpj.slice(12)
+      : SEM_VALOR
+  const cpfBusca = cleanCpf.length === 11 ? cleanCpf : SEM_VALOR
+  const cpfFmt =
+    cleanCpf.length === 11
+      ? cleanCpf.slice(0, 3) +
+        '.' +
+        cleanCpf.slice(3, 6) +
+        '.' +
+        cleanCpf.slice(6, 9) +
+        '-' +
+        cleanCpf.slice(9)
+      : SEM_VALOR
+  const tBusca = Date.now()
+  const allActive = $app.findRecordsByFilter(
+    'customers',
+    'deleted = false && id != {:atual} && (cnpj = {:cnpj} || cnpj = {:cnpjFmt} || cpf = {:cpf} || cpf = {:cpfFmt} || phone ~ {:t1} || whatsapp_phone ~ {:t1} || phones_extra ~ {:t1} || phones_all ~ {:t1} || phones_all ~ {:t2} || phones_all ~ {:t3} || phones_all ~ {:t4} || phones_all ~ {:t5})',
+    'created',
+    50,
+    0,
+    {
+      atual: record.id,
+      cnpj: cnpjBusca,
+      cnpjFmt: cnpjFmt,
+      cpf: cpfBusca,
+      cpfFmt: cpfFmt,
+      t1: cauda(phoneCore),
+      t2: cauda(extrasCore[0]),
+      t3: cauda(extrasCore[1]),
+      t4: cauda(extrasCore[2]),
+      t5: cauda(extrasCore[3]),
+    },
+  )
+  console.log(
+    '[DUP-GUARD] candidatos=' + allActive.length + ' ms_consulta=' + (Date.now() - tBusca),
+  )
 
   for (let i = 0; i < allActive.length; i++) {
     const existing = allActive[i]
@@ -221,7 +284,68 @@ onRecordUpdateRequest((e) => {
   const targetGroupType = getGroupType(record.getString('customer_type'))
   const entityLabel = targetGroupType === 'fornecedor' ? 'fornecedor' : 'cliente'
 
-  const allActive = $app.findRecordsByFilter('customers', 'deleted = false', 'created', 10000, 0)
+  // Consulta direcionada (antes carregava todos os clientes ativos a cada save):
+  // traz so os cadastros que podem colidir por CNPJ, CPF ou telefone. As regras
+  // de comparacao exata continuam no loop abaixo, sem mudanca.
+  const SEM_VALOR = '#sem-valor#'
+  const cauda = function (core) {
+    return core ? core.slice(-8) : SEM_VALOR
+  }
+  const cnpjBusca = cleanCnpj.length === 14 ? cleanCnpj : SEM_VALOR
+  const cnpjFmt =
+    cleanCnpj.length === 14
+      ? cleanCnpj.slice(0, 2) +
+        '.' +
+        cleanCnpj.slice(2, 5) +
+        '.' +
+        cleanCnpj.slice(5, 8) +
+        '/' +
+        cleanCnpj.slice(8, 12) +
+        '-' +
+        cleanCnpj.slice(12)
+      : SEM_VALOR
+  const cpfBusca = cleanCpf.length === 11 ? cleanCpf : SEM_VALOR
+  const cpfFmt =
+    cleanCpf.length === 11
+      ? cleanCpf.slice(0, 3) +
+        '.' +
+        cleanCpf.slice(3, 6) +
+        '.' +
+        cleanCpf.slice(6, 9) +
+        '-' +
+        cleanCpf.slice(9)
+      : SEM_VALOR
+  const extrasCore = String(record.getString('phones_extra') || '')
+    .split(';')
+    .map(function (x) {
+      return getCorePhoneKey(x)
+    })
+    .filter(function (x) {
+      return Boolean(x)
+    })
+  const tBusca = Date.now()
+  const allActive = $app.findRecordsByFilter(
+    'customers',
+    'deleted = false && id != {:atual} && (cnpj = {:cnpj} || cnpj = {:cnpjFmt} || cpf = {:cpf} || cpf = {:cpfFmt} || phone ~ {:t1} || whatsapp_phone ~ {:t1} || phones_extra ~ {:t1} || phones_all ~ {:t1} || phones_all ~ {:t2} || phones_all ~ {:t3} || phones_all ~ {:t4} || phones_all ~ {:t5})',
+    'created',
+    50,
+    0,
+    {
+      atual: currentId,
+      cnpj: cnpjBusca,
+      cnpjFmt: cnpjFmt,
+      cpf: cpfBusca,
+      cpfFmt: cpfFmt,
+      t1: cauda(phoneCore),
+      t2: cauda(extrasCore[0]),
+      t3: cauda(extrasCore[1]),
+      t4: cauda(extrasCore[2]),
+      t5: cauda(extrasCore[3]),
+    },
+  )
+  console.log(
+    '[DUP-GUARD] candidatos=' + allActive.length + ' ms_consulta=' + (Date.now() - tBusca),
+  )
 
   for (let i = 0; i < allActive.length; i++) {
     const existing = allActive[i]
