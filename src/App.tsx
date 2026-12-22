@@ -31,6 +31,7 @@ import SettingsPage from './pages/Settings/SettingsPage'
 import OrcamentoPublicoPage from './pages/Public/OrcamentoPublicoPage'
 import ProductionOrderList from './pages/Stock/ProductionOrderList'
 import StockAuditPage from './pages/Stock/StockAuditPage'
+import StockEntryPage from './pages/Stock/StockEntryPage'
 import ServicesPage from './pages/Services/ServicesPage'
 import FinancialPage from './pages/Financial/FinancialPage'
 import ContasPagarPage from './pages/Financial/ContasPagarPage'
@@ -77,6 +78,7 @@ export function App() {
                 <Route path="produtos/:id" element={<ProductDetail />} />
                 <Route path="produtos/:id/editar" element={<ProductForm />} />
                 <Route path="estoque/auditoria" element={<StockAuditPage />} />
+                <Route path="estoque/entrada" element={<StockEntryPage />} />
                 <Route path="familias" element={<FamilyList />} />
                 <Route path="servicos" element={<ServicesPage />} />
                 <Route path="ordens-producao" element={<ProductionOrderList />} />

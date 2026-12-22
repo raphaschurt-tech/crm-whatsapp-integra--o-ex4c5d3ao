@@ -51,6 +51,13 @@ export interface PrintLabelsModalProps {
    */
   initialProducts?: Product[]
   /**
+   * Quantas etiquetas por produto, quando a tela de origem já sabe.
+   * A Entrada de Estoque manda aqui o que o Raphael digitou na coluna
+   * "Etiquetas" — porque às vezes vem 4 peças na mesma embalagem e ele quer
+   * UMA etiqueta só (pedido de 22/12/2026).
+   */
+  initialQuantities?: Record<string, number>
+  /**
    * @deprecated Não mais utilizado para evitar varredura global na abertura. Mantido por retrocompatibilidade de tipagem.
    */
   allProducts?: Product[]
@@ -60,6 +67,7 @@ export const PrintLabelsModal: React.FC<PrintLabelsModalProps> = ({
   open,
   onOpenChange,
   initialProducts = [],
+  initialQuantities,
 }) => {
   // -------------------------------------------------------------
   // ESTADOS DA SELEÇÃO CONSOLIDADA (POOL ÚNICO POR ID COM VIAS)
@@ -109,7 +117,11 @@ export const PrintLabelsModal: React.FC<PrintLabelsModalProps> = ({
       initialProducts.forEach((p) => {
         if (p && p.id) {
           nextMap.set(p.id, p)
-          nextQuantities[p.id] = 1
+          const qtdInformada =
+            initialQuantities && initialQuantities[p.id] !== undefined
+              ? Number(initialQuantities[p.id])
+              : 0
+          nextQuantities[p.id] = qtdInformada > 0 ? qtdInformada : 1
           nextIds.push(p.id)
         }
       })
@@ -143,7 +155,7 @@ export const PrintLabelsModal: React.FC<PrintLabelsModalProps> = ({
         setAvailableFamilies(Array.from(set).sort((a, b) => a.localeCompare(b)))
       })
     }
-  }, [open, initialProducts])
+  }, [open, initialProducts, initialQuantities])
 
   // -------------------------------------------------------------
   // M7: DEBOUNCE ~300ms + MÍNIMO 2 CARACTERES

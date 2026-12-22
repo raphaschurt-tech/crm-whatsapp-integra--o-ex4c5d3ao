@@ -1,0 +1,514 @@
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { Package, ScanLine, Trash2, Printer, CheckCircle2, Plus, Save } from 'lucide-react'
+import pb from '@/lib/pocketbase/client'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { toast } from '@/hooks/use-toast'
+import { PrintLabelsModal } from '@/components/PrintLabelsModal'
+import { getProduct } from '@/services/products'
+import { Product } from '@/types/crm'
+
+type ItemEntrada = {
+  id: string
+  product_id: string
+  sku: string
+  nome: string
+  code_read: string
+  quantity: number
+  location: string
+  estoque_atual: number
+  reservado: number
+  labels: number
+}
+
+type Ambiguo = { id: string; sku: string; nome: string; como: string; estoque: number }
+
+/**
+ * ENTRADA DE ESTOQUE — pedido do Raphael em 22/12/2026 (voz).
+ *
+ * O fluxo que ele descreveu:
+ *   1. escolhe a origem: nota recebida ou OS sem nota
+ *   2. bipa ou digita o código do fornecedor + quantidade
+ *      - o MESMO código soma na linha que já existe
+ *      - outro código abre uma linha nova
+ *   3. vai bipando e empilhando (o que já bipou fica na lista ao lado)
+ *   4. no final clica salvar -> grava, dá entrada no estoque e gera o relatório
+ *   5. no relatório: quantidade, LOCALIZAÇÃO, o que está reservado por OS,
+ *      e abre a impressão de etiqueta com a quantidade por SKU
+ */
+export default function StockEntryPage() {
+  const [sessaoId, setSessaoId] = useState('')
+  const [codigoSessao, setCodigoSessao] = useState('')
+  const [origin, setOrigin] = useState<'nota' | 'os'>('nota')
+  const [reference, setReference] = useState('')
+  const [supplier, setSupplier] = useState('')
+
+  const [itens, setItens] = useState<ItemEntrada[]>([])
+  const [codigo, setCodigo] = useState('')
+  const [qtd, setQtd] = useState('1')
+  const [buscando, setBuscando] = useState(false)
+  const [carregando, setCarregando] = useState(false)
+  const [salvando, setSalvando] = useState(false)
+
+  const [ambiguos, setAmbiguos] = useState<Ambiguo[] | null>(null)
+  const [codigoPendente, setCodigoPendente] = useState('')
+
+  const [relatorio, setRelatorio] = useState<any[] | null>(null)
+  const [resumo, setResumo] = useState<{ itens: number; qtd: number } | null>(null)
+  const [labelsOpen, setLabelsOpen] = useState(false)
+  const [labelProducts, setLabelProducts] = useState<Product[]>([])
+  const [labelQuantities, setLabelQuantities] = useState<Record<string, number>>({})
+
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const carregarItens = useCallback(async (sid: string) => {
+    if (!sid) return
+    setCarregando(true)
+    try {
+      const r = await pb.send<any>(
+        `/backend/v1/stock/entrada/itens?session_id=${encodeURIComponent(sid)}`,
+        { method: 'GET' },
+      )
+      setItens(r.itens || [])
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao carregar',
+        description: e?.message || 'Tente de novo.',
+        variant: 'destructive',
+      })
+    } finally {
+      setCarregando(false)
+    }
+  }, [])
+
+  const iniciarSessao = async () => {
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/entrada/iniciar', {
+        method: 'POST',
+        body: { origin, reference, supplier },
+      })
+      setSessaoId(r.id)
+      setCodigoSessao(r.code)
+      setItens([])
+      setTimeout(() => inputRef.current?.focus(), 100)
+    } catch (e: any) {
+      toast({
+        title: 'Erro ao abrir a entrada',
+        description: e?.message || '',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const bipar = async (code: string, productId = '', quantidade = 1) => {
+    if (!sessaoId) {
+      toast({
+        title: 'Abra a entrada primeiro',
+        description: 'Escolha nota ou OS e clique em Abrir.',
+        variant: 'destructive',
+      })
+      return
+    }
+    const c = (code || '').trim()
+    if (!c && !productId) return
+    setBuscando(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/entrada/bipar', {
+        method: 'POST',
+        body: { session_id: sessaoId, code: c, product_id: productId, quantity: quantidade },
+      })
+      if (r.situacao === 'ambiguo') {
+        setAmbiguos(r.ambiguos || [])
+        setCodigoPendente(c)
+        return
+      }
+      if (!r.encontrado) {
+        toast({
+          title: 'Não achei',
+          description: r.mensagem || `Código ${c}`,
+          variant: 'destructive',
+        })
+        return
+      }
+      toast({ title: r.somou ? 'Somado' : 'Adicionado', description: r.mensagem })
+      await carregarItens(sessaoId)
+      setCodigo('')
+      setQtd('1')
+      inputRef.current?.focus()
+    } catch (e: any) {
+      toast({ title: 'Erro no bipe', description: e?.message || '', variant: 'destructive' })
+    } finally {
+      setBuscando(false)
+    }
+  }
+
+  const escolherAmbiguo = async (a: Ambiguo) => {
+    setAmbiguos(null)
+    await bipar(codigoPendente, a.id, Number(qtd) || 1)
+    setCodigoPendente('')
+  }
+
+  const ajustarQtd = async (item: ItemEntrada, valor: number) => {
+    if (!(valor > 0)) return
+    try {
+      await pb.send('/backend/v1/stock/entrada/item', {
+        method: 'POST',
+        body: { item_id: item.id, quantity: valor },
+      })
+      await carregarItens(sessaoId)
+    } catch (e: any) {
+      toast({ title: 'Erro', description: e?.message || '', variant: 'destructive' })
+    }
+  }
+
+  const remover = async (item: ItemEntrada) => {
+    try {
+      await pb.send('/backend/v1/stock/entrada/remover', {
+        method: 'POST',
+        body: { item_id: item.id },
+      })
+      await carregarItens(sessaoId)
+    } catch (e: any) {
+      toast({ title: 'Erro', description: e?.message || '', variant: 'destructive' })
+    }
+  }
+
+  const finalizar = async () => {
+    if (!sessaoId) return
+    setSalvando(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/entrada/finalizar', {
+        method: 'POST',
+        body: { session_id: sessaoId },
+      })
+      setRelatorio(r.relatorio || [])
+      setResumo({ itens: r.total_itens, qtd: r.total_quantidade })
+      toast({
+        title: 'Entrada gravada',
+        description: `${r.total_itens} itens, ${r.total_quantidade} peças no estoque.`,
+      })
+    } catch (e: any) {
+      toast({ title: 'Erro ao finalizar', description: e?.message || '', variant: 'destructive' })
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  const abrirEtiquetas = async () => {
+    // carrega os produtos do relatório e abre o modal de etiqueta já com eles,
+    // levando a quantidade de etiquetas que ele digitou (às vezes vem 4 peças
+    // na mesma embalagem e ele quer UMA etiqueta só)
+    const lista: Product[] = []
+    const qtds: Record<string, number> = {}
+    for (const r of relatorio || []) {
+      try {
+        const it = itens.find((x) => x.sku === r.sku)
+        if (it?.product_id) {
+          const p = await getProduct(it.product_id)
+          if (p) {
+            lista.push(p)
+            if (it.labels && it.labels > 0) qtds[p.id] = it.labels
+          }
+        }
+      } catch (_) {}
+    }
+    setLabelProducts(lista)
+    setLabelQuantities(qtds)
+    setLabelsOpen(true)
+  }
+
+  const novaEntrada = () => {
+    setSessaoId('')
+    setCodigoSessao('')
+    setReference('')
+    setSupplier('')
+    setItens([])
+    setRelatorio(null)
+    setResumo(null)
+  }
+
+  const totalQtd = itens.reduce((s, i) => s + Number(i.quantity || 0), 0)
+
+  // ---------------- tela de relatório (depois de finalizar)
+  if (relatorio) {
+    return (
+      <div className="p-6 max-w-5xl mx-auto">
+        <div className="flex items-center gap-3 mb-4">
+          <CheckCircle2 className="h-7 w-7 text-green-600" />
+          <div>
+            <h1 className="text-2xl font-bold">Entrada gravada</h1>
+            <p className="text-sm text-muted-foreground">
+              {codigoSessao} · {resumo?.itens} itens · {resumo?.qtd} peças
+            </p>
+          </div>
+        </div>
+
+        <div className="border rounded-lg overflow-hidden mb-6">
+          <table className="w-full text-sm">
+            <thead className="bg-muted">
+              <tr>
+                <th className="text-left p-2">SKU</th>
+                <th className="text-left p-2">Produto</th>
+                <th className="text-right p-2">Qtd</th>
+                <th className="text-right p-2">Estoque</th>
+                <th className="text-left p-2">Localização</th>
+                <th className="text-right p-2">Etiquetas</th>
+              </tr>
+            </thead>
+            <tbody>
+              {relatorio.map((r, i) => (
+                <tr key={i} className="border-t">
+                  <td className="p-2 font-mono">{r.sku}</td>
+                  <td className="p-2">{r.nome}</td>
+                  <td className="p-2 text-right font-semibold">{r.quantidade}</td>
+                  <td className="p-2 text-right">
+                    {r.estoque_antes} → {r.estoque_depois}
+                  </td>
+                  <td className="p-2">
+                    {r.location ? (
+                      <Badge variant="secondary">{r.location}</Badge>
+                    ) : (
+                      <span className="text-muted-foreground">sem localização</span>
+                    )}
+                  </td>
+                  <td className="p-2 text-right">{r.labels || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex gap-3">
+          <Button onClick={abrirEtiquetas}>
+            <Printer className="h-4 w-4 mr-2" /> Imprimir etiquetas
+          </Button>
+          <Button variant="outline" onClick={novaEntrada}>
+            Nova entrada
+          </Button>
+        </div>
+
+        <PrintLabelsModal
+          open={labelsOpen}
+          onOpenChange={setLabelsOpen}
+          initialProducts={labelProducts}
+          initialQuantities={labelQuantities}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="p-6 max-w-5xl mx-auto">
+      <div className="flex items-center gap-3 mb-4">
+        <Package className="h-7 w-7" />
+        <div>
+          <h1 className="text-2xl font-bold">Entrada de Estoque</h1>
+          <p className="text-sm text-muted-foreground">
+            Bipe ou digite o código do fornecedor. O mesmo código soma; outro abre linha nova.
+          </p>
+        </div>
+      </div>
+
+      {!sessaoId ? (
+        <div className="border rounded-lg p-4 space-y-4 max-w-xl">
+          <div>
+            <Label>De onde vem</Label>
+            <Select value={origin} onValueChange={(v) => setOrigin(v as 'nota' | 'os')}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="nota">Nota recebida</SelectItem>
+                <SelectItem value="os">OS sem nota</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label>Referência (nº da nota, nº da OS, fornecedor)</Label>
+            <Input
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+              placeholder="Ex.: 23820 ou PED-0009"
+            />
+          </div>
+          <div>
+            <Label>Fornecedor (opcional)</Label>
+            <Input
+              value={supplier}
+              onChange={(e) => setSupplier(e.target.value)}
+              placeholder="Ex.: DPA"
+            />
+          </div>
+          <Button onClick={iniciarSessao}>
+            <Plus className="h-4 w-4 mr-2" /> Abrir entrada
+          </Button>
+        </div>
+      ) : (
+        <>
+          <div className="flex items-center gap-2 mb-4 text-sm">
+            <Badge>{codigoSessao}</Badge>
+            <Badge variant="secondary">{origin === 'os' ? 'OS sem nota' : 'Nota recebida'}</Badge>
+            {reference && <span className="text-muted-foreground">ref.: {reference}</span>}
+            {supplier && <span className="text-muted-foreground">· {supplier}</span>}
+          </div>
+
+          <div className="flex gap-2 mb-4">
+            <div className="flex-1">
+              <Label>Código (bipe ou digite)</Label>
+              <Input
+                ref={inputRef}
+                value={codigo}
+                onChange={(e) => setCodigo(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    bipar(codigo, '', Number(qtd) || 1)
+                  }
+                }}
+                placeholder="SKU, código do fornecedor ou código de barras"
+                autoFocus
+              />
+            </div>
+            <div className="w-24">
+              <Label>Qtd</Label>
+              <Input value={qtd} onChange={(e) => setQtd(e.target.value)} inputMode="numeric" />
+            </div>
+            <div className="self-end">
+              <Button onClick={() => bipar(codigo, '', Number(qtd) || 1)} disabled={buscando}>
+                <ScanLine className="h-4 w-4 mr-2" /> {buscando ? '...' : 'Bipar'}
+              </Button>
+            </div>
+          </div>
+
+          <div className="border rounded-lg overflow-hidden mb-4">
+            <table className="w-full text-sm">
+              <thead className="bg-muted">
+                <tr>
+                  <th className="text-left p-2">SKU</th>
+                  <th className="text-left p-2">Produto</th>
+                  <th className="text-right p-2">Qtd</th>
+                  <th className="text-left p-2">Localização</th>
+                  <th className="text-right p-2">Reservado</th>
+                  <th className="text-right p-2">Etiquetas</th>
+                  <th className="p-2"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {itens.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="p-4 text-center text-muted-foreground">
+                      {carregando ? 'Carregando...' : 'Nenhum item ainda. Bipe o primeiro código.'}
+                    </td>
+                  </tr>
+                )}
+                {itens.map((it) => (
+                  <tr key={it.id} className="border-t">
+                    <td className="p-2 font-mono">{it.sku}</td>
+                    <td className="p-2">{it.nome}</td>
+                    <td className="p-2 text-right">
+                      <Input
+                        className="w-20 ml-auto text-right h-8"
+                        defaultValue={it.quantity}
+                        onBlur={(e) => {
+                          const v = Number(e.target.value)
+                          if (v !== it.quantity) ajustarQtd(it, v)
+                        }}
+                      />
+                    </td>
+                    <td className="p-2">
+                      {it.location ? (
+                        <Badge variant="secondary">{it.location}</Badge>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
+                    <td className="p-2 text-right">
+                      {it.reservado > 0 ? <Badge variant="destructive">{it.reservado}</Badge> : '—'}
+                    </td>
+                    <td className="p-2 text-right">
+                      <Input
+                        className="w-20 ml-auto text-right h-8"
+                        type="number"
+                        min={0}
+                        placeholder="qtd"
+                        defaultValue={it.labels || ''}
+                        onBlur={async (e) => {
+                          const v = Number(e.target.value) || 0
+                          if (v === it.labels) return
+                          try {
+                            await pb.send('/backend/v1/stock/entrada/item', {
+                              method: 'POST',
+                              body: { item_id: it.id, labels: v },
+                            })
+                            setItens((prev) =>
+                              prev.map((x) => (x.id === it.id ? { ...x, labels: v } : x)),
+                            )
+                          } catch (_) {}
+                        }}
+                      />
+                    </td>
+                    <td className="p-2">
+                      <Button variant="ghost" size="sm" onClick={() => remover(it)}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <div className="text-sm text-muted-foreground">
+              {itens.length} itens · {totalQtd} peças
+            </div>
+            <Button onClick={finalizar} disabled={salvando || itens.length === 0}>
+              <Save className="h-4 w-4 mr-2" />{' '}
+              {salvando ? 'Gravando...' : 'Finalizar e dar entrada'}
+            </Button>
+          </div>
+        </>
+      )}
+
+      <Dialog open={!!ambiguos} onOpenChange={(o) => !o && setAmbiguos(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Qual é o produto?</DialogTitle>
+            <DialogDescription>
+              Este código serve para mais de um produto. Escolha qual é.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 max-h-80 overflow-auto">
+            {(ambiguos || []).map((a) => (
+              <Button
+                key={a.id}
+                variant="outline"
+                className="w-full justify-start"
+                onClick={() => escolherAmbiguo(a)}
+              >
+                <span className="font-mono mr-2">{a.sku}</span>
+                <span className="truncate">{a.nome}</span>
+              </Button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

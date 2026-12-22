@@ -8,6 +8,7 @@ import {
   FileText,
   Users,
   Package,
+  PackagePlus,
   ScanLine,
   Layers,
   Factory,
@@ -154,6 +155,12 @@ export default function Layout() {
             label: 'Auditoria de Localização',
             path: '/estoque/auditoria',
             icon: ScanLine,
+          },
+          {
+            id: 'entrada-estoque',
+            label: 'Entrada de Estoque',
+            path: '/estoque/entrada',
+            icon: PackagePlus,
           },
           { id: 'familias', label: 'Famílias', path: '/familias', icon: Layers },
           {
