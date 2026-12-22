@@ -2261,7 +2261,15 @@ onRecordAfterCreateSuccess((e) => {
               stockApiUrl = setting.getString('stock_api_url')
             }
           } catch (_) {}
-          if (stockApiUrl) {
+          // PAUSA REVERSIVEL (0250, 22/12/2026): com settings.souis_sync_paused
+          // ligado, esta consulta ao vivo nao sai. Apontado pela Harmonia: ela
+          // era o unico consumidor fora da pausa (e ainda chamava sem token).
+          let pausadoAgora = false
+          try {
+            const sPausa = $app.findFirstRecordByFilter('settings', "id != ''")
+            if (sPausa && sPausa.get('souis_sync_paused') === true) pausadoAgora = true
+          } catch (_) {}
+          if (stockApiUrl && !pausadoAgora) {
             const res = $http.send({
               url: stockApiUrl + '?search=' + encodeURIComponent(cleanSku),
               method: 'GET',
