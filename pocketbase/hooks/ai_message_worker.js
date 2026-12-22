@@ -3123,13 +3123,24 @@ onRecordAfterCreateSuccess((e) => {
         digitosPhone === DONO ||
         (digitosPhone.length >= 12 && digitosPhone.slice(2) === DONO.slice(2))
 
-      // JA RECEBEU? (pergunta do dono 15/12: "da pra distinguir quem ja foi
-      // enviada essa imagem pra nao enviar duas vezes?")
-      // O isFirstAiReplyInConversation nao serve: ele volta a ser true depois de
-      // 12h sem conversa, e o cliente receberia a imagem de novo. A marca aqui e
-      // PERMANENTE: procura no historico se este telefone ja recebeu o aviso.
+      // JA RECEBEU HOJE? (regra do dono, 21/12/2026)
+      // "Corrija a duplicidade em envio, mas se essa pessoa mandar em algum outro
+      //  dia de novo, manda de novo, porque as vezes ele esqueceu, nao leu."
+      // Antes a marca era PERMANENTE: quem recebeu uma vez nunca mais recebia.
+      // Agora vale POR DIA (fuso de Brasilia): dentro do mesmo dia nao repete;
+      // em outro dia, manda de novo.
       let jaRecebeuAviso = false
       try {
+        // inicio do dia em Brasilia (UTC-3) -> em UTC
+        const agoraBR = new Date(Date.now() - 3 * 3600 * 1000)
+        const inicioDiaBR = Date.UTC(
+          agoraBR.getUTCFullYear(),
+          agoraBR.getUTCMonth(),
+          agoraBR.getUTCDate(),
+          3,
+          0,
+          0,
+        )
         // O banco NAO responde a filtro que COMBINA phone.phone com status ou
         // messageId (testado 16/12: zero resultados mesmo existindo o registro).
         // Por isso a checagem e feita em memoria: pega as mensagens deste
@@ -3137,10 +3148,11 @@ onRecordAfterCreateSuccess((e) => {
         const cleanBusca = String(phone || '').replace(/'/g, "\\'")
         const msgsPhone = $app.findRecordsByFilter(
           'webhook_received',
-          "phone.phone = '" + cleanBusca + "'",
+          "phone.phone = '" + cleanBusca + "' && created >= {:desde}",
           '-created',
           60,
           0,
+          { desde: new Date(inicioDiaBR).toISOString().replace('T', ' ').replace('Z', 'Z') },
         )
         if (msgsPhone && msgsPhone.length > 0) {
           for (let im = 0; im < msgsPhone.length; im++) {
@@ -3213,10 +3225,25 @@ onRecordAfterCreateSuccess((e) => {
                   '='
               }
 
-              const legendaAviso = String(
-                cfgAviso.getString('aviso_ferias_legenda') ||
-                  'AVISO DE FERIAS: trabalhamos ate 18/12. Retornamos em 04/01/2027.',
-              ).slice(0, 500)
+              // ⭐ 21/12 — TEXTO CORRIGIDO. O anterior dizia "Trabalhamos ate
+              // 18/12", e isso foi enviado a 45 clientes DEPOIS do dia 18: um
+              // perguntou "Estao trabalhando ainda?" as 19h18 e recebeu, em
+              // resposta, um aviso de que a loja tinha fechado no dia 18.
+              // O texto usa as datas de settings (aviso_ferias_ate) quando
+              // existirem, e cai neste padrao so se faltar.
+              let legendaAviso = ''
+              try {
+                legendaAviso = String(cfgAviso.getString('aviso_ferias_legenda') || '').trim()
+              } catch (_) {
+                legendaAviso = ''
+              }
+              if (!legendaAviso) {
+                legendaAviso =
+                  'Ola! Estamos em recesso de fim de ano e voltamos em 04/01/2027. ' +
+                  'Deixamos sua mensagem registrada e respondemos assim que retornarmos. ' +
+                  'Boas Festas! — RPA Auto Pecas'
+              }
+              legendaAviso = legendaAviso.slice(0, 500)
               const extAv = arquivoAviso.toLowerCase()
               const mimeAv = extAv.indexOf('.png') >= 0 ? 'image/png' : 'image/jpeg'
 
