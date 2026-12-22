@@ -298,11 +298,11 @@ export default function StockEntryPage() {
             <thead className="bg-muted">
               <tr>
                 <th className="text-left p-2">SKU</th>
-                <th className="text-left p-2">Produto</th>
+                <th className="text-left p-2">Descrição</th>
                 <th className="text-right p-2">Qtd</th>
-                <th className="text-right p-2">Estoque</th>
-                <th className="text-left p-2">Localização</th>
+                <th className="text-left p-2">Endereço</th>
                 <th className="text-right p-2">Etiquetas</th>
+                <th className="text-right p-2">Estoque</th>
               </tr>
             </thead>
             <tbody>
@@ -311,9 +311,6 @@ export default function StockEntryPage() {
                   <td className="p-2 font-mono">{r.sku}</td>
                   <td className="p-2">{r.nome}</td>
                   <td className="p-2 text-right font-semibold">{r.quantidade}</td>
-                  <td className="p-2 text-right">
-                    {r.estoque_antes} → {r.estoque_depois}
-                  </td>
                   <td className="p-2">
                     {r.location ? (
                       <Badge variant="secondary">{r.location}</Badge>
@@ -322,6 +319,9 @@ export default function StockEntryPage() {
                     )}
                   </td>
                   <td className="p-2 text-right">{r.labels || '—'}</td>
+                  <td className="p-2 text-right">
+                    {r.estoque_antes} → {r.estoque_depois}
+                  </td>
                 </tr>
               ))}
             </tbody>
