@@ -355,6 +355,16 @@ routerAdd(
 
     // ---- 4. escolhe a caixa mais vazia dentro das colunas certas
     // Prefere caixa com menos de 4 SKU. Empate: menos unidades.
+    // CURVA ABC (22/12): produto classe A vai primeiro para a faixa do olho
+    // (fileiras C, D, E) — o dono pediu "fileira 3, 4, 5, nivel do olho".
+    // O resto vai para qualquer fileira. Em empate: menos SKU, menos unidades.
+    const abcClasse = String(prod.getString('abc_class') || '').toUpperCase()
+    const ehClasseA = abcClasse === 'A'
+
+    function faixaOlho(fileira) {
+      return fileira === 'C' || fileira === 'D' || fileira === 'E' ? 0 : 1
+    }
+
     let melhor = null
     for (let i = 0; i < cols.length; i++) {
       const rowsArr = String(cols[i].rows || '').split(',')
@@ -367,11 +377,16 @@ routerAdd(
         const qtd = ocupacao[k] || 0
         const un = unidades[k] || 0
         const cheia = qtd >= 4 ? 1 : 0
+        const olho = ehClasseA ? faixaOlho(fileira) : 0
         if (
           !melhor ||
-          cheia < melhor.cheia ||
-          (cheia === melhor.cheia && qtd < melhor.ocupacao) ||
-          (cheia === melhor.cheia && qtd === melhor.ocupacao && un < melhor.unidades)
+          olho < melhor.olho ||
+          (olho === melhor.olho && cheia < melhor.cheia) ||
+          (olho === melhor.olho && cheia === melhor.cheia && qtd < melhor.ocupacao) ||
+          (olho === melhor.olho &&
+            cheia === melhor.cheia &&
+            qtd === melhor.ocupacao &&
+            un < melhor.unidades)
         ) {
           melhor = {
             shelf: cols[i].shelf,
@@ -380,6 +395,7 @@ routerAdd(
             ocupacao: qtd,
             unidades: un,
             cheia: cheia,
+            olho: olho,
           }
         }
       }
