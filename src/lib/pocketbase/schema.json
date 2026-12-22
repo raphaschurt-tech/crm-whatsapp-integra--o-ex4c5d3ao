@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-22T20:08:15.541Z",
+  "generatedAt": "2026-12-22T20:17:04.992Z",
   "collections": [
     {
       "name": "users",
@@ -6855,6 +6855,19 @@
             "onCreate",
             "onUpdate"
           ]
+        },
+        {
+          "name": "nfe",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "nfe_processed"
+        },
+        {
+          "name": "conferencia",
+          "type": "json",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

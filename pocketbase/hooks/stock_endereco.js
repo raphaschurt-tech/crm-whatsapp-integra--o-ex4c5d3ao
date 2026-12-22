@@ -318,8 +318,12 @@ routerAdd(
       })
     }
 
-    // ---- 3. ocupação de cada caixa dessas colunas
+    // ---- 3. ocupacao de cada caixa dessas colunas
+    // REGRA DO DONO (22/12): cada caixa comporta 4 SKU (nao 4 itens), e cada
+    // SKU pode ter no maximo 10 unidades. A caixa cheia de verdade e a que
+    // ja tem 4 SKU. Conta SKU e unidades para escolher a mais vazia.
     const ocupacao = {}
+    const unidades = {}
     let produtos = []
     try {
       produtos = $app.findRecordsByFilter(
@@ -345,9 +349,12 @@ routerAdd(
       const k = s + '|' + f + '|' + c
       if (!ocupacao[k]) ocupacao[k] = 0
       ocupacao[k]++
+      if (!unidades[k]) unidades[k] = 0
+      unidades[k] += Number(p.get('stock_quantity') || 0)
     }
 
     // ---- 4. escolhe a caixa mais vazia dentro das colunas certas
+    // Prefere caixa com menos de 4 SKU. Empate: menos unidades.
     let melhor = null
     for (let i = 0; i < cols.length; i++) {
       const rowsArr = String(cols[i].rows || '').split(',')
@@ -358,8 +365,22 @@ routerAdd(
         if (!fileira) continue
         const k = cols[i].shelf + '|' + fileira + '|' + cols[i].col
         const qtd = ocupacao[k] || 0
-        if (!melhor || qtd < melhor.ocupacao) {
-          melhor = { shelf: cols[i].shelf, row: fileira, col: cols[i].col, ocupacao: qtd }
+        const un = unidades[k] || 0
+        const cheia = qtd >= 4 ? 1 : 0
+        if (
+          !melhor ||
+          cheia < melhor.cheia ||
+          (cheia === melhor.cheia && qtd < melhor.ocupacao) ||
+          (cheia === melhor.cheia && qtd === melhor.ocupacao && un < melhor.unidades)
+        ) {
+          melhor = {
+            shelf: cols[i].shelf,
+            row: fileira,
+            col: cols[i].col,
+            ocupacao: qtd,
+            unidades: un,
+            cheia: cheia,
+          }
         }
       }
     }
@@ -383,6 +404,7 @@ routerAdd(
         location_3: melhor.col,
         endereco: melhor.shelf + '-' + melhor.row + '-' + melhor.col,
         ocupacao: melhor.ocupacao,
+        unidades: melhor.unidades,
       },
       mensagem:
         'Sugestao: ' +
@@ -395,7 +417,9 @@ routerAdd(
         grupo +
         ', ' +
         melhor.ocupacao +
-        ' produtos la).',
+        ' SKU, ' +
+        melhor.unidades +
+        ' unidades la).',
     })
   },
   $apis.requireAuth(),

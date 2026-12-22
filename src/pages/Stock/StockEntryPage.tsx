@@ -78,6 +78,13 @@ export default function StockEntryPage() {
   const [labelProducts, setLabelProducts] = useState<Product[]>([])
   const [labelQuantities, setLabelQuantities] = useState<Record<string, number>>({})
 
+  // CONFERENCIA CONTRA A NOTA (pedido 22/12): comparar o que foi bipado com
+  // o que a nota diz, na hora da entrada. Acusa o que faltou.
+  const [notas, setNotas] = useState<any[]>([])
+  const [notaId, setNotaId] = useState('')
+  const [conferencia, setConferencia] = useState<any | null>(null)
+  const [conferindo, setConferindo] = useState(false)
+
   const inputRef = useRef<HTMLInputElement>(null)
 
   const carregarItens = useCallback(async (sid: string) => {
@@ -118,6 +125,48 @@ export default function StockEntryPage() {
       })
     }
   }
+
+  const carregarNotas = useCallback(async () => {
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/entrada/notas', { method: 'GET' })
+      setNotas(r.notas || [])
+    } catch (_) {
+      // lista de notas e auxiliar: se falhar, ele confere sem a nota
+    }
+  }, [])
+
+  const conferir = useCallback(async () => {
+    if (!sessaoId) return
+    const nid = notaId
+    if (!nid) {
+      toast({
+        title: 'Escolha a nota',
+        description: 'Selecione acima qual nota você está recebendo.',
+      })
+      return
+    }
+    setConferindo(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/entrada/conferir', {
+        method: 'POST',
+        body: { session_id: sessaoId, nfe_id: nid },
+      })
+      setConferencia(r)
+      if (r?.resumo?.faltando > 0 || r?.resumo?.sem_conciliar > 0) {
+        toast({
+          title: 'Faltou peça',
+          description: `${r.resumo.faltando} peça(s) da nota não foram bipadas.`,
+          variant: 'destructive',
+        })
+      } else {
+        toast({ title: 'Conferência ok', description: 'O que foi bipado bate com a nota.' })
+      }
+    } catch (e: any) {
+      toast({ title: 'Erro ao conferir', description: e?.message || '', variant: 'destructive' })
+    } finally {
+      setConferindo(false)
+    }
+  }, [sessaoId, notaId])
 
   const bipar = async (code: string, productId = '', quantidade = 1) => {
     if (!sessaoId) {
@@ -277,6 +326,10 @@ export default function StockEntryPage() {
     }
   }, [itens])
 
+  useEffect(() => {
+    if (sessaoId) carregarNotas()
+  }, [sessaoId, carregarNotas])
+
   const totalQtd = itens.reduce((s, i) => s + Number(i.quantity || 0), 0)
 
   // ---------------- tela de relatório (depois de finalizar)
@@ -402,6 +455,33 @@ export default function StockEntryPage() {
             {supplier && <span className="text-muted-foreground">· {supplier}</span>}
           </div>
 
+          {/* CONFERENCIA CONTRA A NOTA — na hora da entrada */}
+          <div className="border rounded-lg p-3 mb-4 bg-amber-50/40">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="flex-1 min-w-[260px]">
+                <Label>Conferir com a nota recebida</Label>
+                <Select value={notaId} onValueChange={setNotaId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Escolha a nota (nº, fornecedor)" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {notas.map((n) => (
+                      <SelectItem key={n.id} value={n.id}>
+                        {n.nfe_number} · {n.supplier_name} · {n.items_count} itens
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button variant="outline" onClick={conferir} disabled={conferindo || !notaId}>
+                {conferindo ? 'Conferindo...' : 'Conferir com a nota'}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Compara o que foi bipado com os itens da nota e acusa o que faltou.
+            </p>
+          </div>
+
           <div className="flex gap-2 mb-4">
             <div className="flex-1">
               <Label>Código (bipe ou digite)</Label>
@@ -516,6 +596,73 @@ export default function StockEntryPage() {
               </tbody>
             </table>
           </div>
+
+          {conferencia && (
+            <div className="border rounded-lg overflow-hidden mb-4">
+              <div className="bg-muted px-3 py-2 text-sm font-semibold flex items-center gap-2">
+                Conferência com a nota {conferencia.resumo?.nota}
+                <span className="text-xs font-normal text-muted-foreground">
+                  {conferencia.resumo?.fornecedor}
+                </span>
+              </div>
+              <div className="p-3 text-sm flex flex-wrap gap-4">
+                <span>
+                  Itens na nota: <strong>{conferencia.resumo?.itens_nota}</strong>
+                </span>
+                <span>
+                  OK: <strong>{conferencia.resumo?.ok}</strong>
+                </span>
+                <span
+                  className={conferencia.resumo?.faltando > 0 ? 'text-red-700 font-semibold' : ''}
+                >
+                  Faltando: <strong>{conferencia.resumo?.faltando}</strong>
+                </span>
+                <span>
+                  Veio a mais: <strong>{conferencia.resumo?.a_mais}</strong>
+                </span>
+                <span>
+                  Sem conciliar: <strong>{conferencia.resumo?.sem_conciliar}</strong>
+                </span>
+                <span>
+                  Fora da nota: <strong>{conferencia.resumo?.fora_da_nota}</strong>
+                </span>
+              </div>
+              <table className="w-full text-sm">
+                <thead className="bg-muted/60">
+                  <tr>
+                    <th className="text-left p-2">SKU</th>
+                    <th className="text-left p-2">Descrição</th>
+                    <th className="text-right p-2">Nota</th>
+                    <th className="text-right p-2">Bipado</th>
+                    <th className="text-left p-2">Situação</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(conferencia.linhas || []).map((l: any, i: number) => (
+                    <tr key={i} className="border-t">
+                      <td className="p-2 font-mono">{l.sku || l.codigo}</td>
+                      <td className="p-2">{l.nome || l.descricao}</td>
+                      <td className="p-2 text-right">{l.qtd_nota}</td>
+                      <td className="p-2 text-right">{l.qtd_bipada}</td>
+                      <td className="p-2">
+                        {l.situacao === 'ok' ? (
+                          <Badge variant="secondary">ok</Badge>
+                        ) : l.situacao === 'nao_veio' ? (
+                          <Badge variant="destructive">não veio</Badge>
+                        ) : l.situacao === 'faltou' ? (
+                          <Badge variant="destructive">faltou</Badge>
+                        ) : l.situacao === 'veio_a_mais' ? (
+                          <Badge variant="outline">veio a mais</Badge>
+                        ) : (
+                          <Badge variant="outline">{l.situacao}</Badge>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <div className="flex items-center justify-between">
             <div className="text-sm text-muted-foreground">

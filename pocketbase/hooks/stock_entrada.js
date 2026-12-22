@@ -556,3 +556,289 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+// ---------------------------------------- NOTAS para escolher na conferencia
+routerAdd(
+  'GET',
+  '/backend/v1/stock/entrada/notas',
+  (e) => {
+    try {
+      const notas = $app.findRecordsByFilter(
+        'nfe_processed',
+        "nfe_number != ''",
+        '-issue_date',
+        60,
+        0,
+      )
+      const lista = []
+      for (let i = 0; i < notas.length; i++) {
+        const n = notas[i]
+        lista.push({
+          id: n.id,
+          nfe_number: n.getString('nfe_number'),
+          series: n.getString('series'),
+          supplier_name: n.getString('supplier_name'),
+          supplier_cnpj: n.getString('supplier_cnpj'),
+          issue_date: n.getString('issue_date'),
+          items_count: Number(n.get('items_count') || 0),
+          pending_items_count: Number(n.get('pending_items_count') || 0),
+          total_amount: Number(n.get('total_amount') || 0),
+          status: n.getString('status'),
+        })
+      }
+      return e.json(200, { ok: true, notas: lista })
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+  },
+  $apis.requireAuth(),
+)
+
+// ------------------------------------ CONFERIR: bipado x o que a nota diz
+routerAdd(
+  'POST',
+  '/backend/v1/stock/entrada/conferir',
+  (e) => {
+    let req = {}
+    try {
+      req = e.requestInfo().body || {}
+    } catch (_) {}
+    const sessionId = String(req.session_id || '').trim()
+    if (!sessionId) return e.json(400, { ok: false, error: 'session_id obrigatorio' })
+
+    let sessao = null
+    try {
+      sessao = $app.findRecordById('stock_entry_sessions', sessionId)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'Sessao de entrada nao encontrada' })
+    }
+
+    // a nota pode vir no corpo (escolhida agora) ou ja estar na sessao
+    let nfeId = String(req.nfe_id || sessao.getString('nfe') || '').trim()
+    if (!nfeId) {
+      return e.json(400, { ok: false, error: 'Escolha a nota para conferir.' })
+    }
+    let nfe = null
+    try {
+      nfe = $app.findRecordById('nfe_processed', nfeId)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'Nota nao encontrada' })
+    }
+
+    if (!sessao.getString('nfe')) {
+      try {
+        sessao.set('nfe', nfeId)
+        $app.save(sessao)
+      } catch (_) {}
+    }
+
+    // itens bipados da sessao, por produto
+    const bipadosPorProduto = {}
+    const bipadosLista = []
+    try {
+      const itens = $app.findRecordsByFilter(
+        'stock_entry_items',
+        'session = {:s}',
+        '-created',
+        500,
+        0,
+        { s: sessionId },
+      )
+      for (let i = 0; i < itens.length; i++) {
+        const it = itens[i]
+        const pid = it.getString('product')
+        const q = Number(it.get('quantity') || 0)
+        bipadosLista.push({ item: it, pid: pid, q: q, sku: it.getString('sku') })
+        if (pid) {
+          if (!bipadosPorProduto[pid]) bipadosPorProduto[pid] = 0
+          bipadosPorProduto[pid] += q
+        }
+      }
+    } catch (_) {}
+
+    let rawItems = []
+    try {
+      const r = nfe.get('raw_items')
+      rawItems = Array.isArray(r) ? r : []
+    } catch (_) {
+      rawItems = []
+    }
+
+    // resolve o produto de um item da nota pelas MESMAS pistas do bipar
+    function acharProduto(codigo) {
+      const c = String(codigo == null ? '' : codigo)
+        .trim()
+        .toUpperCase()
+      if (!c) return null
+      const semZeros = c.replace(/^0+/, '')
+      const achados = []
+      const vistos = {}
+      function tenta(filtro, params) {
+        try {
+          const a = $app.findRecordsByFilter('products', filtro, 'created', 5, 0, params)
+          for (let k = 0; k < a.length; k++) {
+            if (!vistos[a[k].id]) {
+              vistos[a[k].id] = true
+              achados.push(a[k])
+            }
+          }
+        } catch (_) {}
+      }
+      tenta('sku = {:c} && is_active = true', { c: c })
+      tenta('barcode = {:c} && is_active = true', { c: c })
+      tenta('reduced_code = {:c} && is_active = true', { c: c })
+      tenta('original_code = {:c} && is_active = true', { c: c })
+      tenta('supplier_code = {:c} && is_active = true', { c: c })
+      if (semZeros !== c) {
+        tenta('barcode = {:c} && is_active = true', { c: semZeros })
+        tenta('reduced_code = {:c} && is_active = true', { c: semZeros })
+        tenta('supplier_code = {:c} && is_active = true', { c: semZeros })
+      }
+      if (achados.length === 1) return achados[0]
+      if (achados.length > 1)
+        return {
+          ambiguo: true,
+          ids: achados.map(function (p) {
+            return p.id
+          }),
+        }
+      return null
+    }
+
+    // aprendizado fornecedor -> SKU (nfe_product_mappings)
+    const cnpj = nfe.getString('supplier_cnpj')
+    function doAprendizado(codigo) {
+      try {
+        const m = $app.findRecordsByFilter(
+          'nfe_product_mappings',
+          'supplier_cnpj = {:cnpj} && supplier_code = {:code}',
+          '-created',
+          1,
+          0,
+          { cnpj: cnpj, code: String(codigo == null ? '' : codigo) },
+        )
+        if (m && m.length > 0) {
+          const pid = m[0].getString('product')
+          if (pid) return $app.findRecordById('products', pid)
+        }
+      } catch (_) {}
+      return null
+    }
+
+    const linhas = []
+    const produtoVisto = {}
+    let faltando = 0
+    let aMais = 0
+    let semConciliar = 0
+
+    for (let i = 0; i < rawItems.length; i++) {
+      const ri = rawItems[i]
+      const codigo = ri.cProd != null ? String(ri.cProd) : ''
+      const desc = ri.xProd != null ? String(ri.xProd) : ''
+      const qNota = Number(ri.qCom || 0)
+
+      let prod = doAprendizado(codigo)
+      let ambiguo = false
+      if (!prod) {
+        const r = acharProduto(codigo)
+        if (r && r.ambiguo) ambiguo = true
+        else if (r) prod = r
+      }
+
+      if (!prod || ambiguo) {
+        semConciliar++
+        linhas.push({
+          situacao: ambiguo ? 'ambiguo' : 'sem_conciliar',
+          codigo: codigo,
+          descricao: desc,
+          qtd_nota: qNota,
+          qtd_bipada: 0,
+          sku: '',
+          produto_id: '',
+        })
+        continue
+      }
+
+      const pid = prod.id
+      if (produtoVisto[pid]) {
+        // dois itens da nota caem no mesmo produto: soma
+        produtoVisto[pid].qtd_nota += qNota
+        continue
+      }
+      const qBip = bipadosPorProduto[pid] || 0
+      let situacao = 'ok'
+      if (qBip === 0) {
+        situacao = 'nao_veio'
+        faltando += qNota
+      } else if (qBip < qNota) {
+        situacao = 'faltou'
+        faltando += qNota - qBip
+      } else if (qBip > qNota) {
+        situacao = 'veio_a_mais'
+        aMais += qBip - qNota
+      }
+      const linha = {
+        situacao: situacao,
+        codigo: codigo,
+        descricao: desc,
+        qtd_nota: qNota,
+        qtd_bipada: qBip,
+        sku: prod.getString('sku'),
+        produto_id: pid,
+        nome: prod.getString('name'),
+      }
+      produtoVisto[pid] = linha
+      linhas.push(linha)
+    }
+
+    // bipado que nao esta na nota
+    const foraDaNota = []
+    for (let i = 0; i < bipadosLista.length; i++) {
+      const b = bipadosLista[i]
+      if (b.pid && !produtoVisto[b.pid]) {
+        foraDaNota.push({
+          sku: b.sku,
+          produto_id: b.pid,
+          qtd_bipada: b.q,
+        })
+      }
+    }
+
+    const resumo = {
+      nota: nfe.getString('nfe_number'),
+      fornecedor: nfe.getString('supplier_name'),
+      itens_nota: rawItems.length,
+      itens_bipados: bipadosLista.length,
+      ok: linhas.filter(function (l) {
+        return l.situacao === 'ok'
+      }).length,
+      faltando: faltando,
+      a_mais: aMais,
+      sem_conciliar: semConciliar,
+      fora_da_nota: foraDaNota.length,
+    }
+
+    try {
+      sessao.set(
+        'conferencia',
+        JSON.stringify({ resumo: resumo, linhas: linhas, fora: foraDaNota }),
+      )
+      $app.save(sessao)
+    } catch (_) {}
+
+    console.log(
+      '[ENTRADA-CONFERENCIA]',
+      JSON.stringify({
+        sessao: sessionId,
+        nota: resumo.nota,
+        faltando: faltando,
+        a_mais: aMais,
+        sem_conciliar: semConciliar,
+        fora_da_nota: foraDaNota.length,
+      }),
+    )
+
+    return e.json(200, { ok: true, resumo: resumo, linhas: linhas, fora_da_nota: foraDaNota })
+  },
+  $apis.requireAuth(),
+)
