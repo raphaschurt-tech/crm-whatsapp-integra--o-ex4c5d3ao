@@ -226,7 +226,9 @@ export default function StockEntryPage() {
             if (it.labels && it.labels > 0) qtds[p.id] = it.labels
           }
         }
-      } catch (_) {}
+      } catch (_) {
+        // produto do relatorio pode ter sido removido — segue sem etiqueta
+      }
     }
     setLabelProducts(lista)
     setLabelQuantities(qtds)
@@ -459,7 +461,9 @@ export default function StockEntryPage() {
                             setItens((prev) =>
                               prev.map((x) => (x.id === it.id ? { ...x, labels: v } : x)),
                             )
-                          } catch (_) {}
+                          } catch (_) {
+                            // gravacao da quantidade de etiquetas — nao bloqueia a bipagem
+                          }
                         }}
                       />
                     </td>
