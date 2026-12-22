@@ -35,6 +35,9 @@ type ItemEntrada = {
   estoque_atual: number
   reservado: number
   labels: number
+  // Quando o produto nao tem endereco, a rota de entrada ja pode sugerir uma
+  // caixa da coluna certa (montadora) com menos de 4 produtos.
+  sugestao?: string
 }
 
 type Ambiguo = { id: string; sku: string; nome: string; como: string; estoque: number }
@@ -245,6 +248,35 @@ export default function StockEntryPage() {
     setResumo(null)
   }
 
+  // Produto sem endereco: pede a sugestao de caixa (coluna da montadora, a
+  // menos cheia). A rota devolve vazio quando nao reconhece a montadora.
+  useEffect(() => {
+    const semLoc = itens.filter((i) => !i.location && !i.sugestao)
+    if (semLoc.length === 0) return
+    let cancelado = false
+    ;(async () => {
+      for (const it of semLoc) {
+        try {
+          const r = await pb.send<any>('/backend/v1/stock/endereco/sugerir', {
+            method: 'POST',
+            body: { product_id: it.product_id },
+          })
+          if (cancelado) return
+          if (r && r.encontrado && r.sugestao && r.sugestao.endereco) {
+            setItens((prev) =>
+              prev.map((x) => (x.id === it.id ? { ...x, sugestao: r.sugestao.endereco } : x)),
+            )
+          }
+        } catch (_) {
+          // sem sugestao: ele escolhe a caixa na mao
+        }
+      }
+    })()
+    return () => {
+      cancelado = true
+    }
+  }, [itens])
+
   const totalQtd = itens.reduce((s, i) => s + Number(i.quantity || 0), 0)
 
   // ---------------- tela de relatório (depois de finalizar)
@@ -436,6 +468,13 @@ export default function StockEntryPage() {
                     <td className="p-2">
                       {it.location ? (
                         <Badge variant="secondary">{it.location}</Badge>
+                      ) : it.sugestao ? (
+                        <Badge
+                          variant="outline"
+                          title="Caixa sugerida: coluna da montadora, a com menos produtos"
+                        >
+                          sug. {it.sugestao}
+                        </Badge>
                       ) : (
                         <span className="text-muted-foreground">—</span>
                       )}
