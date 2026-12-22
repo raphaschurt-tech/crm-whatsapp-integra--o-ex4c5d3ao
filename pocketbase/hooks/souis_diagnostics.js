@@ -2,6 +2,12 @@
 // Returns egress IP of the server and connectivity test to db2.sou.is:1433
 
 routerAdd('POST', '/backend/v1/souis/sync', (e) => {
+  // 0250 (22/12/2026): esta rota estava SEM login — qualquer pessoa podia
+  // disparar a sincronizacao completa. Agora so admin.
+  if (!e.auth || e.auth.getString('role') !== 'admin') {
+    return e.json(403, { ok: false, error: 'Apenas o administrador.' })
+  }
+
   // PAUSA REVERSIVEL (migracao 0245, 22/12/2026)
   try {
     const sPausa = $app.findFirstRecordByFilter('settings', "id != ''")
@@ -645,6 +651,9 @@ routerAdd('POST', '/backend/v1/souis/sync', (e) => {
 })
 
 routerAdd('GET', '/backend/v1/souis/trigger-save', (e) => {
+  // 0250 (22/12/2026): PROBE de 20/11, sem login, que GRAVAVA em products
+  // (criava e apagava TEST-ERR-PROBE). Desativada: responde 404 sempre.
+  return e.json(404, { ok: false, error: 'Rota desativada.' })
   const result = {}
   try {
     const productsCol = $app.findCollectionByNameOrId('products')
@@ -686,6 +695,8 @@ routerAdd('GET', '/backend/v1/souis/trigger-save', (e) => {
 })
 
 routerAdd('GET', '/backend/v1/souis/test-create', (e) => {
+  // 0250 (22/12/2026): PROBE sem login que GRAVAVA em products. Desativada.
+  return e.json(404, { ok: false, error: 'Rota desativada.' })
   const productsCol = $app.findCollectionByNameOrId('products')
   try {
     const rec = new Record(productsCol)
@@ -728,6 +739,9 @@ routerAdd('GET', '/backend/v1/souis/test-create', (e) => {
 })
 
 routerAdd('GET', '/backend/v1/souis/check-bridge', (e) => {
+  // 0250 (22/12/2026): PROBE sem login que gravava em products e devolvia
+  // prefixo do token do bridge. Desativada.
+  return e.json(404, { ok: false, error: 'Rota desativada.' })
   let probeResult = null
   try {
     const productsCol = $app.findCollectionByNameOrId('products')
@@ -830,6 +844,12 @@ routerAdd('GET', '/backend/v1/souis/check-bridge', (e) => {
   })
 })
 routerAdd('GET', '/backend/v1/souis/diagnostics', (e) => {
+  // 0250 (22/12/2026): rota estava SEM login e devolvia egress IP, host/banco
+  // do SQL Server da SOU.IS e amostra de produto. Agora so admin.
+  if (!e.auth || e.auth.getString('role') !== 'admin') {
+    return e.json(403, { ok: false, error: 'Apenas o administrador.' })
+  }
+
   let egressIp = null
   let egressError = null
 
