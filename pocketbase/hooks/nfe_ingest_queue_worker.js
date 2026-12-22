@@ -198,41 +198,54 @@ cronAdd('nfe-ingest-queue-worker', '* * * * *', () => {
 })
 
 // Diagnóstico: tamanho da fila e os últimos erros, sem mexer em nada.
-routerAdd('GET', '/backend/v1/nfe/queue/status', (e) => {
-  try {
-    const contar = (filtro) => {
-      try {
-        return $app.findRecordsByFilter('nfe_ingest_queue', filtro, '-created', 0, 0).length
-      } catch (_) {
-        return -1
-      }
+routerAdd(
+  'GET',
+  '/backend/v1/nfe/queue/status',
+  (e) => {
+    // Somente administradores (ou superusers) podem ver o status da fila.
+    const papelAdmin =
+      e.auth &&
+      (e.auth.collection().name === '_superusers' ||
+        String(e.auth.getString('role') || '') === 'admin')
+    if (!papelAdmin) {
+      return e.json(403, { success: false, error: 'forbidden' })
     }
-    let ultimoErro = ''
-    let ultimoId = ''
     try {
-      const comErro = $app.findRecordsByFilter(
-        'nfe_ingest_queue',
-        "last_error != ''",
-        '-updated',
-        1,
-        0,
-      )
-      if (comErro && comErro.length > 0) {
-        ultimoErro = String(comErro[0].getString('last_error') || '').slice(0, 300)
-        ultimoId = String(comErro[0].getString('access_key') || '')
+      const contar = (filtro) => {
+        try {
+          return $app.findRecordsByFilter('nfe_ingest_queue', filtro, '-created', 0, 0).length
+        } catch (_) {
+          return -1
+        }
       }
-    } catch (_) {}
-    return e.json(200, {
-      success: true,
-      total: contar("id != ''"),
-      pendentes: contar("status = 'pendente'"),
-      processando: contar("status = 'processando'"),
-      concluidos: contar("status = 'concluido'"),
-      erros: contar("status = 'erro'"),
-      ultimo_erro: ultimoErro,
-      ultimo_erro_chave: ultimoId,
-    })
-  } catch (err) {
-    return e.json(500, { success: false, error: String(err) })
-  }
-})
+      let ultimoErro = ''
+      let ultimoId = ''
+      try {
+        const comErro = $app.findRecordsByFilter(
+          'nfe_ingest_queue',
+          "last_error != ''",
+          '-updated',
+          1,
+          0,
+        )
+        if (comErro && comErro.length > 0) {
+          ultimoErro = String(comErro[0].getString('last_error') || '').slice(0, 300)
+          ultimoId = String(comErro[0].getString('access_key') || '')
+        }
+      } catch (_) {}
+      return e.json(200, {
+        success: true,
+        total: contar("id != ''"),
+        pendentes: contar("status = 'pendente'"),
+        processando: contar("status = 'processando'"),
+        concluidos: contar("status = 'concluido'"),
+        erros: contar("status = 'erro'"),
+        ultimo_erro: ultimoErro,
+        ultimo_erro_chave: ultimoId,
+      })
+    } catch (err) {
+      return e.json(500, { success: false, error: String(err) })
+    }
+  },
+  $apis.requireAuth(),
+)

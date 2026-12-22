@@ -60,6 +60,7 @@ interface DocContab {
   competencia: string
   files: string[]
   file_names?: string
+  employee_names?: string
   created: string
   document_role?: string
   /** ⭐ 18/12 — false = duplicata de outro e-mail da contabilidade. */

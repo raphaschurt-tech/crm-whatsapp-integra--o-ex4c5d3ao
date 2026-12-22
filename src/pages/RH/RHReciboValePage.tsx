@@ -36,6 +36,7 @@ interface Funcionario {
   contact_name?: string
   phone?: string
   cpf?: string
+  hire_date?: string
   roles?: string[]
   is_internal?: boolean
   internal_role?: string

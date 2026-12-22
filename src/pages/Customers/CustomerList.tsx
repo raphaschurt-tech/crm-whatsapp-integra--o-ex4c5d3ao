@@ -129,7 +129,7 @@ export default function CustomerList() {
   }, [customers, search])
 
   useEffect(() => {
-    if (updateTabTitle) updateTabTitle(`Clientes (${customers.length})`)
+    if (updateTabTitle && activeTab) updateTabTitle(activeTab.id, `Clientes (${customers.length})`)
   }, [customers.length])
 
   // Volta para 100 ao trocar a busca, para nao desenhar tudo de novo.
