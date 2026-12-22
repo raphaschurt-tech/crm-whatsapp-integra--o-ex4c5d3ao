@@ -20,7 +20,10 @@
 //
 // REGRA DO JSVM: tudo inline.
 
-cronAdd('almoxarifado-despertador', '* * * * *', () => {
+// A cada 10 MINUTOS, não a cada minuto — pedido dele em 22/12: "um minuto
+// é muito tempo para ele ficar trabalhando... talvez 10 minutos". O agente é
+// caro e lento; 1 nota por rodada a cada 10 min já dá 144 notas/dia.
+cronAdd('almoxarifado-despertador', '*/10 * * * *', () => {
   try {
     // ---- interruptor
     let setRec = null
