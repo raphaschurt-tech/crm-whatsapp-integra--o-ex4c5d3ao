@@ -1233,12 +1233,33 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
         }
       }
 
-      // ⑥ Preço de Venda — S4-FINAL / S4-h / S4-i
-      const marginFactor = Number(familyMargins[familyName] || familyMargins['default'] || 0)
+      // ⑥ Preço de Venda — CORRIGIDO 22/12/2026
+      //
+      // ANTES: suggestedPrice = unitCost * familyMargins.default (1,4).
+      // O Raphael em 22/12: "É esse 1,4, eu não sei de onde veio". Vem de um
+      // default que nunca foi a regra dele.
+      //
+      // AGORA, a fórmula que ele ditou em 05/12, sobre o custo REAL da nota:
+      //   COXIM          => unitCost * 2,8
+      //   TODO O RESTO   => unitCost * 3,6
+      //   arredondando PARA CIMA no próximo 10 centavos
+      //
+      // ⚠️ NÃO dividir por 2 de novo. Conferi na nota 23820 da DPA (10/12): o
+      // unit_cost da nota JÁ é metade do "Bruto" do catálogo — 33 de 33 itens
+      // deram exatamente 0,50. O desconto de 50% já vem aplicado pelo fornecedor
+      // no preço unitário da nota. Aplicar /2 aqui derrubaria o preço à metade.
+      const ST_MARKUP_COXIM = 2.8
+      const ST_MARKUP_PADRAO = 3.6
+      const ehCoxim =
+        String(familyName || '')
+          .toUpperCase()
+          .indexOf('COXIM') === 0
+      const markupDono = ehCoxim ? ST_MARKUP_COXIM : ST_MARKUP_PADRAO
+      const marginFactor = markupDono
       let suggestedPrice = 0
-      if (marginFactor > 0 && unitCost > 0) {
-        suggestedPrice = Number((unitCost * marginFactor).toFixed(2))
-        if (suggestedPrice < unitCost) suggestedPrice = unitCost
+      if (unitCost > 0) {
+        // arredonda PARA CIMA no próximo 10 centavos: 48,168 => 48,20
+        suggestedPrice = Math.ceil(Math.round(unitCost * markupDono * 100) / 10) / 10
       }
 
       const isSouisPriceZero = curProductPrice <= 0
@@ -1489,11 +1510,19 @@ routerAdd('POST', '/backend/v1/nfe/reconcile-match', (e) => {
     } catch (_) {}
 
     const familyName = productRec.getString('sou_family') || ''
-    const marginFactor = Number(familyMargins[familyName] || familyMargins['default'] || 0)
+    // Mesma correção de 22/12 aplicada na rota de reconciliação (S4).
+    // Fórmula do dono sobre o custo real da nota: COXIM x 2,8 / resto x 3,6,
+    // arredondando para cima no próximo 10 centavos. O unit_cost da nota JÁ
+    // traz o desconto de 50% aplicado pelo fornecedor (provado na nota 23820).
+    const ehCoximRec =
+      String(familyName || '')
+        .toUpperCase()
+        .indexOf('COXIM') === 0
+    const markupDonoRec = ehCoximRec ? 2.8 : 3.6
+    const marginFactor = markupDonoRec
     let suggestedPrice = 0
-    if (marginFactor > 0 && unitCost > 0) {
-      suggestedPrice = Number((unitCost * marginFactor).toFixed(2))
-      if (suggestedPrice < unitCost) suggestedPrice = unitCost
+    if (unitCost > 0) {
+      suggestedPrice = Math.ceil(Math.round(unitCost * markupDonoRec * 100) / 10) / 10
     }
 
     queueRec.set('product', productRec.id)
