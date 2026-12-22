@@ -152,23 +152,55 @@ routerAdd(
       prod = candidatos[0].prod
       comoAchou = candidatos[0].como
     } else if (candidatos.length > 1) {
-      ambiguos = candidatos.map(function (c) {
-        const p = c.prod
-        return {
-          id: p.id,
-          sku: p.getString('sku'),
-          nome: p.getString('name'),
-          como: c.como,
-          estoque: Number(p.get('stock_quantity') || 0),
+      // MEMÓRIA DA ESCOLHA (22/12): ele já disse, nesta sessão, qual produto
+      // este código é. Bipar de novo tem que SOMAR, não perguntar outra vez —
+      // foi o que ele pediu: "se eu bipar duas vezes o mesmo, soma a
+      // quantidade". Sem isso, o 2º bipe do mesmo código ambíguo travava.
+      let jaEscolhido = null
+      try {
+        const anteriores = $app.findRecordsByFilter(
+          'stock_entry_items',
+          'session = {:s} && code_read = {:c}',
+          '-created',
+          1,
+          0,
+          { s: sessionId, c: codigo },
+        )
+        if (anteriores && anteriores.length > 0) {
+          const pidAnt = anteriores[0].getString('product')
+          if (pidAnt) {
+            for (let k = 0; k < candidatos.length; k++) {
+              if (candidatos[k].prod.id === pidAnt) {
+                jaEscolhido = candidatos[k]
+                break
+              }
+            }
+          }
         }
-      })
-      return e.json(200, {
-        ok: true,
-        encontrado: false,
-        situacao: 'ambiguo',
-        mensagem: 'Este codigo serve para ' + ambiguos.length + ' produtos. Escolha qual e.',
-        ambiguos: ambiguos,
-      })
+      } catch (_) {}
+
+      if (jaEscolhido) {
+        prod = jaEscolhido.prod
+        comoAchou = 'memoria-da-escolha'
+      } else {
+        ambiguos = candidatos.map(function (c) {
+          const p = c.prod
+          return {
+            id: p.id,
+            sku: p.getString('sku'),
+            nome: p.getString('name'),
+            como: c.como,
+            estoque: Number(p.get('stock_quantity') || 0),
+          }
+        })
+        return e.json(200, {
+          ok: true,
+          encontrado: false,
+          situacao: 'ambiguo',
+          mensagem: 'Este codigo serve para ' + ambiguos.length + ' produtos. Escolha qual e.',
+          ambiguos: ambiguos,
+        })
+      }
     } else {
       return e.json(200, {
         ok: true,
