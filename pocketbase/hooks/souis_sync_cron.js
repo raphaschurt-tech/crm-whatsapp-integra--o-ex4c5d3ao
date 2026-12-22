@@ -27,6 +27,16 @@
 // às 00:00 UTC de ter a sáb (2-6), correspondendo a 21:00 BRT de segunda a sexta.
 
 cronAdd('souis-view-sync-scheduled', '0 15,18 * * 1-5', () => {
+  // PAUSA REVERSIVEL (migracao 0245, 22/12/2026): se settings.souis_sync_paused
+  // estiver true, o sync nao busca nem grava nada. Voltar = por a chave em false.
+  try {
+    const sPausa = $app.findFirstRecordByFilter('settings', "id != ''")
+    if (sPausa && sPausa.get('souis_sync_paused') === true) {
+      console.log('[SOUIS-SYNC-PAUSADO] sync do SOU.IS pausado por settings.souis_sync_paused')
+      return
+    }
+  } catch (_) {}
+
   // Funções inline de mapeamento SOU.IS
   function extractPrice(row) {
     if (!row) return 0

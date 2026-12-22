@@ -2,6 +2,14 @@ routerAdd(
   'POST',
   '/backend/v1/stock/sync',
   (e) => {
+    // PAUSA REVERSIVEL (migracao 0245, 22/12/2026)
+    try {
+      const sPausa = $app.findFirstRecordByFilter('settings', "id != ''")
+      if (sPausa && sPausa.get('souis_sync_paused') === true) {
+        return e.json(200, { ok: false, paused: true, updated: 0, created: 0 })
+      }
+    } catch (_) {}
+
     let stockApiUrl = 'https://dummyjson.com/products'
     try {
       const setting = $app.findFirstRecordByFilter('settings', "stock_api_url != ''")

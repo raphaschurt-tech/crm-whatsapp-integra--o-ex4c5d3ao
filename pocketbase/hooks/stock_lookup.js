@@ -11,9 +11,16 @@ routerAdd('GET', '/backend/v1/stock/lookup', (e) => {
     }
   } catch (_) {}
 
+  // PAUSA REVERSIVEL (migracao 0245, 22/12/2026): pausado nao consulta o bridge
+  let souisPausado = false
+  try {
+    const sPausa = $app.findFirstRecordByFilter('settings', "id != ''")
+    if (sPausa && sPausa.get('souis_sync_paused') === true) souisPausado = true
+  } catch (_) {}
+
   // Consulta API externa SOMENTE se stock_api_url estiver configurado
   let quantity = null
-  if (stockApiUrl) {
+  if (stockApiUrl && !souisPausado) {
     try {
       const res = $http.send({
         url: stockApiUrl + '?search=' + encodeURIComponent(sku),

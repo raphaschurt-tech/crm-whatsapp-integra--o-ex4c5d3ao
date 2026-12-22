@@ -2,6 +2,18 @@
 // Returns egress IP of the server and connectivity test to db2.sou.is:1433
 
 routerAdd('POST', '/backend/v1/souis/sync', (e) => {
+  // PAUSA REVERSIVEL (migracao 0245, 22/12/2026)
+  try {
+    const sPausa = $app.findFirstRecordByFilter('settings', "id != ''")
+    if (sPausa && sPausa.get('souis_sync_paused') === true) {
+      return e.json(200, {
+        ok: false,
+        paused: true,
+        error: 'Sincronizacao com o SOU.IS esta pausada (settings.souis_sync_paused).',
+      })
+    }
+  } catch (_) {}
+
   let reqData = {}
   try {
     reqData = e.requestInfo().body || {}
