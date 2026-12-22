@@ -658,16 +658,25 @@ routerAdd(
 
     let rawItems = []
     try {
-      const r = nfe.get('raw_items')
-      if (Array.isArray(r)) rawItems = r
-      else if (typeof r === 'string' && r.trim()) {
-        const p = JSON.parse(r)
-        rawItems = Array.isArray(p) ? p : []
+      // No JSVM do PocketBase um campo JSON vem como JsonRaw (bytes), nao como
+      // array de objetos. Ler como string e fazer JSON.parse.
+      let r = ''
+      try {
+        r = String(nfe.getString('raw_items') || '')
+      } catch (_) {}
+      if (!r) {
+        try {
+          r = JSON.stringify(nfe.get('raw_items'))
+        } catch (_) {}
       }
-    } catch (_) {
+      if (r && r.trim() && r !== 'null') {
+        const p = JSON.parse(r)
+        if (Array.isArray(p)) rawItems = p
+      }
+    } catch (eParse) {
+      console.log('[ENTRADA-CONF-PARSE-ERR]', String(eParse).slice(0, 200))
       rawItems = []
     }
-
     // resolve o produto de um item da nota pelas MESMAS pistas do bipar
     function acharProduto(codigo) {
       const c = String(codigo == null ? '' : codigo)
