@@ -659,7 +659,11 @@ routerAdd(
     let rawItems = []
     try {
       const r = nfe.get('raw_items')
-      rawItems = Array.isArray(r) ? r : []
+      if (Array.isArray(r)) rawItems = r
+      else if (typeof r === 'string' && r.trim()) {
+        const p = JSON.parse(r)
+        rawItems = Array.isArray(p) ? p : []
+      }
     } catch (_) {
       rawItems = []
     }
