@@ -132,7 +132,9 @@ export default function NiboPage() {
         const s = await getSettings()
         setToken((s as any)?.nibo_token || '')
         setAtivo(!!(s as any)?.nibo_enabled)
-      } catch (_) {}
+      } catch (_) {
+        // sem settings legível: a tela segue com o token vazio
+      }
       await carregarEstado(false)
       setLoading(false)
     })()
