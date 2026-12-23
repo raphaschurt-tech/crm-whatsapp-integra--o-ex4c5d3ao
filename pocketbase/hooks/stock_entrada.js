@@ -513,14 +513,22 @@ routerAdd(
       // da OS e o item nao pode ser lancado duas vezes.
       try {
         if (ref) {
-          const jaEntrou = $app.findRecordsByFilter(
+          // ESTORNO (22/12): se a entrada daquela referencia foi estornada, o
+          // ultimo movimento da referencia e UM ESTORNO — entao a referencia
+          // esta LIVRE para ser lancada de novo. So trava quando o ultimo
+          // movimento e a propria entrada.
+          const movsRef = $app.findRecordsByFilter(
             'stock_movements',
-            'product_id = {:p} && reference = {:r} && type = "entrada"',
+            'product_id = {:p} && reference = {:r} && (type = "entrada" || type = "estorno")',
             '-created',
             1,
             0,
             { p: pid, r: ref },
           )
+          const jaEntrou =
+            movsRef && movsRef.length > 0 && movsRef[0].getString('type') === 'entrada'
+              ? movsRef
+              : []
           if (jaEntrou && jaEntrou.length > 0) {
             relatorio.push({
               sku: prod.getString('sku'),
