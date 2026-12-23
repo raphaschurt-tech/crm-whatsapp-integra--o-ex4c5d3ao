@@ -4,7 +4,7 @@
 // A regra do JSVM nao deixa uma rota chamar a funcao de outra, entao a logica
 // esta repetida aqui (como em souis_sync_cron). Se mudar uma, mude a outra.
 // Pausa: settings.nibo_sync_paused = true. Sem token: nao roda.
-cronAdd('nibo-sync-diario', '* * * * *', () => {
+cronAdd('nibo-sync-diario', '0 9 * * *', () => {
   let st = null
   try {
     st = $app.findFirstRecordByFilter('settings', "id != ''")
