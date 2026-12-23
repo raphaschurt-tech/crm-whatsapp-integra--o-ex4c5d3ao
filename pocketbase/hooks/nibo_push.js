@@ -93,7 +93,11 @@ routerAdd(
         ? String(rec.getString('supplier') || '')
         : String(rec.getString('customer') || '')
     const tipoContato = col === 'accounts_payable' ? 'fornecedor' : 'cliente'
-    const contatoNibo = contatoCrm ? acharLink(tipoContato, contatoCrm) : ''
+    const contatoNibo = contatoCrm
+      ? acharLink(tipoContato, contatoCrm) ||
+        acharLink('fornecedor', contatoCrm) ||
+        acharLink('cliente', contatoCrm)
+      : ''
     if (!contatoCrm)
       faltas.push(tipoContato + ' (o lancamento esta sem ' + tipoContato + ' ligado)')
     else if (!contatoNibo) faltas.push(tipoContato + ': sem de-para com o Nibo')
