@@ -297,7 +297,20 @@ export default function StockEntryPage() {
     }
   }, [sessaoId, notaId])
 
+  const biparEmCursoRef = useRef(false)
   const bipar = async (code: string, productId = '', quantidade = 1) => {
+    // Trava contra bipe duplo (23/12): o Enter e o bipe automático podem
+    // disparar juntos; sem isso o mesmo código entraria 2 vezes.
+    if (biparEmCursoRef.current) return
+    biparEmCursoRef.current = true
+    try {
+      await biparInterno(code, productId, quantidade)
+    } finally {
+      biparEmCursoRef.current = false
+    }
+  }
+
+  const biparInterno = async (code: string, productId = '', quantidade = 1) => {
     if (!sessaoId) {
       toast({
         title: 'Abra a entrada primeiro',
@@ -525,6 +538,47 @@ export default function StockEntryPage() {
   useEffect(() => {
     if (sessaoId) carregarNotas()
   }, [sessaoId, carregarNotas])
+
+  // BIPE AUTOMÁTICO (23/12, pedido dele): "quando eu terminar de digitar o 55,
+  // ele identificou, ele já dá entrada automático". Ao parar de digitar, consulta
+  // o código; só entra sozinho quando acha UM produto (ambíguo abre a escolha).
+  const bipandoRef = useRef(false)
+  const ultimoTentadoRef = useRef('')
+  useEffect(() => {
+    const c = codigo.trim()
+    if (c !== ultimoTentadoRef.current) ultimoTentadoRef.current = ''
+    if (!sessaoId || !c || buscando || bipandoRef.current) return
+    // já tentou este mesmo código (ex.: não achou) — não repete sozinho
+    if (ultimoTentadoRef.current === c) return
+    const timer = setTimeout(async () => {
+      try {
+        bipandoRef.current = true
+        const r = await pb.send<any>('/backend/v1/stock/produto/consultar', {
+          method: 'POST',
+          body: { code: c },
+        })
+        if (r.situacao === 'ambiguo') {
+          ultimoTentadoRef.current = c
+          setAmbiguos(r.ambiguos || [])
+          setCodigoPendente(c)
+          return
+        }
+        if (r.encontrado) {
+          await bipar(c, '', Number(qtd) || 1)
+          setCodigo('')
+        } else {
+          // não achou no caminho automático: fica quieto (ele pode estar
+          // digitando devagar); o aviso só aparece no Enter/Bipar
+          ultimoTentadoRef.current = c
+        }
+      } catch (_) {
+        // se falhar, ele ainda pode apertar Enter ou clicar Bipar
+      } finally {
+        bipandoRef.current = false
+      }
+    }, 550)
+    return () => clearTimeout(timer)
+  }, [codigo, sessaoId, buscando])
 
   const totalQtd = itens.reduce((s, i) => s + Number(i.quantity || 0), 0)
 
@@ -772,6 +826,7 @@ export default function StockEntryPage() {
                     <td className="p-2">{it.nome}</td>
                     <td className="p-2 text-right">
                       <Input
+                        key={`${it.id}-${it.quantity}`}
                         className="w-20 ml-auto text-right h-8"
                         defaultValue={it.quantity}
                         onBlur={(e) => {
