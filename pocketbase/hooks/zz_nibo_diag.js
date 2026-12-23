@@ -1,7 +1,8 @@
 // TEMPORARIO — diagnostico do primeiro sync do Nibo. Apagar depois de ler.
 // Loga, uma vez, no boot: quantos lancamentos vieram do Nibo por mes, por
 // dre_group e quantos ficaram sem categoria / sem contato.
-onBootstrap(() => {
+onBootstrap((e) => {
+  e.next()
   try {
     const ap = $app.findRecordsByFilter('accounts_payable', 'origin = "nibo"', '', 20000, 0)
     const ar = $app.findRecordsByFilter('accounts_receivable', 'origin = "nibo"', '', 20000, 0)
