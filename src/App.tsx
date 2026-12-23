@@ -34,6 +34,8 @@ import StockAuditPage from './pages/Stock/StockAuditPage'
 import StockEntryPage from './pages/Stock/StockEntryPage'
 import ServicesPage from './pages/Services/ServicesPage'
 import FinancialPage from './pages/Financial/FinancialPage'
+import FinancialReportsPage from './pages/Financial/FinancialReportsPage'
+import RHCustoPessoalPage from './pages/RH/RHCustoPessoalPage'
 import ContasPagarPage from './pages/Financial/ContasPagarPage'
 import ContasReceberPage from './pages/Financial/ContasReceberPage'
 import { BankAccountsPage } from './pages/Financial/BankAccountsPage'
@@ -116,6 +118,14 @@ export function App() {
                   }
                 />
                 <Route
+                  path="financeiro/relatorios"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <FinancialReportsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
                   path="financeiro/conciliacao"
                   element={
                     <ProtectedRoute adminOnly>
@@ -185,6 +195,14 @@ export function App() {
                   element={
                     <ProtectedRoute adminOnly>
                       <RHDocumentosPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="rh/custo-pessoal"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <RHCustoPessoalPage />
                     </ProtectedRoute>
                   }
                 />

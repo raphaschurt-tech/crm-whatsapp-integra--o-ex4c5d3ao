@@ -34,6 +34,7 @@ import {
   FileCheck2,
   ClipboardList,
   Wrench,
+  Wallet,
 } from 'lucide-react'
 import logoImg from '@/assets/logo-rpa-auto-parts-01-definitivo-correto-1d75c.png'
 import { useAuth } from '@/hooks/use-auth'
@@ -197,6 +198,12 @@ export default function Layout() {
                   path: '/rh/recibos',
                   icon: FileCheck2,
                 },
+                {
+                  id: 'rh-custo-pessoal',
+                  label: 'Custo de Pessoal',
+                  path: '/rh/custo-pessoal',
+                  icon: Wallet,
+                },
               ],
             },
           ]
@@ -245,6 +252,12 @@ export default function Layout() {
                   label: 'Conciliação Bancária',
                   path: '/financeiro/conciliacao',
                   icon: Landmark,
+                },
+                {
+                  id: 'financeiro-relatorios',
+                  label: 'Relatórios',
+                  path: '/financeiro/relatorios',
+                  icon: BarChart2,
                 },
               ],
             },
@@ -321,6 +334,8 @@ export default function Layout() {
     if (path.startsWith('/financeiro/pagar')) return 'Contas a Pagar'
     if (path.startsWith('/financeiro/receber')) return 'Contas a Receber'
     if (path.startsWith('/financeiro/contas-bancarias')) return 'Contas Bancárias'
+    if (path.startsWith('/financeiro/relatorios')) return 'Relatórios'
+    if (path.startsWith('/rh/custo-pessoal')) return 'RH — Custo de Pessoal'
     if (path.startsWith('/financeiro')) return 'Financeiro'
     if (path.startsWith('/nfe/fila-revisao')) return 'NF-e — Fila de Revisão'
     if (path.startsWith('/nfe/notas')) return 'NF-e — Notas Processadas'
