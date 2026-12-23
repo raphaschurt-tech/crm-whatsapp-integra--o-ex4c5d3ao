@@ -1,29 +1,28 @@
-// TEMPORARIO — campos de conta do Nibo (agencia, conta, banco) para cadastrar no CRM.
+// TEMPORARIO — registro completo da conta bancaria existente no CRM.
 onBootstrap((e) => {
   e.next()
   try {
-    const token = $secrets.get('NIBO_API_TOKEN') || ''
-    const res = $http.send({
-      url: 'https://api.nibo.com.br/empresas/v1/accounts?$top=100&$orderby=name',
-      method: 'GET',
-      headers: { ApiToken: token },
-      timeout: 40,
-    })
-    const j = res.json || {}
-    const acc = (j.items || []).map((a) => ({
-      id: a.id,
-      name: a.name,
-      bankNumber: a.bankNumber,
-      bankAgency: a.bankAgency,
-      bankAccount: a.bankAccount,
-      dv: a.bankAccountVerificationNumber,
-      tipo: a.type,
-      saldo: a.openBalance,
-      dataSaldo: a.dateOfOpenBalance,
-      arquivada: a.isArchived,
-    }))
-    console.log('[NBK2] ' + JSON.stringify(acc).slice(0, 4000))
+    const ba = $app.findRecordsByFilter('bank_accounts', 'id != ""', '', 50, 0)
+    const out = []
+    for (let i = 0; i < ba.length; i++) {
+      const r = ba[i]
+      out.push({
+        id: r.id,
+        nick: r.getString('nickname'),
+        bank_code: r.getString('bank_code'),
+        bank_name: r.getString('bank_name'),
+        agency: r.getString('agency'),
+        account_number: r.getString('account_number'),
+        account_type: r.getString('account_type'),
+        entity_name: r.getString('entity_name'),
+        initial_balance: r.get('initial_balance'),
+        initial_balance_date: r.getString('initial_balance_date'),
+        is_active: r.get('is_active'),
+        notes: r.getString('notes'),
+      })
+    }
+    console.log('[NBK3] ' + JSON.stringify(out))
   } catch (err) {
-    console.log('[NBK2-ERR] ' + String(err).slice(0, 200))
+    console.log('[NBK3-ERR] ' + String(err).slice(0, 200))
   }
 })
