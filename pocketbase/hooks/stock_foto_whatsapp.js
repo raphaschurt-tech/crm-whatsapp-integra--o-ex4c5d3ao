@@ -45,19 +45,29 @@ onRecordAfterCreateSuccess((e) => {
       } catch (_) {}
     }
 
+    // Campos json no JSVM: get() devolve bytes — ler por getString() e parsear.
+    // (Testado 22/12: com get() o phone veio vazio.)
     let phone = ''
     try {
-      const v = rec.get('phone')
-      if (v && typeof v === 'object') phone = String(v.phone || '')
-      else phone = String(rec.getString('phone') || '')
+      const s = String(rec.getString('phone') || '')
+      if (s.indexOf('{') === 0) {
+        const j = JSON.parse(s)
+        phone = String((j && (j.phone || j.number || j.id || j.chatId)) || '')
+      } else {
+        phone = s
+      }
     } catch (_) {}
     phone = phone.replace(/\D/g, '')
 
     let legenda = ''
     try {
-      const v = rec.get('text')
-      if (v && typeof v === 'object') legenda = String(v.message || v.caption || '')
-      else legenda = String(rec.getString('text') || '')
+      const s = String(rec.getString('text') || '')
+      if (s.indexOf('{') === 0) {
+        const j = JSON.parse(s)
+        legenda = String((j && (j.message || j.caption)) || '')
+      } else {
+        legenda = s
+      }
     } catch (_) {}
     legenda = legenda
       .replace('[FOTO RECEBIDA] o cliente enviou uma imagem', '')
