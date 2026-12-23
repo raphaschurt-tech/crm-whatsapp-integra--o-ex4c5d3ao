@@ -426,6 +426,7 @@ export function TabsProvider({ children }: { children: React.ReactNode }) {
     if (clean === '/financeiro/pagar') return 'A Pagar'
     if (clean === '/financeiro/receber') return 'A Receber'
     if (clean === '/financeiro/relatorios') return 'Relatórios'
+    if (clean === '/financeiro/nibo') return 'Nibo — integração'
     if (clean === '/rh/custo-pessoal') return 'Custo de Pessoal'
     if (clean === '/relatorios/vendas') return 'Relatório de Vendas'
     if (clean === '/relatorios/estoque') return 'Relatório de Estoque'

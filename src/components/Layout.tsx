@@ -35,6 +35,7 @@ import {
   ClipboardList,
   Wrench,
   Wallet,
+  Link2,
 } from 'lucide-react'
 import logoImg from '@/assets/logo-rpa-auto-parts-01-definitivo-correto-1d75c.png'
 import { useAuth } from '@/hooks/use-auth'
@@ -259,6 +260,12 @@ export default function Layout() {
                   path: '/financeiro/relatorios',
                   icon: BarChart2,
                 },
+                {
+                  id: 'financeiro-nibo',
+                  label: 'Nibo (integração)',
+                  path: '/financeiro/nibo',
+                  icon: Link2,
+                },
               ],
             },
             {
@@ -361,6 +368,7 @@ export default function Layout() {
     if (path.startsWith('/financeiro/receber')) return 'Contas a Receber'
     if (path.startsWith('/financeiro/contas-bancarias')) return 'Contas Bancárias'
     if (path.startsWith('/financeiro/relatorios')) return 'Relatórios'
+    if (path.startsWith('/financeiro/nibo')) return 'Nibo — integração'
     if (path.startsWith('/rh/custo-pessoal')) return 'RH — Custo de Pessoal'
     if (path.startsWith('/relatorios/vendas')) return 'Relatório de Vendas'
     if (path.startsWith('/relatorios/estoque')) return 'Relatório de Estoque'

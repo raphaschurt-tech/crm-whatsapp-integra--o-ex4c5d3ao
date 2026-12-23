@@ -37,6 +37,7 @@ import FinancialPage from './pages/Financial/FinancialPage'
 import FinancialReportsPage from './pages/Financial/FinancialReportsPage'
 import RHCustoPessoalPage from './pages/RH/RHCustoPessoalPage'
 import ReportsPage from './pages/Reports/ReportsPage'
+import NiboPage from './pages/Financial/NiboPage'
 import ContasPagarPage from './pages/Financial/ContasPagarPage'
 import ContasReceberPage from './pages/Financial/ContasReceberPage'
 import { BankAccountsPage } from './pages/Financial/BankAccountsPage'
@@ -124,6 +125,14 @@ export function App() {
                   element={
                     <ProtectedRoute adminOnly>
                       <ReportsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="financeiro/nibo"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <NiboPage />
                     </ProtectedRoute>
                   }
                 />
