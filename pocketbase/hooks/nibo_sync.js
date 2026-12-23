@@ -164,12 +164,48 @@ routerAdd(
       }
     } catch (_) {}
 
+    // ---- contatos do CRM por nome (para o de-para de fornecedor e cliente)
+    const fornecedorPorNome = {}
+    const clientePorNome = {}
+    try {
+      const cls = $app.findRecordsByFilter('customers', 'deleted != true', 'name', 20000, 0)
+      for (let i = 0; i < cls.length; i++) {
+        const c = cls[i]
+        const chave = norm(c.getString('name'))
+        if (!chave) continue
+        fornecedorPorNome[chave] = c.id
+        clientePorNome[chave] = c.id
+      }
+    } catch (_) {}
+
+    let contatosLinkados = 0
+    try {
+      const idsF = Object.keys(fornNibo)
+      for (let i = 0; i < idsF.length; i++) {
+        const nid = idsF[i]
+        if (linkForn[nid]) continue
+        const cid = fornecedorPorNome[norm(fornNibo[nid])]
+        if (!cid) continue
+        const rec = new Record($app.findCollectionByNameOrId('nibo_links'))
+        rec.set('tipo', 'fornecedor')
+        rec.set('crm_id', cid)
+        rec.set('nibo_id', nid)
+        rec.set('nome_nibo', fornNibo[nid])
+        try {
+          $app.save(rec)
+          linkForn[nid] = cid
+          contatosLinkados++
+        } catch (_) {}
+      }
+    } catch (_) {}
+
     // ---- o pull por mes
     const resumo = {
       meses: mesesLista.map((m) => m.competencia),
       pagar: { lidos: 0, criados: 0, atualizados: 0, sem_categoria: 0, sem_fornecedor: 0 },
       receber: { lidos: 0, criados: 0, atualizados: 0, sem_categoria: 0, sem_fornecedor: 0 },
       categorias_linkadas: categoriasLinkadas,
+      contatos_linkados: contatosLinkados,
       erros: [],
     }
 
@@ -202,6 +238,13 @@ routerAdd(
       rec.set('due_date', String(item.dueDate || '').slice(0, 10) + ' 12:00:00.000Z')
       rec.set('status', pago ? 'pago' : 'pendente')
       rec.set('supplier_name', nomeForn.slice(0, 200))
+      if (col === 'accounts_payable') {
+        const crmForn = fornNibo ? linkForn[fornNibo] || '' : ''
+        if (crmForn) rec.set('supplier', crmForn)
+      } else {
+        const crmCli = fornNibo ? linkForn[fornNibo] || '' : ''
+        if (crmCli) rec.set('customer', crmCli)
+      }
       if (crmCat) rec.set('category', crmCat)
       rec.set('origin', 'nibo')
       rec.set('nibo_schedule_id', sid)
