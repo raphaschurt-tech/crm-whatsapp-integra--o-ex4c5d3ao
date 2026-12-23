@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { Package, ScanLine, Trash2, Printer, CheckCircle2, Plus, Save } from 'lucide-react'
+import { Package, ScanLine, Trash2, Printer, CheckCircle2, Plus, Save, Undo2 } from 'lucide-react'
 import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -40,7 +40,14 @@ type ItemEntrada = {
   sugestao?: string
 }
 
-type Ambiguo = { id: string; sku: string; nome: string; como: string; estoque: number }
+type Ambiguo = {
+  id: string
+  sku: string
+  nome: string
+  marca?: string
+  como: string
+  estoque: number
+}
 
 /**
  * ENTRADA DE ESTOQUE — pedido do Raphael em 22/12/2026 (voz).
@@ -112,6 +119,13 @@ export default function StockEntryPage() {
   const [notaId, setNotaId] = useState('')
   const [conferencia, setConferencia] = useState<any | null>(null)
   const [conferindo, setConferindo] = useState(false)
+
+  // BAIXA MANUAL (22/12): perda, avaria, uso interno, correção de contagem.
+  const [bCodigo, setBCodigo] = useState('')
+  const [bQtd, setBQtd] = useState('1')
+  const [bMotivo, setBMotivo] = useState('perda')
+  const [bObs, setBObs] = useState('')
+  const [baixando, setBaixando] = useState(false)
 
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -308,6 +322,65 @@ export default function StockEntryPage() {
     }
   }
 
+  // ESTORNO (22/12): desfaz uma entrada ja finalizada — devolve a quantidade ao
+  // estoque e grava o movimento `estorno` no historico.
+  const estornar = async () => {
+    if (!sessaoId) return
+    if (!window.confirm('Estornar esta entrada? O estoque volta ao que era antes.')) return
+    setSalvando(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/entrada/estornar', {
+        method: 'POST',
+        body: { session_id: sessaoId },
+      })
+      toast({
+        title: 'Entrada estornada',
+        description: `${r.total_quantidade} peça(s) devolvidas ao estoque de antes.`,
+      })
+      novaEntrada()
+    } catch (e: any) {
+      toast({ title: 'Erro ao estornar', description: e?.message || '', variant: 'destructive' })
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  // BAIXA MANUAL (22/12): tira estoque com motivo (perda, avaria, uso interno,
+  // correção). Rota: /backend/v1/stock/baixa-manual.
+  const baixarManual = async () => {
+    const c = bCodigo.trim()
+    if (!c) {
+      toast({ title: 'Informe o código', variant: 'destructive' })
+      return
+    }
+    setBaixando(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/baixa-manual', {
+        method: 'POST',
+        body: { code: c, quantity: Number(bQtd) || 1, reason: bMotivo, notes: bObs },
+      })
+      if (r.situacao === 'ambiguo') {
+        const nomes = (r.ambiguos || [])
+          .map((a: any) => `${a.sku} ${a.marca || ''} ${a.nome}`)
+          .join('\n')
+        toast({ title: 'Código de mais de um produto', description: nomes, variant: 'destructive' })
+        return
+      }
+      if (!r.encontrado) {
+        toast({ title: 'Não achei', description: r.mensagem || c, variant: 'destructive' })
+        return
+      }
+      toast({ title: 'Baixa feita', description: r.mensagem })
+      setBCodigo('')
+      setBQtd('1')
+      setBObs('')
+    } catch (e: any) {
+      toast({ title: 'Erro na baixa', description: e?.message || '', variant: 'destructive' })
+    } finally {
+      setBaixando(false)
+    }
+  }
+
   const abrirEtiquetas = async () => {
     // carrega os produtos do relatório e abre o modal de etiqueta já com eles,
     // levando a quantidade de etiquetas que ele digitou (às vezes vem 4 peças
@@ -438,6 +511,9 @@ export default function StockEntryPage() {
           <Button variant="outline" onClick={novaEntrada}>
             Nova entrada
           </Button>
+          <Button variant="outline" onClick={estornar} disabled={salvando}>
+            <Undo2 className="h-4 w-4 mr-2" /> Estornar esta entrada
+          </Button>
         </div>
 
         <PrintLabelsModal
@@ -537,6 +613,9 @@ export default function StockEntryPage() {
                     {notas.map((n) => (
                       <SelectItem key={n.id} value={n.id}>
                         {n.nfe_number} · {n.supplier_name} · {n.items_count} itens
+                        {n.issue_date
+                          ? ` · ${String(n.issue_date).slice(8, 10)}/${String(n.issue_date).slice(5, 7)}/${String(n.issue_date).slice(0, 4)}`
+                          : ''}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -745,6 +824,56 @@ export default function StockEntryPage() {
         </>
       )}
 
+      {/* BAIXA MANUAL (22/12): tira estoque com motivo — perda, avaria, uso
+          interno, correção. Fica na mesma tela da entrada. */}
+      <div className="border rounded-lg p-4 mt-6 space-y-3 max-w-3xl">
+        <div>
+          <h2 className="text-lg font-semibold">Baixa de estoque (manual)</h2>
+          <p className="text-xs text-muted-foreground">
+            Para perda, avaria, uso interno ou correção de contagem. O que sai fica no histórico.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="flex-1 min-w-[180px]">
+            <Label>Código (SKU, do fornecedor ou de barras)</Label>
+            <Input
+              value={bCodigo}
+              onChange={(e) => setBCodigo(e.target.value)}
+              placeholder="Ex.: 3255"
+            />
+          </div>
+          <div className="w-24">
+            <Label>Qtd</Label>
+            <Input value={bQtd} onChange={(e) => setBQtd(e.target.value)} inputMode="numeric" />
+          </div>
+          <div className="w-44">
+            <Label>Motivo</Label>
+            <Select value={bMotivo} onValueChange={setBMotivo}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="perda">Perda</SelectItem>
+                <SelectItem value="avaria">Avaria</SelectItem>
+                <SelectItem value="uso_interno">Uso interno</SelectItem>
+                <SelectItem value="correcao">Correção de contagem</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex-1 min-w-[160px]">
+            <Label>Observação (opcional)</Label>
+            <Input
+              value={bObs}
+              onChange={(e) => setBObs(e.target.value)}
+              placeholder="Ex.: caiu no chão"
+            />
+          </div>
+          <Button onClick={baixarManual} disabled={baixando || !bCodigo.trim()}>
+            <Undo2 className="h-4 w-4 mr-2" /> {baixando ? '...' : 'Baixar'}
+          </Button>
+        </div>
+      </div>
+
       <Dialog open={!!ambiguos} onOpenChange={(o) => !o && setAmbiguos(null)}>
         <DialogContent>
           <DialogHeader>
@@ -762,6 +891,11 @@ export default function StockEntryPage() {
                 onClick={() => escolherAmbiguo(a)}
               >
                 <span className="font-mono mr-2">{a.sku}</span>
+                {a.marca && (
+                  <span className="mr-2 text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                    {a.marca}
+                  </span>
+                )}
                 <span className="truncate">{a.nome}</span>
               </Button>
             ))}
