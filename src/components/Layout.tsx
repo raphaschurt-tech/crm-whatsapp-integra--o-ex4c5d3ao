@@ -277,6 +277,32 @@ export default function Layout() {
               ],
             },
             {
+              id: 'relatorios',
+              label: 'Relatórios',
+              icon: BarChart2,
+              adminOnly: true,
+              children: [
+                {
+                  id: 'relatorios-vendas',
+                  label: 'Vendas',
+                  path: '/relatorios/vendas',
+                  icon: TrendingUp,
+                },
+                {
+                  id: 'relatorios-estoque',
+                  label: 'Estoque',
+                  path: '/relatorios/estoque',
+                  icon: Package,
+                },
+                {
+                  id: 'relatorios-fiscal',
+                  label: 'Fiscal',
+                  path: '/relatorios/fiscal',
+                  icon: FileText,
+                },
+              ],
+            },
+            {
               id: 'configuracoes',
               label: 'Configurações',
               icon: Settings,
@@ -336,6 +362,9 @@ export default function Layout() {
     if (path.startsWith('/financeiro/contas-bancarias')) return 'Contas Bancárias'
     if (path.startsWith('/financeiro/relatorios')) return 'Relatórios'
     if (path.startsWith('/rh/custo-pessoal')) return 'RH — Custo de Pessoal'
+    if (path.startsWith('/relatorios/vendas')) return 'Relatório de Vendas'
+    if (path.startsWith('/relatorios/estoque')) return 'Relatório de Estoque'
+    if (path.startsWith('/relatorios/fiscal')) return 'Relatório Fiscal'
     if (path.startsWith('/financeiro')) return 'Financeiro'
     if (path.startsWith('/nfe/fila-revisao')) return 'NF-e — Fila de Revisão'
     if (path.startsWith('/nfe/notas')) return 'NF-e — Notas Processadas'

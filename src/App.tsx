@@ -36,6 +36,7 @@ import ServicesPage from './pages/Services/ServicesPage'
 import FinancialPage from './pages/Financial/FinancialPage'
 import FinancialReportsPage from './pages/Financial/FinancialReportsPage'
 import RHCustoPessoalPage from './pages/RH/RHCustoPessoalPage'
+import ReportsPage from './pages/Reports/ReportsPage'
 import ContasPagarPage from './pages/Financial/ContasPagarPage'
 import ContasReceberPage from './pages/Financial/ContasReceberPage'
 import { BankAccountsPage } from './pages/Financial/BankAccountsPage'
@@ -114,6 +115,15 @@ export function App() {
                   element={
                     <ProtectedRoute adminOnly>
                       <BankAccountsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="relatorios" element={<Navigate to="/relatorios/vendas" replace />} />
+                <Route
+                  path="relatorios/:tab"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <ReportsPage />
                     </ProtectedRoute>
                   }
                 />
