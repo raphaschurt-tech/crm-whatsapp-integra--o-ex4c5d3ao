@@ -14,10 +14,8 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
     console.log('[NIBO-CRON] pausado')
     return
   }
-  if (st.get('nibo_enabled') !== true) {
-    console.log('[NIBO-CRON] integracao desligada (settings.nibo_enabled)')
-    return
-  }
+  // Nao depende mais de settings.nibo_enabled: o que liga a integracao e a
+  // chave estar no ambiente (NIBO_API_TOKEN). Para parar, nibo_sync_paused.
   // chave lida do segredo de ambiente (nunca do banco, nunca da tela)
   const token = String($secrets.get('NIBO_API_TOKEN') || '').trim()
   if (!token) {
