@@ -157,6 +157,45 @@ export default function StockEntryPage() {
   const [bObs, setBObs] = useState('')
   const [baixando, setBaixando] = useState(false)
 
+  // FICHA DO PRODUTO NA BAIXA MANUAL (23/12): ao digitar/bipar o código, mostra
+  // a mesma coisa que a entrada mostra — descrição, localização, estoque e
+  // reservado. Rota só de leitura: /backend/v1/stock/produto/consultar.
+  const [bProduto, setBProduto] = useState<any | null>(null)
+  const [bAmbiguos, setBAmbiguos] = useState<any[]>([])
+  const [bBuscando, setBBuscando] = useState(false)
+
+  const consultarBaixa = async (codigo: string) => {
+    const c = (codigo || '').trim()
+    if (!c) {
+      setBProduto(null)
+      setBAmbiguos([])
+      return
+    }
+    setBBuscando(true)
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/produto/consultar', {
+        method: 'POST',
+        body: { code: c },
+      })
+      if (r.situacao === 'ambiguo') {
+        setBAmbiguos(r.ambiguos || [])
+        setBProduto(null)
+        return
+      }
+      setBAmbiguos([])
+      setBProduto(r.encontrado ? r.produto : null)
+    } catch (_) {
+      setBProduto(null)
+    } finally {
+      setBBuscando(false)
+    }
+  }
+
+  const escolherAmbiguoBaixa = (p: any) => {
+    setBAmbiguos([])
+    setBProduto(p)
+  }
+
   const inputRef = useRef<HTMLInputElement>(null)
 
   const carregarItens = useCallback(async (sid: string) => {
@@ -337,7 +376,7 @@ export default function StockEntryPage() {
     try {
       const r = await pb.send<any>('/backend/v1/stock/entrada/finalizar', {
         method: 'POST',
-        body: { session_id: sessaoId },
+        body: { session_id: sessaoId, nfe_id: notaId || '' },
       })
       setRelatorio(r.relatorio || [])
       setResumo({ itens: r.total_itens, qtd: r.total_quantidade })
@@ -387,7 +426,13 @@ export default function StockEntryPage() {
     try {
       const r = await pb.send<any>('/backend/v1/stock/baixa-manual', {
         method: 'POST',
-        body: { code: c, quantity: Number(bQtd) || 1, reason: bMotivo, notes: bObs },
+        body: {
+          code: c,
+          product_id: bProduto?.id || '',
+          quantity: Number(bQtd) || 1,
+          reason: bMotivo,
+          notes: bObs,
+        },
       })
       if (r.situacao === 'ambiguo') {
         const nomes = (r.ambiguos || [])
@@ -404,6 +449,8 @@ export default function StockEntryPage() {
       setBCodigo('')
       setBQtd('1')
       setBObs('')
+      setBProduto(null)
+      setBAmbiguos([])
     } catch (e: any) {
       toast({ title: 'Erro na baixa', description: e?.message || '', variant: 'destructive' })
     } finally {
@@ -878,7 +925,20 @@ export default function StockEntryPage() {
             <Label>Código (SKU, do fornecedor ou de barras)</Label>
             <Input
               value={bCodigo}
-              onChange={(e) => setBCodigo(e.target.value)}
+              onChange={(e) => {
+                setBCodigo(e.target.value)
+                if (!e.target.value.trim()) {
+                  setBProduto(null)
+                  setBAmbiguos([])
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  consultarBaixa(bCodigo)
+                }
+              }}
+              onBlur={() => consultarBaixa(bCodigo)}
               placeholder="Ex.: 3255"
             />
           </div>
@@ -912,6 +972,65 @@ export default function StockEntryPage() {
             <Undo2 className="h-4 w-4 mr-2" /> {baixando ? '...' : 'Baixar'}
           </Button>
         </div>
+
+        {/* FICHA DO PRODUTO (23/12): igual à da entrada — descrição, localização,
+            estoque e reservado — antes de clicar em Baixar. */}
+        {bBuscando && <p className="text-xs text-muted-foreground">Buscando…</p>}
+        {!bBuscando && bAmbiguos.length > 0 && (
+          <div className="border rounded p-2 space-y-1">
+            <p className="text-xs font-semibold">
+              Este código serve para {bAmbiguos.length} produtos — escolha qual é:
+            </p>
+            {bAmbiguos.map((a) => (
+              <Button
+                key={a.id}
+                variant="outline"
+                size="sm"
+                className="w-full justify-start"
+                onClick={() => escolherAmbiguoBaixa(a)}
+              >
+                <span className="font-mono mr-2">{a.sku}</span>
+                {a.marca && (
+                  <span className="mr-2 text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                    {a.marca}
+                  </span>
+                )}
+                <span className="truncate">{a.nome}</span>
+              </Button>
+            ))}
+          </div>
+        )}
+        {!bBuscando && bProduto && (
+          <div className="border rounded p-3 bg-slate-50/60 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-sm font-semibold">{bProduto.sku}</span>
+              {bProduto.marca && (
+                <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                  {bProduto.marca}
+                </span>
+              )}
+              <span className="text-sm">{bProduto.nome}</span>
+            </div>
+            <div className="flex flex-wrap gap-3 text-xs">
+              <span>
+                Estoque: <strong>{bProduto.estoque}</strong>
+              </span>
+              {bProduto.reservado > 0 && (
+                <span>
+                  Reservado: <strong>{bProduto.reservado}</strong>
+                </span>
+              )}
+              <span>
+                Localização:{' '}
+                {bProduto.localizacao ? (
+                  <Badge variant="secondary">{bProduto.localizacao}</Badge>
+                ) : (
+                  <span className="text-muted-foreground">sem localização</span>
+                )}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       <Dialog open={fotoWaAberta} onOpenChange={setFotoWaAberta}>

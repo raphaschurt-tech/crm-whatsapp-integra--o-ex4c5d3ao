@@ -1421,6 +1421,58 @@ async function checkCommandQueue() {
               `Erro ao consultar chave na SEFAZ: ${keyErr.message}`,
             )
           }
+        } else if (cmd.command === 'manifestar_nota') {
+          // MANIFESTACAO DO DESTINATARIO (23/12/2026): quando ele recebe a nota
+          // do fornecedor e da entrada, o CRM enfileira este comando. O worker
+          // confirma a operacao (evento 210200) na SEFAZ, que exige o certificado.
+          const chaveManif = String(cmd.params?.access_key || cmd.params?.chave || '').replace(
+            /\D/g,
+            '',
+          )
+          console.log(`[DFE-COMMAND-MANIFESTAR] Manifestando a chave ${chaveManif}...`)
+          if (!chaveManif || chaveManif.length !== 44) {
+            await crm.acknowledgeCommand(
+              cmd.id,
+              'erro',
+              `Chave de acesso inválida (${chaveManif}): deve conter 44 dígitos.`,
+            )
+          } else {
+            try {
+              const resManif = await dfeAdapter.manifestarConfirmacao(chaveManif)
+              try {
+                await crm.reportManifestacao({
+                  access_key: chaveManif,
+                  command_id: cmd.id,
+                  ok: Boolean(resManif && resManif.ok),
+                  c_stat: String((resManif && resManif.cStat) || ''),
+                  x_motivo: String((resManif && resManif.xMotivo) || ''),
+                  protocolo: String((resManif && resManif.protocolo) || ''),
+                })
+              } catch (eRep) {
+                console.log('[DFE-COMMAND-MANIFESTAR-REPORT-ERR]', String(eRep).slice(0, 200))
+              }
+              if (resManif && resManif.ok) {
+                await crm.acknowledgeCommand(
+                  cmd.id,
+                  'concluido',
+                  `Manifestação enviada (cStat ${resManif.cStat}). Protocolo ${resManif.protocolo || 'n/a'}.`,
+                )
+              } else {
+                await crm.acknowledgeCommand(
+                  cmd.id,
+                  'erro',
+                  `SEFAZ: ${(resManif && resManif.xMotivo) || 'sem retorno'} (cStat ${(resManif && resManif.cStat) || 'n/a'})`,
+                )
+              }
+            } catch (manifErr) {
+              console.error('[DFE-COMMAND-MANIFESTAR-ERR]', String(manifErr).slice(0, 200))
+              await crm.acknowledgeCommand(
+                cmd.id,
+                'erro',
+                `Erro ao manifestar: ${String((manifErr && manifErr.message) || manifErr).slice(0, 200)}`,
+              )
+            }
+          }
         } else {
           await crm.acknowledgeCommand(cmd.id, 'erro', `Comando desconhecido: ${cmd.command}`)
         }

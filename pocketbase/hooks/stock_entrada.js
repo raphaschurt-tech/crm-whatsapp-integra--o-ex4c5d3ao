@@ -590,6 +590,65 @@ routerAdd(
       }
     }
 
+    let manifestacaoInfo = ''
+    // MANIFESTAÇÃO DA NOTA (23/12/2026, pedido dele: "quando fazemos entrada com
+    // nota tem que manifestar a nota do fornecedor"). Se a entrada foi conferida
+    // contra uma nota (sessao.nfe), enfileira o comando pro worker DF-e, que é
+    // quem tem o certificado e fala com a SEFAZ (evento 210200).
+    if (req.manifestar !== false) {
+      try {
+        // a nota pode vir no corpo (escolhida na tela) ou ja estar na sessao
+        let nfeId = String(sessao.getString('nfe') || '').trim()
+        if (!nfeId) nfeId = String(req.nfe_id || '').trim()
+        if (nfeId) {
+          if (!sessao.getString('nfe')) {
+            try {
+              sessao.set('nfe', nfeId)
+            } catch (_) {}
+          }
+          const nfe = $app.findRecordById('nfe_processed', nfeId)
+          const accessKey = String(nfe.getString('access_key') || '').replace(/\D/g, '')
+          if (
+            accessKey.length === 44 &&
+            String(nfe.getString('manifestacao_status') || '') !== 'enviada'
+          ) {
+            const ja = $app.findRecordsByFilter(
+              'dfe_command_queue',
+              'command = {:c} && status = {:s}',
+              '-created',
+              10,
+              0,
+              { c: 'manifestar_nota', s: 'pendente' },
+            )
+            let pendenteIgual = false
+            for (let i = 0; i < ja.length; i++) {
+              try {
+                const p = ja[i].get('params') || {}
+                if (String(p.access_key || '') === accessKey) pendenteIgual = true
+              } catch (_) {}
+            }
+            if (!pendenteIgual) {
+              const qCol = $app.findCollectionByNameOrId('dfe_command_queue')
+              const cmd = new Record(qCol)
+              cmd.set('command', 'manifestar_nota')
+              cmd.set('params', { access_key: accessKey, nfe_id: nfeId })
+              cmd.set('status', 'pendente')
+              $app.save(cmd)
+              nfe.set('manifestacao_status', 'pendente')
+              $app.save(nfe)
+              console.log(
+                '[MANIFESTAR-ENFILEIRADO]',
+                JSON.stringify({ nfe: nfe.getString('nfe_number'), cmd: cmd.id }),
+              )
+              manifestacaoInfo = 'enfileirada'
+            }
+          }
+        }
+      } catch (errManif) {
+        console.log('[MANIFESTAR-ERR]', String(errManif).slice(0, 200))
+      }
+    }
+
     try {
       sessao.set('status', 'finalizada')
       sessao.set('items_count', relatorio.length)
@@ -615,6 +674,7 @@ routerAdd(
       total_quantidade: totalQtd,
       erros: erros,
       relatorio: relatorio,
+      manifestacao: manifestacaoInfo,
     })
   },
   $apis.requireAuth(),

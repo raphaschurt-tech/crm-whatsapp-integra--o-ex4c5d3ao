@@ -228,6 +228,26 @@ class CrmClient {
     }
   }
 
+  // MANIFESTACAO DO DESTINATARIO (23/12/2026): o worker confirma a nota na
+  // SEFAZ e conta o resultado pra esta rota. Sem receber: o CRM so marca
+  // manifestacao_status='enviada' quando o comando ack volta concluido.
+  async reportManifestacao(data) {
+    try {
+      const httpCaller = this.getHttp()
+      const res = await httpCaller.post(this.buildUrl('/backend/v1/dfe/manifestacao'), data, {
+        headers: this.getHeaders(),
+        timeout: 15000,
+        httpAgent: this.httpAgent,
+        httpsAgent: this.httpsAgent,
+      })
+      return res.data
+    } catch (err) {
+      const status = err.response ? err.response.status : null
+      const resData = err.response ? err.response.data : null
+      throw new Error(`[CRM-MANIFEST-ERR ${status}] ${JSON.stringify(resData || err.message)}`)
+    }
+  }
+
   async ingestXml(xmlString, nsu = '') {
     const attemptOnce = async (attemptNo) => {
       try {

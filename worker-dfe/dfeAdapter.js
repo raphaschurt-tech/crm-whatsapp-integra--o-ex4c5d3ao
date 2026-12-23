@@ -1181,6 +1181,111 @@ class DfeAdapter {
   }
 
   /**
+   * MANIFESTAÇÃO DO DESTINATÁRIO — Confirmação da Operação (210200).
+   * PEDIDO (23/12/2026): "quando fazemos entrada com nota tem que manifestar a
+   * nota do fornecedor". Confirma que a operação aconteceu e o recebimento.
+   *
+   * NFeWizard-io 1.1.5 tem o método NFE_ConfirmacaoDaOperacao (tpEvento 210200,
+   * ambiente nacional, cOrgao 91). Payload segundo o tipo ConfirmacaoDaOperacao
+   * do @nfewizard/types 1.0.14.
+   *
+   * Retorna o retorno da SEFAZ em formato simples pro worker reportar ao CRM.
+   */
+  async manifestarConfirmacao(chaveAcesso) {
+    const cleanKey = String(chaveAcesso || '').replace(/\D/g, '')
+    if (!cleanKey || cleanKey.length !== 44) {
+      throw new Error(`Chave de acesso inválida (${cleanKey}): deve conter 44 dígitos.`)
+    }
+
+    await this.initWizard()
+
+    if (this.mode !== 'real' || !this.wizardInstance) {
+      return {
+        ok: false,
+        cStat: '',
+        xMotivo: 'Worker em simulação: ' + (this.modeReason || 'sem certificado'),
+        protocolo: '',
+      }
+    }
+
+    if (typeof this.wizardInstance.NFE_ConfirmacaoDaOperacao !== 'function') {
+      return {
+        ok: false,
+        cStat: '',
+        xMotivo: 'NFeWizard sem o método NFE_ConfirmacaoDaOperacao',
+        protocolo: '',
+      }
+    }
+
+    const agora = new Date(Date.now() - 3 * 3600 * 1000).toISOString().replace('Z', '-03:00')
+
+    const payload = {
+      idLote: Number(String(Date.now()).slice(-9)),
+      evento: [
+        {
+          cOrgao: 91,
+          tpAmb: Number(this.config.ambiente || '1'),
+          CNPJ: String(this.cleanCnpj || '').replace(/\D/g, ''),
+          chNFe: cleanKey,
+          dhEvento: agora,
+          tpEvento: '210200',
+          nSeqEvento: 1,
+          verEvento: '1.00',
+          detEvento: { descEvento: 'Confirmacao da Operacao' },
+        },
+      ],
+    }
+
+    console.log(
+      `[DFE-MANIFESTAR] Confirmacao da Operacao (210200) da chave ${cleanKey} | CNPJ ${payload.evento[0].CNPJ}`,
+    )
+
+    try {
+      const res = await this.wizardInstance.NFE_ConfirmacaoDaOperacao(payload)
+      let cStat = ''
+      let xMotivo = ''
+      let protocolo = ''
+      try {
+        if (res && Array.isArray(res.xMotivos) && res.xMotivos.length > 0) {
+          cStat = String(res.xMotivos[0].cStat || '')
+          xMotivo = String(res.xMotivos[0].xMotivo || '')
+        }
+      } catch (_) {}
+      try {
+        const arr = res && res.response
+        const primeiro = Array.isArray(arr) ? arr[0] : arr
+        if (primeiro) {
+          const txt = JSON.stringify(primeiro)
+          const m = txt.match(/"nProt"\s*:\s*"(\d+)"/)
+          if (m) protocolo = m[1]
+          if (!cStat) {
+            const mc = txt.match(/"cStat"\s*:\s*"?(\d+)"?/)
+            if (mc) cStat = mc[1]
+          }
+          if (!xMotivo) {
+            const mx = txt.match(/"xMotivo"\s*:\s*"([^"]*)"/)
+            if (mx) xMotivo = mx[1]
+          }
+        }
+      } catch (_) {}
+
+      const ok = cStat === '135' || cStat === '136'
+      console.log(
+        `[DFE-MANIFESTAR-RETORNO] chave ${cleanKey} | cStat=${cStat} | xMotivo=${xMotivo} | protocolo=${protocolo}`,
+      )
+      return { ok: ok, cStat: cStat, xMotivo: xMotivo, protocolo: protocolo }
+    } catch (err) {
+      console.error('[DFE-MANIFESTAR-ERR]', String((err && err.message) || err).slice(0, 300))
+      return {
+        ok: false,
+        cStat: '',
+        xMotivo: String((err && err.message) || err).slice(0, 300),
+        protocolo: '',
+      }
+    }
+  }
+
+  /**
    * Mock / Ensaio para validação quando NFeWizard não estiver instalado
    */
   mockSefazResponse(ultNsu) {
