@@ -134,6 +134,32 @@ routerAdd(
       }
     } catch (_) {}
 
+    // ---- nomes do Nibo que querem dizer o mesmo que uma categoria do CRM
+    // (o resto do de-para e por nome exato; so entra aqui o que e' equivalente)
+    const apelidos = {
+      'receita com vendas': 'Venda de Peças',
+      fornecedores: 'Fornecedores de Peças (NF-e)',
+      icms: 'ICMS (DARE)',
+      inss: 'INSS Patronal',
+      'juros pagos': 'Juros pagos',
+      'consumo de agua': 'Água e Saneamento',
+      'consumo de energia': 'Energia Elétrica',
+      consultoria: 'Consultoria Empresarial',
+      'servicos terceirizados': 'Serviços de Terceiros e Manutenção',
+      'simples nacional': 'Simples Nacional (DAS)',
+      telefone: 'Internet e Telefonia',
+      'telefonia e internet': 'Internet e Telefonia',
+      'seguro de vida itau': 'Seguros',
+      'compra de equipamento': 'Investimentos',
+    }
+    function catDoNibo(nomeNibo) {
+      const chave = norm(nomeNibo)
+      if (catPorNome[chave]) return catPorNome[chave]
+      const alvo = apelidos[chave]
+      if (alvo) return catPorNome[norm(alvo)] || ''
+      return ''
+    }
+
     // ---- de-para automatico de categoria (nome igual)
     let categoriasLinkadas = 0
     try {
@@ -141,7 +167,7 @@ routerAdd(
       for (let i = 0; i < ids.length; i++) {
         const nid = ids[i]
         if (linkCat[nid]) continue
-        const cid = catPorNome[norm(catsNibo[nid])]
+        const cid = catDoNibo(catsNibo[nid])
         if (!cid) continue
         const rec = new Record($app.findCollectionByNameOrId('nibo_links'))
         rec.set('tipo', 'categoria')
@@ -222,7 +248,9 @@ routerAdd(
       const pago = item.isPaid === true
       const catNibo = item.category && item.category.id ? String(item.category.id) : ''
       const fornNibo = item.stakeholder && item.stakeholder.id ? String(item.stakeholder.id) : ''
-      const crmCat = catNibo ? linkCat[catNibo] || catPorNome[norm(item.category.name)] || '' : ''
+      const crmCat = catNibo
+        ? linkCat[catNibo] || catDoNibo(item.category && item.category.name) || ''
+        : ''
       const nomeForn =
         item.stakeholder && item.stakeholder.name ? String(item.stakeholder.name) : ''
 

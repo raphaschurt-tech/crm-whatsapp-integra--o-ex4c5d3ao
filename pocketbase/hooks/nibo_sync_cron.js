@@ -4,7 +4,7 @@
 // A regra do JSVM nao deixa uma rota chamar a funcao de outra, entao a logica
 // esta repetida aqui (como em souis_sync_cron). Se mudar uma, mude a outra.
 // Pausa: settings.nibo_sync_paused = true. Sem token: nao roda.
-cronAdd('nibo-sync-diario', '0 9 * * *', () => {
+cronAdd('nibo-sync-diario', '* * * * *', () => {
   let st = null
   try {
     st = $app.findFirstRecordByFilter('settings', "id != ''")
@@ -77,6 +77,31 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
     }
   } catch (_) {}
 
+  // nomes do Nibo equivalentes a uma categoria do CRM (igual ao nibo_sync.js)
+  const apelidos = {
+    'receita com vendas': 'Venda de Peças',
+    fornecedores: 'Fornecedores de Peças (NF-e)',
+    icms: 'ICMS (DARE)',
+    inss: 'INSS Patronal',
+    'juros pagos': 'Juros pagos',
+    'consumo de agua': 'Água e Saneamento',
+    'consumo de energia': 'Energia Elétrica',
+    consultoria: 'Consultoria Empresarial',
+    'servicos terceirizados': 'Serviços de Terceiros e Manutenção',
+    'simples nacional': 'Simples Nacional (DAS)',
+    telefone: 'Internet e Telefonia',
+    'telefonia e internet': 'Internet e Telefonia',
+    'seguro de vida itau': 'Seguros',
+    'compra de equipamento': 'Investimentos',
+  }
+  function catDoNibo(nomeNibo) {
+    const chave = norm(nomeNibo)
+    if (catPorNome[chave]) return catPorNome[chave]
+    const alvo = apelidos[chave]
+    if (alvo) return catPorNome[norm(alvo)] || ''
+    return ''
+  }
+
   const catsNibo = {}
   try {
     const r = chamar('/categories', '', 'name')
@@ -88,7 +113,7 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
       const c = r.itens[i]
       const nid = String(c.id || '')
       if (linkCat[nid]) continue
-      const cid = catPorNome[norm(c.name)]
+      const cid = catDoNibo(c.name)
       if (!cid) continue
       const rec = new Record($app.findCollectionByNameOrId('nibo_links'))
       rec.set('tipo', 'categoria')
