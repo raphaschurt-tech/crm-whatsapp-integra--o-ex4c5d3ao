@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-23T03:32:53.334Z",
+  "generatedAt": "2026-12-23T03:45:39.819Z",
   "collections": [
     {
       "name": "users",
@@ -2917,6 +2917,24 @@
           "type": "number",
           "required": false,
           "system": false
+        },
+        {
+          "name": "unit_cost",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cost_total",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cost_source",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -3144,6 +3162,22 @@
           "type": "number",
           "required": false,
           "system": false
+        },
+        {
+          "name": "dre_group",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "receita_bruta",
+            "deducao",
+            "custo_variavel",
+            "despesa_operacional",
+            "despesa_financeira",
+            "imposto",
+            "investimento",
+            "financiamento"
+          ]
         }
       ],
       "indexes": [
