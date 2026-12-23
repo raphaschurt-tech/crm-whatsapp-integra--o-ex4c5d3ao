@@ -92,6 +92,36 @@ export default function StockEntryPage() {
   const [foto, setFoto] = useState('')
   const [enviandoFoto, setEnviandoFoto] = useState(false)
 
+  // FOTOS QUE CHEGARAM PELO WHATSAPP (22/12): ficam guardadas até a conferência
+  // do fechamento. Aqui só lista e anexa à sessão.
+  const [fotosWa, setFotosWa] = useState<any[]>([])
+  const [fotoWaAberta, setFotoWaAberta] = useState(false)
+
+  const carregarFotosWa = useCallback(async () => {
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/entrada/fotos-whatsapp', { method: 'GET' })
+      setFotosWa(r.fotos || [])
+    } catch (_) {
+      // lista auxiliar: se falhar, ele anexa o arquivo na mão
+    }
+  }, [])
+
+  const usarFotoWa = async (f: any) => {
+    if (!sessaoId) return
+    try {
+      const r = await pb.send<any>('/backend/v1/stock/entrada/foto-da-lista', {
+        method: 'POST',
+        body: { session_id: sessaoId, foto_id: f.id },
+      })
+      setFoto(r.arquivo || r.url || 'whatsapp')
+      setFotoWaAberta(false)
+      toast({ title: 'Foto da OS anexada', description: 'Veio do WhatsApp.' })
+      carregarFotosWa()
+    } catch (e: any) {
+      toast({ title: 'Erro na foto', description: e?.message || '', variant: 'destructive' })
+    }
+  }
+
   const enviarFoto = async (file: File | null) => {
     if (!file || !sessaoId) return
     setEnviandoFoto(true)
@@ -593,6 +623,16 @@ export default function StockEntryPage() {
                   onChange={(e) => enviarFoto(e.target.files?.[0] || null)}
                 />
                 {foto && <Badge variant="secondary">foto anexada</Badge>}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setFotoWaAberta(true)
+                    carregarFotosWa()
+                  }}
+                >
+                  Usar foto do WhatsApp{fotosWa.length > 0 ? ` (${fotosWa.length})` : ''}
+                </Button>
               </div>
               <p className="text-xs text-muted-foreground mt-1">
                 A foto fica guardada nesta entrada. Os itens voce continua bipando ou digitando.
@@ -873,6 +913,42 @@ export default function StockEntryPage() {
           </Button>
         </div>
       </div>
+
+      <Dialog open={fotoWaAberta} onOpenChange={setFotoWaAberta}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Fotos recebidas no WhatsApp</DialogTitle>
+            <DialogDescription>
+              As imagens que chegaram no número da empresa ficam guardadas 30 dias. Clique em "Usar
+              nesta entrada" para anexar a foto da OS.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 max-h-96 overflow-auto">
+            {fotosWa.length === 0 && (
+              <p className="text-sm text-muted-foreground">Nenhuma foto disponível.</p>
+            )}
+            {fotosWa.map((f) => (
+              <div key={f.id} className="flex items-center gap-3 border rounded p-2">
+                <img
+                  src={`${window.location.origin}${f.url}`}
+                  alt="foto do WhatsApp"
+                  className="h-16 w-16 object-cover rounded border"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-muted-foreground">
+                    {new Date(f.received_at).toLocaleString('pt-BR')}
+                    {f.phone ? ` · ...${String(f.phone).slice(-4)}` : ''}
+                  </p>
+                  {f.caption && <p className="text-sm truncate">{f.caption}</p>}
+                </div>
+                <Button size="sm" onClick={() => usarFotoWa(f)}>
+                  Usar nesta entrada
+                </Button>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!ambiguos} onOpenChange={(o) => !o && setAmbiguos(null)}>
         <DialogContent>
