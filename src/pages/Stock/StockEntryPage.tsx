@@ -409,9 +409,13 @@ export default function StockEntryPage() {
                 <tr key={i} className="border-t">
                   <td className="p-2 font-mono">{r.sku}</td>
                   <td className="p-2">{r.nome}</td>
-                  <td className="p-2 text-right font-semibold">{r.quantidade}</td>
+                  <td className="p-2 text-right font-semibold">
+                    {r.ja_lancado ? <Badge variant="destructive">já lançado</Badge> : r.quantidade}
+                  </td>
                   <td className="p-2">
-                    {r.location ? (
+                    {r.ja_lancado ? (
+                      <span className="text-muted-foreground">{r.motivo}</span>
+                    ) : r.location ? (
                       <Badge variant="secondary">{r.location}</Badge>
                     ) : (
                       <span className="text-muted-foreground">sem localização</span>
