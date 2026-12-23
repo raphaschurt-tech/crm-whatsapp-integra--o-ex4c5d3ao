@@ -18,9 +18,10 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
     console.log('[NIBO-CRON] integracao desligada (settings.nibo_enabled)')
     return
   }
-  const token = String(st.getString('nibo_token') || '').trim()
+  // chave lida do segredo de ambiente (nunca do banco, nunca da tela)
+  const token = String($secrets.get('NIBO_API_TOKEN') || '').trim()
   if (!token) {
-    console.log('[NIBO-CRON] token ausente')
+    console.log('[NIBO-CRON] segredo NIBO_API_TOKEN ausente')
     return
   }
 

@@ -25,11 +25,14 @@ routerAdd(
     try {
       st = $app.findFirstRecordByFilter('settings', "id != ''")
     } catch (_) {}
-    const token = st ? String(st.getString('nibo_token') || '').trim() : ''
+    // A chave mora no segredo de ambiente: aqui so dizemos se existe.
+    // O valor nunca e devolvido por esta rota.
+    const token = String($secrets.get('NIBO_API_TOKEN') || '').trim()
 
     const saida = {
       ok: true,
-      token_configurado: Boolean(token),
+      chave_configurada: Boolean(token),
+      enviar_liberado: String($secrets.get('NIBO_ESCRITA_LIBERADA') || '').trim() === 'sim',
       ativo: st ? st.get('nibo_enabled') === true : false,
       pausado: st ? st.get('nibo_sync_paused') === true : false,
       ultimo_sync: st ? String(st.getString('nibo_last_sync_at') || '') : '',
@@ -190,18 +193,12 @@ routerAdd(
       if (a.erro) saida.nibo.erro_contas = a.erro
     }
 
-    // pendencias: lancamentos recentes sem envio
+    // importados: os lancamentos mais recentes que vieram do Nibo (somente leitura)
     try {
-      const ap = $app.findRecordsByFilter(
-        'accounts_payable',
-        'nibo_schedule_id = ""',
-        '-due_date',
-        30,
-        0,
-      )
+      const ap = $app.findRecordsByFilter('accounts_payable', 'origin = "nibo"', '-due_date', 30, 0)
       const ar = $app.findRecordsByFilter(
         'accounts_receivable',
-        'nibo_schedule_id = ""',
+        'origin = "nibo"',
         '-due_date',
         30,
         0,

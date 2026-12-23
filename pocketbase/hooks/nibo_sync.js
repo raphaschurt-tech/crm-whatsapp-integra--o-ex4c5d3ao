@@ -33,9 +33,15 @@ routerAdd(
     if (st.get('nibo_sync_paused') === true) {
       return e.json(200, { ok: true, pausado: true, mensagem: 'Sync do Nibo pausado.' })
     }
-    const token = String(st.getString('nibo_token') || '').trim()
+    // A chave do Nibo vem do segredo de ambiente (NIBO_API_TOKEN), nao do banco
+    // e nem da tela: a orientacao da onzset (23/12) e que ela nao fique em
+    // codigo, print nem acessivel a IA. O CRM le sozinho.
+    const token = String($secrets.get('NIBO_API_TOKEN') || '').trim()
     if (!token) {
-      return e.json(400, { ok: false, error: 'Token do Nibo nao configurado em Configuracoes.' })
+      return e.json(400, {
+        ok: false,
+        error: 'Chave do Nibo ausente: configure o segredo NIBO_API_TOKEN no ambiente do CRM.',
+      })
     }
 
     // quantos meses para tras (mes corrente + anteriores)

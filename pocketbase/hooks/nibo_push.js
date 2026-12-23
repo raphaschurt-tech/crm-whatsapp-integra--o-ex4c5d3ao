@@ -26,6 +26,21 @@ routerAdd(
       return e.json(403, { ok: false, error: 'Apenas o administrador.' })
     }
 
+    // TRAVADO (23/12/2026): a onzset liberou a chave com a condicao "somente
+    // consulta, nao crie, altere nem apague nada no Nibo sem combinar com a
+    // onzset". Enquanto esse contrato valer, esta rota nao escreve no Nibo.
+    // A liberacao e por segredo de ambiente (NIBO_ESCRITA_LIBERADA = "sim"),
+    // para nao precisar de nova publicacao quando a onzset autorizar.
+    const liberado = String($secrets.get('NIBO_ESCRITA_LIBERADA') || '').trim() === 'sim'
+    if (!liberado) {
+      return e.json(403, {
+        ok: false,
+        enviar_bloqueado: true,
+        error:
+          'Envio desligado: o acesso ao Nibo e somente leitura por orientacao da onzset. Para habilitar, fale com a onzset e a libere a escrita.',
+      })
+    }
+
     let body = {}
     try {
       body = e.requestInfo().body || {}
@@ -42,13 +57,12 @@ routerAdd(
     }
     if (!id) return e.json(400, { ok: false, error: 'Informe o lancamento (id).' })
 
-    let st = null
-    try {
-      st = $app.findFirstRecordByFilter('settings', "id != ''")
-    } catch (_) {}
-    const token = st ? String(st.getString('nibo_token') || '').trim() : ''
+    const token = String($secrets.get('NIBO_API_TOKEN') || '').trim()
     if (!token) {
-      return e.json(400, { ok: false, error: 'Token do Nibo nao configurado em Configuracoes.' })
+      return e.json(400, {
+        ok: false,
+        error: 'Chave do Nibo ausente: configure o segredo NIBO_API_TOKEN no ambiente do CRM.',
+      })
     }
 
     let rec = null
