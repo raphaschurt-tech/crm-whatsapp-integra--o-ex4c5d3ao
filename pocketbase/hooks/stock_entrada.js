@@ -490,6 +490,44 @@ routerAdd(
         continue
       }
 
+      // TRAVA DE DUPLICIDADE (22/12/2026): se esta referencia ja deu entrada
+      // neste mesmo produto, NAO soma de novo — sai no relatorio como
+      // "ja lancado". Foi o que ele pediu: a nota pode chegar depois da foto
+      // da OS e o item nao pode ser lancado duas vezes.
+      try {
+        if (ref) {
+          const jaEntrou = $app.findRecordsByFilter(
+            'stock_movements',
+            'product_id = {:p} && reference = {:r} && type = "entrada"',
+            '-created',
+            1,
+            0,
+            { p: pid, r: ref },
+          )
+          if (jaEntrou && jaEntrou.length > 0) {
+            relatorio.push({
+              sku: prod.getString('sku'),
+              nome: prod.getString('name'),
+              quantidade: 0,
+              estoque_antes: Number(prod.get('stock_quantity') || 0),
+              estoque_depois: Number(prod.get('stock_quantity') || 0),
+              location:
+                String(prod.getString('location_1') || '') +
+                (prod.getString('location_2') ? '-' + prod.getString('location_2') : '') +
+                (prod.getString('location_3') ? '-' + prod.getString('location_3') : ''),
+              labels: 0,
+              ja_lancado: true,
+              motivo: 'Ja entrou pela referencia ' + ref + '. Nao somado de novo.',
+            })
+            console.log(
+              '[ENTRADA-DUPLICADA]',
+              JSON.stringify({ sessao: sessionId, sku: prod.getString('sku'), ref: ref }),
+            )
+            continue
+          }
+        }
+      } catch (eDup) {}
+
       try {
         const antes = Number(prod.get('stock_quantity') || 0)
         const depois = antes + q

@@ -80,6 +80,34 @@ export default function StockEntryPage() {
 
   // CONFERENCIA CONTRA A NOTA (pedido 22/12): comparar o que foi bipado com
   // o que a nota diz, na hora da entrada. Acusa o que faltou.
+  // FOTO DA OS (22/12): a OS chega fisica junto com a peca. Ele fotografa e
+  // anexa aqui; a foto fica guardada na sessao como prova do que chegou.
+  const [foto, setFoto] = useState('')
+  const [enviandoFoto, setEnviandoFoto] = useState(false)
+
+  const enviarFoto = async (file: File | null) => {
+    if (!file || !sessaoId) return
+    setEnviandoFoto(true)
+    try {
+      const fd = new FormData()
+      fd.append('photo', file)
+      fd.append('session_id', sessaoId)
+      const res = await fetch(`${pb.baseUrl}/backend/v1/stock/entrada/foto`, {
+        method: 'POST',
+        headers: { Authorization: pb.authStore.token },
+        body: fd,
+      })
+      const r = await res.json()
+      if (!r.ok) throw new Error(r.error || 'Nao deu para anexar a foto.')
+      setFoto(r.photo || '')
+      toast({ title: 'Foto da OS anexada', description: r.nome })
+    } catch (e: any) {
+      toast({ title: 'Erro na foto', description: e?.message || '', variant: 'destructive' })
+    } finally {
+      setEnviandoFoto(false)
+    }
+  }
+
   const [notas, setNotas] = useState<any[]>([])
   const [notaId, setNotaId] = useState('')
   const [conferencia, setConferencia] = useState<any | null>(null)
@@ -109,6 +137,24 @@ export default function StockEntryPage() {
 
   const iniciarSessao = async () => {
     try {
+      // TRAVA DE DUPLICIDADE (22/12): a mesma OS/nota nao pode dar entrada
+      // duas vezes. Pergunta antes de abrir outra sessao com a mesma ref.
+      if (reference.trim()) {
+        try {
+          const d = await pb.send<any>('/backend/v1/stock/entrada/duplicidade', {
+            method: 'POST',
+            body: { origin, reference, supplier },
+          })
+          if (d.duplicado) {
+            const ok = window.confirm(
+              `${d.mensagem}\n\nAbrir outra entrada para a mesma referencia?`,
+            )
+            if (!ok) return
+          }
+        } catch (_) {
+          // cheque auxiliar: se falhar, a trava do finalizar ainda segura
+        }
+      }
       const r = await pb.send<any>('/backend/v1/stock/entrada/iniciar', {
         method: 'POST',
         body: { origin, reference, supplier },
@@ -454,6 +500,25 @@ export default function StockEntryPage() {
             {reference && <span className="text-muted-foreground">ref.: {reference}</span>}
             {supplier && <span className="text-muted-foreground">· {supplier}</span>}
           </div>
+
+          {origin === 'os' && (
+            <div className="border rounded-lg p-3 mb-4 bg-sky-50/40">
+              <Label>Foto da OS (a OS vem fisica junto com a peca)</Label>
+              <div className="flex flex-wrap items-center gap-2 mt-1">
+                <Input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  disabled={enviandoFoto}
+                  onChange={(e) => enviarFoto(e.target.files?.[0] || null)}
+                />
+                {foto && <Badge variant="secondary">foto anexada</Badge>}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                A foto fica guardada nesta entrada. Os itens voce continua bipando ou digitando.
+              </p>
+            </div>
+          )}
 
           {/* CONFERENCIA CONTRA A NOTA — na hora da entrada */}
           <div className="border rounded-lg p-3 mb-4 bg-amber-50/40">
