@@ -137,6 +137,19 @@ routerAdd(
       }
     }
 
+    // SKU EXATO VENCE (22/12/2026, pedido dele: "quando é código, o código é a
+    // SKU que eu digitei... então não tem dúvida"). O SKU é único na base
+    // (conferido: 0 duplicados entre ativos), então se o código digitado é
+    // exatamente o SKU de um produto, é ele — não pergunta, mesmo que outro
+    // produto tenha esse número como código de fornecedor (2.884 casos).
+    let skuExato = null
+    for (let i = 0; i < candidatos.length; i++) {
+      if (candidatos[i].como === 'sku') {
+        skuExato = candidatos[i]
+        break
+      }
+    }
+
     let prod = null
     let comoAchou = 'manual'
     let ambiguos = []
@@ -148,6 +161,9 @@ routerAdd(
       } catch (_) {
         prod = null
       }
+    } else if (skuExato) {
+      prod = skuExato.prod
+      comoAchou = 'sku'
     } else if (candidatos.length === 1) {
       prod = candidatos[0].prod
       comoAchou = candidatos[0].como
@@ -189,6 +205,7 @@ routerAdd(
             id: p.id,
             sku: p.getString('sku'),
             nome: p.getString('name'),
+            marca: p.getString('brand') || '',
             como: c.como,
             estoque: Number(p.get('stock_quantity') || 0),
           }
@@ -890,6 +907,179 @@ routerAdd(
     )
 
     return e.json(200, { ok: true, resumo: resumo, linhas: linhas, fora_da_nota: foraDaNota })
+  },
+  $apis.requireAuth(),
+)
+
+// -------------------------------------- ESTORNAR uma entrada ja finalizada
+// PEDIDO (22/12/2026, voz): "eu adicionei uma unidade do 3255. Tenho que
+// deletar ela agora. Como que eu faco?" — a entrada estava gravada e nao
+// havia como desfazer. O estorno devolve a quantidade ao estoque, grava o
+// movimento `estorno` no historico (fica tudo auditavel) e marca a sessao
+// como cancelada. Nao apaga movimento nenhum.
+routerAdd(
+  'POST',
+  '/backend/v1/stock/entrada/estornar',
+  (e) => {
+    let req = {}
+    try {
+      req = e.requestInfo().body || {}
+    } catch (_) {}
+    const sessionId = String(req.session_id || '').trim()
+    if (!sessionId) return e.json(400, { ok: false, error: 'session_id obrigatorio' })
+
+    let sessao = null
+    try {
+      sessao = $app.findRecordById('stock_entry_sessions', sessionId)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'Sessao de entrada nao encontrada' })
+    }
+    if (String(sessao.getString('status') || '') !== 'finalizada') {
+      return e.json(400, { ok: false, error: 'Só dá para estornar uma entrada finalizada.' })
+    }
+    const code = String(sessao.getString('code') || '')
+    const marca = 'Entrada de estoque ' + code
+    const marcaEstorno = 'Estorno da entrada ' + code
+
+    // ja estornada?
+    try {
+      const ja = $app.findRecordsByFilter(
+        'stock_movements',
+        'type = "estorno" && notes = {:n}',
+        '-created',
+        1,
+        0,
+        { n: marcaEstorno },
+      )
+      if (ja && ja.length > 0) {
+        return e.json(400, { ok: false, error: 'Esta entrada já foi estornada.' })
+      }
+    } catch (_) {}
+
+    let movs = []
+    try {
+      movs = $app.findRecordsByFilter(
+        'stock_movements',
+        'type = "entrada" && notes = {:n}',
+        '-created',
+        200,
+        0,
+        { n: marca },
+      )
+    } catch (_) {
+      movs = []
+    }
+    if (!movs || movs.length === 0) {
+      return e.json(400, {
+        ok: false,
+        error: 'Nao achei os movimentos desta entrada para estornar.',
+      })
+    }
+
+    const movCol = $app.findCollectionByNameOrId('stock_movements')
+    const relatorio = []
+    let totalQtd = 0
+    for (let i = 0; i < movs.length; i++) {
+      const mv = movs[i]
+      const pid = String(mv.getString('product_id') || '')
+      const q = Number(mv.get('quantity') || 0)
+      if (!pid || !(q > 0)) continue
+      let prod = null
+      try {
+        prod = $app.findRecordById('products', pid)
+      } catch (_) {
+        continue
+      }
+      try {
+        const antes = Number(prod.get('stock_quantity') || 0)
+        const depois = Math.max(0, antes - q)
+        prod.set('stock_quantity', depois)
+        $app.save(prod)
+
+        const em = new Record(movCol)
+        em.set('product_id', pid)
+        em.set('type', 'estorno')
+        em.set('quantity', q)
+        em.set('sku', prod.getString('sku'))
+        em.set('product_name', prod.getString('name'))
+        em.set('origin', 'manual')
+        em.set('reference', mv.getString('reference') || '')
+        em.set('notes', marcaEstorno)
+        em.set('balance_after', depois)
+        $app.save(em)
+
+        totalQtd += q
+        relatorio.push({
+          sku: prod.getString('sku'),
+          nome: prod.getString('name'),
+          quantidade: q,
+          estoque_antes: antes,
+          estoque_depois: depois,
+        })
+      } catch (errItem) {
+        console.log('[ENTRADA-ESTORNO-ITEM-ERR]', String(errItem).slice(0, 200))
+      }
+    }
+
+    try {
+      sessao.set('status', 'cancelada')
+      sessao.set(
+        'notes',
+        (
+          String(sessao.getString('notes') || '') +
+          ' | estornada em ' +
+          new Date().toISOString()
+        ).slice(0, 2000),
+      )
+      $app.save(sessao)
+    } catch (_) {}
+
+    console.log(
+      '[ENTRADA-ESTORNO]',
+      JSON.stringify({
+        sessao: sessionId,
+        code: code,
+        itens: relatorio.length,
+        totalQtd: totalQtd,
+      }),
+    )
+    return e.json(200, {
+      ok: true,
+      itens: relatorio.length,
+      total_quantidade: totalQtd,
+      relatorio: relatorio,
+    })
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------- ULTIMAS ENTRADAS (para estornar)
+routerAdd(
+  'GET',
+  '/backend/v1/stock/entrada/sessoes',
+  (e) => {
+    try {
+      const ss = $app.findRecordsByFilter('stock_entry_sessions', "code != ''", '-created', 15, 0)
+      const lista = []
+      for (let i = 0; i < ss.length; i++) {
+        const s = ss[i]
+        lista.push({
+          id: s.id,
+          code: s.getString('code'),
+          origin: s.getString('origin'),
+          reference: s.getString('reference'),
+          supplier: s.getString('supplier'),
+          status: s.getString('status'),
+          items_count: Number(s.get('items_count') || 0),
+          total_quantity: Number(s.get('total_quantity') || 0),
+          created: String(s.get('created') || ''),
+          finished_at: s.getString('finished_at'),
+        })
+      }
+      return e.json(200, { ok: true, sessoes: lista })
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
   },
   $apis.requireAuth(),
 )
