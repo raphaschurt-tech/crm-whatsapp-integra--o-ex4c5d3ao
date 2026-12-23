@@ -203,16 +203,20 @@ export default function ReportsPage() {
             <Card className="border-slate-200">
               <CardHeader className="pb-2">
                 <CardTitle className="text-xs font-semibold text-slate-600 uppercase">
-                  Faturado no mês
+                  Pedidos no mês
                 </CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold text-slate-900">
-                  {money(vendas?.resumo?.faturado || 0)}
+                  {money(vendas?.resumo?.valor_pedidos || 0)}
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
                   {vendas?.resumo?.pedidos || 0} pedido(s) · ticket{' '}
                   {money(vendas?.resumo?.ticket_medio || 0)}
+                </p>
+                <p className="text-[11px] text-emerald-700 mt-0.5">
+                  Faturado: {money(vendas?.resumo?.faturado || 0)} (
+                  {vendas?.resumo?.pedidos_faturados || 0})
                 </p>
               </CardContent>
             </Card>

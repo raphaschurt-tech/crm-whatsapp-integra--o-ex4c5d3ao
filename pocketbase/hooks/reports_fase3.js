@@ -51,7 +51,9 @@ routerAdd(
       const ops = $app.findRecordsByFilter('orders', 'id != ""', '-created', 5000, 0)
 
       let pedidos = 0
+      let valorPedidos = 0
       let faturado = 0
+      let pedidosFaturados = 0
       let cancelados = 0
       let valorCancelado = 0
       let receitaItens = 0
@@ -82,7 +84,11 @@ routerAdd(
         }
 
         pedidos++
-        faturado = Number((faturado + total).toFixed(2))
+        valorPedidos = Number((valorPedidos + total).toFixed(2))
+        if (status === 'faturado' || status === 'entregue') {
+          pedidosFaturados++
+          faturado = Number((faturado + total).toFixed(2))
+        }
         const mes = data.slice(0, 7)
         if (!porMes[mes]) porMes[mes] = { pedidos: 0, valor: 0 }
         porMes[mes].pedidos++
@@ -169,8 +175,10 @@ routerAdd(
         periodo: { de: de, ate: ate },
         resumo: {
           pedidos: pedidos,
+          valor_pedidos: valorPedidos,
           faturado: faturado,
-          ticket_medio: pedidos > 0 ? Number((faturado / pedidos).toFixed(2)) : 0,
+          pedidos_faturados: pedidosFaturados,
+          ticket_medio: pedidos > 0 ? Number((valorPedidos / pedidos).toFixed(2)) : 0,
           cancelados: cancelados,
           valor_cancelado: valorCancelado,
           receita_itens: receitaItens,
