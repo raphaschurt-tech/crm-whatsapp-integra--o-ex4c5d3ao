@@ -1,75 +1,81 @@
-// TEMPORARIO — diagnostico do primeiro sync do Nibo. Apagar depois de ler.
-// Loga, uma vez, no boot: quantos lancamentos vieram do Nibo por mes, por
-// dre_group e quantos ficaram sem categoria / sem contato.
+// TEMPORARIO — diagnostico do primeiro sync do Nibo (parte 2).
+// Lista as categorias do Nibo que ainda nao tem de-para, com a quantidade de
+// lancamentos e o valor que estao parados em "sem categoria".
 onBootstrap((e) => {
   e.next()
   try {
-    const ap = $app.findRecordsByFilter('accounts_payable', 'origin = "nibo"', '', 20000, 0)
-    const ar = $app.findRecordsByFilter('accounts_receivable', 'origin = "nibo"', '', 20000, 0)
+    const token = String($secrets.get('NIBO_API_TOKEN') || '').trim()
+    if (!token) {
+      console.log('[NIBODIAG2] sem token')
+      return
+    }
+    const base = 'https://api.nibo.com.br/empresas/v1'
+    const headers = { ApiToken: token, 'Content-Type': 'application/json' }
 
-    function resumo(recs, nome) {
-      const porMes = {}
-      const porGrupo = {}
-      const semCat = []
-      let total = 0
+    function listar(rota) {
+      const out = []
+      let skip = 0
+      for (let p = 0; p < 10; p++) {
+        const res = $http.send({
+          url: base + rota + '?$top=500&$skip=' + skip + '&$orderby=' + encodeURIComponent('name'),
+          method: 'GET',
+          headers: headers,
+          timeout: 45,
+        })
+        if (res.statusCode !== 200) break
+        const itens = (res.json && res.json.items) || []
+        for (let i = 0; i < itens.length; i++) out.push(itens[i])
+        if (itens.length < 500) break
+        skip += 500
+      }
+      return out
+    }
+
+    const cats = listar('/categories')
+    const links = $app.findRecordsByFilter('nibo_links', 'tipo = "categoria"', '', 2000, 0)
+    const porNibo = {}
+    for (let i = 0; i < links.length; i++) porNibo[links[i].getString('nibo_id')] = 1
+
+    const semLink = []
+    for (let i = 0; i < cats.length; i++) {
+      const c = cats[i]
+      if (!porNibo[String(c.id || '')]) semLink.push(String(c.name || ''))
+    }
+    console.log('[NIBODIAG2] categoriasNibo=' + cats.length + ' comLink=' + links.length)
+    console.log('[NIBODIAG2] semLink ' + JSON.stringify(semLink.slice(0, 120)))
+
+    // descricoes repetidas entre os sem categoria (para ver o que sao)
+    const ap = $app.findRecordsByFilter(
+      'accounts_payable',
+      'origin = "nibo" && category = ""',
+      '',
+      5000,
+      0,
+    )
+    const ar = $app.findRecordsByFilter(
+      'accounts_receivable',
+      'origin = "nibo" && category = ""',
+      '',
+      5000,
+      0,
+    )
+    const cont = {}
+    function conta(recs) {
       for (let i = 0; i < recs.length; i++) {
-        const r = recs[i]
-        total += Number(r.get('amount') || 0)
-        const m = String(r.getString('due_date') || '').slice(0, 7)
-        if (!porMes[m]) porMes[m] = { qtd: 0, valor: 0 }
-        porMes[m].qtd++
-        porMes[m].valor += Number(r.get('amount') || 0)
-
-        const catId = r.getString('category') || ''
-        let g = 'sem_categoria'
-        let cn = ''
-        if (catId) {
-          try {
-            const c = $app.findRecordById('financial_categories', catId)
-            cn = c.getString('name') || ''
-            g = c.getString('dre_group') || 'grupo_vazio'
-          } catch (_) {
-            g = 'categoria_inexistente'
-          }
-        } else {
-          semCat.push({
-            id: r.id,
-            desc: r.getString('description') || '',
-            valor: Number(r.get('amount') || 0),
-            forn: r.getString('supplier_name') || '',
-            venc: String(r.getString('due_date') || '').slice(0, 10),
-          })
-        }
-        if (!porGrupo[g]) porGrupo[g] = { qtd: 0, valor: 0 }
-        porGrupo[g].qtd++
-        porGrupo[g].valor += Number(r.get('amount') || 0)
-      }
-      return {
-        nome,
-        qtd: recs.length,
-        total: Math.round(total * 100) / 100,
-        porMes,
-        porGrupo,
-        semCat: semCat.slice(0, 15),
-        semCatQtd: semCat.length,
+        const d = String(recs[i].getString('description') || '').slice(0, 40)
+        if (!cont[d]) cont[d] = { qtd: 0, valor: 0 }
+        cont[d].qtd++
+        cont[d].valor += Number(recs[i].get('amount') || 0)
       }
     }
-
-    console.log('[NIBODIAG] ' + JSON.stringify(resumo(ap, 'pagar')))
-    console.log('[NIBODIAG] ' + JSON.stringify(resumo(ar, 'receber')))
-
-    // links criados
-    let links = []
-    try {
-      links = $app.findRecordsByFilter('nibo_links', 'id != ""', '', 5000, 0)
-    } catch (_) {}
-    const lt = {}
-    for (let i = 0; i < links.length; i++) {
-      const t = links[i].getString('tipo')
-      lt[t] = (lt[t] || 0) + 1
-    }
-    console.log('[NIBODIAG] links ' + JSON.stringify(lt))
-  } catch (e) {
-    console.log('[NIBODIAG-ERR] ' + String(e).slice(0, 300))
+    conta(ap)
+    conta(ar)
+    const top = Object.keys(cont)
+      .map((k) => ({ d: k, q: cont[k].qtd, v: Math.round(cont[k].valor) }))
+      .sort((a, b) => b.v - a.v)
+      .slice(0, 25)
+    console.log('[NIBODIAG2] topSemCategoria ' + JSON.stringify(top))
+  } catch (err) {
+    console.log('[NIBODIAG2-ERR] ' + String(err).slice(0, 200))
   }
 })
