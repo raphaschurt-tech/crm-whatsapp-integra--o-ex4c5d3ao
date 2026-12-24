@@ -81,6 +81,15 @@ export function parentOf(
   return (c && c.parent) || ''
 }
 
+export function categoriaEhTransferencia(
+  catId: string | undefined,
+  map: Record<string, FinancialCategory>,
+): boolean {
+  if (!catId) return false
+  const c: any = map[catId]
+  return !!(c && c.is_transferencia)
+}
+
 // ============================================================================
 // Carga
 // ============================================================================
@@ -137,6 +146,11 @@ export function buildDre(
       const tipo: 'realizado' | 'previsto' = r.status === 'pago' ? 'realizado' : 'previsto'
       const valor = Number(r.amount || 0)
       const catId = r.category || ''
+
+      // Transferencia entre contas da propria empresa: registra o caixa, mas nao
+      // e' receita nem despesa. Fica fora da DRE por definicao (24/12/2026).
+      if (categoriaEhTransferencia(catId, map)) continue
+
       const g = dreGroupOf(catId, map)
 
       if (!g) {
@@ -434,6 +448,7 @@ export function buildCategoryTotals(
     if (!inMonths(p.due_date, from, to)) continue
     if (p.status !== 'pago' && p.status !== 'pendente') continue
     const id = p.category || 'sem_categoria'
+    if (categoriaEhTransferencia(id, map)) continue
     if (!acc[id]) {
       const c: any = map[id]
       const grupo = c && c.parent && map[c.parent] ? map[c.parent].name : ''
@@ -496,6 +511,7 @@ export function buildPersonnelCost(
     if (p.status !== 'pago' && p.status !== 'pendente') continue
     const catId = p.category || ''
     if (!catId || !ids.has(catId)) continue
+    if (categoriaEhTransferencia(catId, map)) continue
     const v = Number(p.amount || 0)
     const k = monthKeyOf(p.due_date)
 

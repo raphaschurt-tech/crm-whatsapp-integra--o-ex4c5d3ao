@@ -516,6 +516,8 @@ cronAdd('souis-view-sync-scheduled', '0 15,18 * * 1-5', () => {
   let createdCount = 0
   let updatedCount = 0
   let reactivatedCount = 0
+  // Produtos com a trava manual (sync_locked) que o SOU.IS pulou nesta rodada.
+  let skippedLockedCount = 0
 
   // Mapa de SKUs que vieram na sync para checagem rápida O(1)
   const receivedSkusMap = {}
@@ -562,6 +564,38 @@ cronAdd('souis-view-sync-scheduled', '0 15,18 * * 1-5', () => {
       const existing = $app.findFirstRecordByData('products', 'sku', sku)
       const wasInactive = existing.get('is_active') === false
 
+      // TRAVA DO CADASTRO (24/12/2026): a trava e' o PADRAO para produto do
+      // SOU.IS. Ela protege o que o Raphael corrige a mao no CRM: nome, marca,
+      // codigo de barras, codigo reduzido, familia e local. Preco, custo e
+      // estoque continuam vindo do SOU.IS — sao dado da fonte, nao cadastro, e
+      // se ficassem parados o estoque e o preco de venda mentiriam.
+      // NCM, CEST, CFOP, CSOSN e origem o sync nunca tocou e continua nao tocando.
+      if (existing.get('sync_locked') === true) {
+        skippedLockedCount++
+        const soNumeros = {
+          stock_quantity: stockQty,
+          supplier: 'SOU.IS',
+          is_purchased: true,
+          product_type: 'comprado',
+        }
+        if (basePrice > 0) {
+          soNumeros.price = basePrice
+          soNumeros.cost = basePrice
+          soNumeros.price_110 = price110
+          soNumeros.price_130 = price130
+        }
+        const chaves = Object.keys(soNumeros)
+        for (let f = 0; f < chaves.length; f++) {
+          existing.set(chaves[f], soNumeros[chaves[f]])
+        }
+        try {
+          $app.save(existing)
+          updatedCount++
+        } catch (errLock) {
+          console.log('[TRAVA-ERR] SKU ' + sku + ': ' + String(errLock).slice(0, 120))
+        }
+        continue
+      }
       for (let f = 0; f < ALLOWED_SYNC_FIELDS.length; f++) {
         const fieldName = ALLOWED_SYNC_FIELDS[f]
         if (fieldsToSet[fieldName] !== undefined) {
@@ -638,7 +672,9 @@ cronAdd('souis-view-sync-scheduled', '0 15,18 * * 1-5', () => {
       for (let aIdx = 0; aIdx < allActiveExternal.length; aIdx++) {
         const activeProd = allActiveExternal[aIdx]
         const prodSku = activeProd.getString('sku')
-        // Se o SKU não veio nesta sync íntegra, inativa
+        // Produto com trava manual nunca e' inativado pela sync.
+        if (activeProd.get('sync_locked') === true) continue
+        // Se o SKU nao veio nesta sync integra, inativa
         if (!receivedSkusMap[prodSku]) {
           activeProd.set('is_active', false)
           $app.save(activeProd)
@@ -662,7 +698,6 @@ cronAdd('souis-view-sync-scheduled', '0 15,18 * * 1-5', () => {
       reactivated: reactivatedCount,
       deactivated: deactivatedCount,
       integrityValid: isSyncIntegrityValid,
-      integrityFloor: syncIntegrityFloor,
       totalActiveBefore: totalActiveBefore,
       noPriceSkus: mappedResult.noPriceSkus,
     }),

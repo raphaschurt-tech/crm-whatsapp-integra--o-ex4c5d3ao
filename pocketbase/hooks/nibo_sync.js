@@ -254,6 +254,25 @@ routerAdd(
       const nomeForn =
         item.stakeholder && item.stakeholder.name ? String(item.stakeholder.name) : ''
 
+      // TRANSFERENCIA ENTRE CONTAS (decisao do Raphael, 24/12/2026): dinheiro que
+      // sai de uma conta da empresa e entra em outra. Tem que ficar registrado no
+      // caixa, mas NAO e' receita nem despesa: a categoria existe sem grupo de DRE
+      // exatamente para nao distorcer o resultado.
+      const ehTransf =
+        norm(nomeForn).indexOf('rpa') >= 0 &&
+        (norm(item.description).indexOf('pix-pix_deb') >= 0 ||
+          norm(item.description).indexOf('transferencia') >= 0)
+      const catTransf =
+        catPorNome[norm('Transferência entre contas')] ||
+        catPorNome[norm('transferencia entre contas')] ||
+        ''
+      let crmCatFinal = crmCat
+      if (
+        catTransf &&
+        (norm(item.description).indexOf('transferencia entre contas') >= 0 || ehTransf)
+      ) {
+        crmCatFinal = catTransf
+      }
       let existente = null
       try {
         const achou = $app.findRecordsByFilter(col, 'nibo_schedule_id = {:s}', '', 1, 0, { s: sid })
@@ -279,7 +298,7 @@ routerAdd(
         const crmCli = fornNibo ? linkForn[fornNibo] || '' : ''
         if (crmCli) rec.set('customer', crmCli)
       }
-      if (crmCat) rec.set('category', crmCat)
+      if (crmCatFinal) rec.set('category', crmCatFinal)
       rec.set('origin', 'nibo')
       rec.set('nibo_schedule_id', sid)
       rec.set('nibo_sync_status', 'importado')
@@ -299,7 +318,7 @@ routerAdd(
         return
       }
       const alvo = resumo[col === 'accounts_payable' ? 'pagar' : 'receber']
-      if (!crmCat) alvo.sem_categoria++
+      if (!crmCatFinal) alvo.sem_categoria++
       if (!nomeForn) alvo.sem_fornecedor++
       void fornNibo
     }
