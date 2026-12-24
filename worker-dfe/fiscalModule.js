@@ -42,7 +42,11 @@ const HOSTS = {
   producao: 'sefin.nfse.gov.br',
 }
 const BASE_PATH = '/SefinNacional'
-
+// NT 009 v1.02: em PRODUCAO a Sefin so aceita a versao 1.02 no endpoint v2
+// (https://sefin.nfse.gov.br/v2). Na producao restrita o endpoint atual ja
+// recusa a 1.01 desde 07/12/2026. Por isso o caminho muda por ambiente.
+const BASE_PATH_PRODUCAO_RESTRITA = '/SefinNacional'
+const BASE_PATH_PRODUCAO = '/v2/SefinNacional'
 // ---------------------------------------------------------------- config
 function carregarConfig() {
   let cfg = {}
@@ -170,7 +174,7 @@ function montarDps(cfg, trabalho) {
 
   const dataEmissao = agora()
   const competencia = p.competencia || dataEmissao.slice(0, 10)
-  const cTribNac = String(p.ctrib_nac || cfg.ctribNac || '')
+  const cTribNac = soDigitos(p.ctrib_nac || cfg.ctribNac || '')
   const nbs = String(p.nbs || cfg.nbs || '')
   const valor = Number(p.valor || 0).toFixed(2)
   const tomadorDoc = soDigitos(p.tomador_documento || '')
@@ -178,7 +182,7 @@ function montarDps(cfg, trabalho) {
 
   const xml =
     '<?xml version="1.0" encoding="UTF-8"?>' +
-    '<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.00">' +
+    '<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">' +
     '<infDPS Id="' +
     esc(id) +
     '">' +
@@ -199,6 +203,7 @@ function montarDps(cfg, trabalho) {
     esc(competencia) +
     '</dCompet>' +
     '<tpEmit>1</tpEmit>' +
+    '<finNFSe>0</finNFSe>' +
     '<cLocEmi>' +
     esc(cfg.municipio) +
     '</cLocEmi>' +
@@ -226,28 +231,10 @@ function montarDps(cfg, trabalho) {
     esc(p.tomador_nome || '') +
     '</xNome>' +
     '</toma>' +
-    // ---- GRUPO IBS/CBS (Reforma Tributaria) ----
-    // Layout da NT 009 / Anexo VI: o grupo fica dentro de infDPS, depois do
-    // tomador. CST e cClassTrib vem ANTES do gIBSCBS. Com CST 000, as aliquotas
-    // de 2026 sao simbolicas (CBS 0,9% e IBS 0,1%).
-    '<IBSCBS>' +
-    '<finNFSe>0</finNFSe>' +
-    '<indFinal>0</indFinal>' +
-    '<cIndOp>' +
-    esc(cfg.cIndOp) +
-    '</cIndOp>' +
+    // ---- DESTINATARIO (NT 009v1.02, item 2.11) ----
+    // indDest saiu do grupo IBSCBS e passou para a raiz do infDPS, logo depois
+    // de toma. 0 = o destinatario e o proprio tomador (nao se informa 'dest').
     '<indDest>0</indDest>' +
-    '<valores>' +
-    '<trib>' +
-    '<CST>' +
-    esc(cfg.cst) +
-    '</CST>' +
-    '<cClassTrib>' +
-    esc(cfg.cClassTrib) +
-    '</cClassTrib>' +
-    '</trib>' +
-    '</valores>' +
-    '</IBSCBS>' +
     '<serv>' +
     '<locPrest><cLocPrestacao>' +
     esc(cfg.municipio) +
@@ -267,6 +254,26 @@ function montarDps(cfg, trabalho) {
     valor +
     '</vServ></vServPrest>' +
     '</valores>' +
+    // ---- GRUPO IBS/CBS (Reforma Tributaria) ----
+    // NT 009 v1.02: o grupo IBSCBS vem DEPOIS de valores, no fim do infDPS.
+    // CST e cClassTrib ficam em IBSCBS/valores/trib (subiram de gIBSCBS).
+    // finNFSe e indDest NAO ficam aqui: subiram para a raiz do infDPS.
+    '<IBSCBS>' +
+    '<indFinal>0</indFinal>' +
+    '<cIndOp>' +
+    esc(cfg.cIndOp) +
+    '</cIndOp>' +
+    '<valores>' +
+    '<trib>' +
+    '<CST>' +
+    esc(cfg.cst) +
+    '</CST>' +
+    '<cClassTrib>' +
+    esc(cfg.cClassTrib) +
+    '</cClassTrib>' +
+    '</trib>' +
+    '</valores>' +
+    '</IBSCBS>' +
     '</infDPS>' +
     '</DPS>'
 
@@ -407,15 +414,15 @@ async function emitir(cfg, trabalho) {
   const xmlAssinado = assinarXml(dps.xml, cfg.pfxPath, cfg.pfxPassword)
   const gz = zlib.gzipSync(Buffer.from(xmlAssinado, 'utf8'))
   const host = MODO_PRODUCAO ? HOSTS.producao : HOSTS.producao_restrita
+  const caminhoBase = MODO_PRODUCAO ? BASE_PATH_PRODUCAO : BASE_PATH_PRODUCAO_RESTRITA
 
   console.log('[FISCAL-ENVIO]', JSON.stringify({ host: host, dps: dps.id, numero: dps.numero }))
   const resp = await postJson(
     host,
-    BASE_PATH + '/nfse',
+    caminhoBase + '/nfse',
     { dpsXmlGZipB64: gz.toString('base64') },
     agenteMtls(cfg),
   )
-
   if (resp.status === 201) {
     const c = resp.corpo || {}
     console.log('[FISCAL-AUTORIZADA]', JSON.stringify({ chave: c.chaveAcesso, idDps: c.idDps }))
