@@ -74,6 +74,7 @@ import {
   syncPluggyStatement,
   PluggyStatusResult,
 } from '@/services/bankReconciliation'
+import pb from '@/lib/pocketbase/client'
 
 export function BankReconciliationView() {
   const { toast } = useToast()
@@ -107,6 +108,15 @@ export function BankReconciliationView() {
   const [syncingPluggy, setSyncingPluggy] = useState(false)
   const [pluggyModalOpen, setPluggyModalOpen] = useState(false)
   const [pluggyErrorMessage, setPluggyErrorMessage] = useState<string | null>(null)
+
+  // Importação do extrato direto do Nibo (somente leitura)
+  const [niboModalOpen, setNiboModalOpen] = useState(false)
+  const [niboMes, setNiboMes] = useState(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  })
+  const [niboImporting, setNiboImporting] = useState(false)
+  const [niboResult, setNiboResult] = useState<any>(null)
 
   // Modal de Importação de Arquivo
   const [importModalOpen, setImportModalOpen] = useState(false)
@@ -532,6 +542,41 @@ export function BankReconciliationView() {
     }
   }
 
+  // Importa o extrato do Nibo (somente leitura) para a conta selecionada
+  const handleImportNiboStatement = async () => {
+    if (!selectedAccountId) return
+    setNiboImporting(true)
+    setNiboResult(null)
+    try {
+      const r = await pb.send<any>('/backend/v1/nibo/extrato', {
+        method: 'POST',
+        body: { conta: selectedAccountId, mes: niboMes },
+      })
+      setNiboResult(r)
+      if (r.ok) {
+        toast({
+          title: 'Extrato do Nibo importado',
+          description: `${r.importados} lançamento(s) novo(s), ${r.duplicados} já existente(s).`,
+        })
+        await loadReconciliationData(selectedAccountId)
+      } else {
+        toast({
+          title: 'Extrato não importado',
+          description: r.error || (r.erros || []).slice(0, 2).join(' | '),
+          variant: 'destructive',
+        })
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao importar do Nibo',
+        description: err?.data?.error || err?.message || 'Falha na rota.',
+        variant: 'destructive',
+      })
+    } finally {
+      setNiboImporting(false)
+    }
+  }
+
   const selectedAccount = bankAccounts.find((a) => a.id === selectedAccountId)
 
   return (
@@ -591,6 +636,20 @@ export function BankReconciliationView() {
           >
             <RefreshCw className={`h-4 w-4 mr-1.5 ${syncingPluggy ? 'animate-spin' : ''}`} />
             Sincronizar extrato
+          </Button>
+
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setNiboResult(null)
+              setNiboModalOpen(true)
+            }}
+            disabled={!selectedAccountId}
+            title="Traz o extrato desta conta direto do Nibo (somente leitura)"
+          >
+            <Landmark className="h-4 w-4 mr-1" />
+            Importar do Nibo
           </Button>
 
           <Button
@@ -1030,6 +1089,69 @@ export function BankReconciliationView() {
           )}
         </CardContent>
       </Card>
+
+      {/* Modal de Importação do Extrato do Nibo (somente leitura) */}
+      <Dialog open={niboModalOpen} onOpenChange={setNiboModalOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Landmark className="h-5 w-5 text-primary" />
+              Importar extrato do Nibo
+            </DialogTitle>
+            <DialogDescription>
+              Traz o extrato de {selectedAccount?.nickname || 'conta selecionada'} direto do Nibo.
+              Somente leitura: nada é alterado no Nibo. O que já foi importado não duplica.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div>
+              <Label className="text-xs">Mês</Label>
+              <Input type="month" value={niboMes} onChange={(e) => setNiboMes(e.target.value)} />
+            </div>
+
+            {niboResult && (
+              <div
+                className={`rounded-md border p-3 text-xs space-y-1 ${
+                  niboResult.ok
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-amber-200 bg-amber-50 text-amber-900'
+                }`}
+              >
+                {niboResult.error ? (
+                  <p>{niboResult.error}</p>
+                ) : (
+                  <>
+                    <p>
+                      <b>{niboResult.importados}</b> importado(s) · <b>{niboResult.duplicados}</b>{' '}
+                      já existia(m) · {niboResult.lidos} linha(s) lida(s) no Nibo
+                    </p>
+                    <p>
+                      Entradas: {niboResult.entradas} · Saídas: {niboResult.saidas} ·
+                      Transferências: {niboResult.transferencias}
+                    </p>
+                    {niboResult.saldo_inicial !== null && (
+                      <p>
+                        Saldo inicial no Nibo: {formatCurrency(niboResult.saldo_inicial)} · saldo
+                        final: {formatCurrency(niboResult.saldo_final)}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNiboModalOpen(false)}>
+              Fechar
+            </Button>
+            <Button onClick={handleImportNiboStatement} disabled={niboImporting}>
+              {niboImporting ? 'Importando...' : 'Importar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Modal de Importação de Extrato (OFX / CSV) */}
       <Dialog open={importModalOpen} onOpenChange={setImportModalOpen}>
