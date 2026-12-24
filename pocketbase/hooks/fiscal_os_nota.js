@@ -234,6 +234,31 @@ routerAdd(
         }
         let achou = null
         let como = ''
+        // 1) DE-PARA DO FORNECEDOR (tabela nfe_product_mappings, por CNPJ + codigo)
+        //    É o caminho que o proprio pipeline de entrada usa; os campos de codigo
+        //    no produto cobrem minoria (medido em 24/12: 1 de 3 codigos casavam).
+        try {
+          const cnpjNota = String(nfe.getString('supplier_cnpj') || '').replace(/\D/g, '')
+          if (cnpjNota && c) {
+            const map = $app.findRecordsByFilter(
+              'nfe_product_mappings',
+              'supplier_cnpj = {:c} && supplier_code = {:cc}',
+              '',
+              2,
+              0,
+              { c: cnpjNota, cc: c },
+            )
+            if (map.length === 1) {
+              const pidMap = map[0].getString('product')
+              if (pidMap) {
+                achou = $app.findRecordById('products', pidMap)
+                como = 'de-para do fornecedor'
+              }
+            }
+          }
+        } catch (_) {}
+
+        // 2) campos de codigo do produto
         const tentativas = [
           ['supplier_code = {:c}', 'codigo do fornecedor'],
           ['original_code = {:c}', 'codigo original'],
