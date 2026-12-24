@@ -17,20 +17,34 @@ routerAdd(
     } catch (_) {
       req = {}
     }
+
+    // Trava de papel: numeracao fiscal e do dono. requireAuth deixa qualquer
+    // usuario logado passar; aqui exige admin.
+    let papel = ''
+    try {
+      papel = String(e.auth.getString('role') || '')
+    } catch (_) {
+      papel = ''
+    }
+    if (!e.hasSuperuserAuth() && papel !== 'admin')
+      return e.json(403, { ok: false, error: 'somente admin define a numeracao fiscal' })
+
     const listaCfg = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
     if (!listaCfg || listaCfg.length === 0)
       return e.json(400, { ok: false, error: 'settings vazio' })
     const st = listaCfg[0]
 
-    const nfse = Number(req.nfse_last || 0)
-    const nfe = Number(req.nfe_last || 0)
-    const serieNfse = String(req.nfse_series || '1').trim()
-    const serieNfe = String(req.nfe_series || '1').trim()
+    // Nunca puxa a numeracao para tras: numero ja emitido nao volta.
+    // (o recado do Raphael em 24/12 fixou a semente: NF-e 4081, NFS-e 3)
+    const nfse = Math.max(Number(req.nfse_last || 0), Number(st.get('fiscal_nfse_last_souis') || 0))
+    const nfe = Math.max(Number(req.nfe_last || 0), Number(st.get('fiscal_nfe_last_souis') || 0))
+    const serieNfse = String(req.nfse_series || st.getString('fiscal_nfse_serie') || '1').trim()
+    const serieNfe = String(req.nfe_series || st.getString('fiscal_nfe_serie') || '1').trim()
 
     st.set('fiscal_nfse_last_souis', nfse)
     st.set('fiscal_nfe_last_souis', nfe)
-    st.set('fiscal_next_nfse', nfse + 1)
-    st.set('fiscal_next_nfe', nfe + 1)
+    st.set('fiscal_next_nfse', Math.max(nfse + 1, Number(st.get('fiscal_next_nfse') || 0)))
+    st.set('fiscal_next_nfe', Math.max(nfe + 1, Number(st.get('fiscal_next_nfe') || 0)))
     st.set('fiscal_nfse_serie', serieNfse)
     st.set('fiscal_nfe_serie', serieNfe)
     $app.save(st)
