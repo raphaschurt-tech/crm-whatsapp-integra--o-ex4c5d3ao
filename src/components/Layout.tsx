@@ -25,6 +25,7 @@ import {
   BarChart2,
   Inbox,
   ShieldAlert,
+  ListChecks,
   ArrowDownCircle,
   ArrowUpCircle,
   Landmark,
@@ -273,6 +274,12 @@ export default function Layout() {
                   icon: Link2,
                 },
                 {
+                  id: 'financeiro-fila-integracao',
+                  label: 'Fila de Integração',
+                  path: '/financeiro/fila-integracao',
+                  icon: ListChecks,
+                },
+                {
                   id: 'financeiro-nibo',
                   label: 'Nibo (integração)',
                   path: '/financeiro/nibo',
@@ -382,6 +389,7 @@ export default function Layout() {
     if (path.startsWith('/financeiro/relatorios')) return 'Relatórios'
     if (path.startsWith('/financeiro/manifestacao')) return 'Manifestação NF-e'
     if (path.startsWith('/financeiro/os-nota')) return 'Conferência OS × Nota'
+    if (path.startsWith('/financeiro/fila-integracao')) return 'Fila de Integração'
     if (path.startsWith('/financeiro/nibo')) return 'Nibo — integração'
     if (path.startsWith('/rh/custo-pessoal')) return 'RH — Custo de Pessoal'
     if (path.startsWith('/relatorios/vendas')) return 'Relatório de Vendas'

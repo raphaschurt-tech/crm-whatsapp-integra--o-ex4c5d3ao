@@ -428,6 +428,7 @@ export function TabsProvider({ children }: { children: React.ReactNode }) {
     if (clean === '/financeiro/relatorios') return 'Relatórios'
     if (clean === '/financeiro/manifestacao') return 'Manifestação NF-e'
     if (clean === '/financeiro/os-nota') return 'Conferência OS × Nota'
+    if (clean === '/financeiro/fila-integracao') return 'Fila de Integração'
     if (clean === '/financeiro/nibo') return 'Nibo — integração'
     if (clean === '/rh/custo-pessoal') return 'Custo de Pessoal'
     if (clean === '/relatorios/vendas') return 'Relatório de Vendas'
