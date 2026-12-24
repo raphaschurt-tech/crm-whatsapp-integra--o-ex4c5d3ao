@@ -483,5 +483,57 @@ routerAdd('GET', '/backend/v1/pend/medicao', (e) => {
     if (!String(serv[i].getString('ctrib_nac') || '').trim()) servSem++
   out.servicos = { total: serv.length, sem_ctrib_nac: servSem }
 
+  // detalhe das filas: o que esta parado esperando alguem
+  const estados = (col, campo) => {
+    const recs = listar(col, 'id != ""', '-created', 1000)
+    const m = {}
+    for (let i = 0; i < recs.length; i++) {
+      const k = String(recs[i].getString(campo) || '(vazio)')
+      m[k] = (m[k] || 0) + 1
+    }
+    return { total: recs.length, por_estado: m }
+  }
+  out.filas_detalhe = {
+    dfe_command_queue: estados('dfe_command_queue', 'status'),
+    nfe_ingest_queue: estados('nfe_ingest_queue', 'status'),
+    nfe_price_queue: estados('nfe_price_queue', 'status'),
+    nfe_email_inbox: estados('nfe_email_inbox', 'status'),
+    fiscal_queue: estados('fiscal_queue', 'status'),
+  }
+
+  // extrato: por conta, quantas linhas entraram
+  const porConta = {}
+  for (let i = 0; i < linhas.length; i++) {
+    const l = linhas[i]
+    const aid = String(l.getString('bank_account') || '(sem conta)')
+    if (!porConta[aid]) porConta[aid] = { n: 0, v: 0 }
+    porConta[aid].n++
+    porConta[aid].v += Number(l.get('amount') || 0)
+  }
+  const extratoPorConta = []
+  const chaves = Object.keys(porConta)
+  for (let i = 0; i < chaves.length; i++) {
+    let nome = chaves[i]
+    try {
+      nome = $app.findRecordById('bank_accounts', chaves[i]).getString('nickname')
+    } catch (_) {}
+    extratoPorConta.push({
+      conta: String(nome).slice(0, 30),
+      linhas: porConta[chaves[i]].n,
+      valor: brl(porConta[chaves[i]].v),
+    })
+  }
+  out.extrato_por_conta = extratoPorConta
+
+  // conciliacao: quantos titulos tem conta bancaria vinculada
+  const vinc = (col) => {
+    const recs = listar(col, 'id != ""', '-due_date', 20000)
+    let com = 0
+    for (let i = 0; i < recs.length; i++)
+      if (String(recs[i].getString('bank_account_id') || '')) com++
+    return { total: recs.length, com_conta: com }
+  }
+  out.vinculo_conta = { pagar: vinc('accounts_payable'), receber: vinc('accounts_receivable') }
+
   return e.json(200, out)
 })
