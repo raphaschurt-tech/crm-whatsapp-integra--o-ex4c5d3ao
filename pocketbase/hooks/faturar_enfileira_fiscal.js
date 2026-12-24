@@ -324,7 +324,6 @@ onRecordAfterUpdateSuccess((e) => {
     // Se nada entrou na fila e o texto de faltas nao muda, NAO salva: salvar
     // aqui reentraria neste mesmo hook e viraria laco.
     if (!criados.length && faltasTexto === faltasAntes) return e.next()
-
     try {
       if (criados.length) os.set('fiscal_status', 'processando')
       os.set('fiscal_missing', faltasTexto)
