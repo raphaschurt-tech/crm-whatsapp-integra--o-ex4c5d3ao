@@ -23,7 +23,7 @@
 cronAdd('dfe-alarme', '0 * * * *', () => {
   try {
     const DONO = '5511947518805'
-
+    const DRY = String($os.getenv('DFE_ALARME_DRY') || '') === '1'
     let ptr = null
     try {
       const l = $app.findRecordsByFilter('dfe_pointer_state', "id != ''", '-updated', 1, 0)
@@ -53,10 +53,16 @@ cronAdd('dfe-alarme', '0 * * * *', () => {
     const ehEspera = status === 'backoff_656' || cstat === '656' || cstat === '496'
     // SEM ALARME DE "PAROU DE CONSULTAR": pedido dele em 24/12 (maquina desligada
     // nao e defeito e nao tem o que consertar).
-
     // ---------------------------------------------------------------
     // 2) O QUE EXIGE INTERVENÇÃO NA CONFIGURAÇÃO — avisa na hora
     // ---------------------------------------------------------------
+    // Erro que se resolve sozinho: rede caiu, SEFAZ fora do ar, timeout, DNS.
+    // Nesses casos NAO HA o que consertar na configuracao — so aguardar.
+    const ehTransitorio =
+      /econn|etimedout|timeout|socket|enotfound|eai_again|network|fetch failed|servico em manutencao|servico indisponivel|sefaZ|\b108\b|\b109\b/.test(
+        erro,
+      )
+
     let categoria = ''
     let problema = ''
     let oQueFazer = ''
@@ -82,6 +88,28 @@ cronAdd('dfe-alarme', '0 * * * *', () => {
       oQueFazer =
         'Ver o erro abaixo e conferir config.json / certificado. Se o erro falar de rede ou de SEFAZ fora do ar, so aguardar.'
     }
+
+    // Erro repetido só vale alarme se NAO for transitorio
+    if (categoria === 'erro_repetido' && ehTransitorio) {
+      categoria = ''
+      problema = ''
+      oQueFazer = ''
+    }
+
+    // trilha de decisão (diagnóstico): mostra por que avisou ou ficou quieto
+    console.log(
+      '[DFE-ALARME-DECIDE]',
+      JSON.stringify({
+        status: status,
+        cstat: cstat,
+        falhas: falhas,
+        modo: modo,
+        ehEspera: ehEspera,
+        ehTransitorio: ehTransitorio,
+        categoria: categoria,
+        dry: DRY,
+      }),
+    )
 
     if (!categoria || ehEspera) {
       // voltou ao normal (ou é espera): limpa a assinatura para avisar de novo depois
