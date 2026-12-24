@@ -5,7 +5,7 @@ routerAdd('GET', '/backend/v1/zz/ncm-inspecao', (e) => {
   }
   const out = {}
 
-  const notas = $app.findRecordsByFilter('nfe_processed', 'id != ""', '-due_date', 100, 0)
+  const notas = $app.findRecordsByFilter('nfe_processed', 'id != ""', '-created', 100, 0)
   out.total_notas = notas.length
 
   // campos da colecao
