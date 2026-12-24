@@ -354,17 +354,124 @@ routerAdd('GET', '/backend/v1/pend/medicao', (e) => {
   }
   let contas = []
   try {
-    contas = listar('bank_accounts', 'id != ""', 'name', 200).map((b) => ({
-      nome: b.getString('name').slice(0, 28),
+    contas = listar('bank_accounts', 'id != ""', 'nickname', 200).map((b) => ({
+      nome: b.getString('nickname').slice(0, 30),
+      banco: b.getString('bank_name').slice(0, 18),
+      ag: b.getString('agency'),
+      cc: b.getString('account_number'),
+      ativa: b.getBool('is_active'),
       nibo: String(b.getString('nibo_account_id') || '') !== '',
+      saldo_inicial: brl(b.get('initial_balance')),
     }))
-  } catch (_) {}
+  } catch (err) {
+    contas = ['ERRO ' + String(err).slice(0, 120)]
+  }
   out.financeiro = {
     pagar: resumo('accounts_payable'),
     receber: resumo('accounts_receivable'),
     extrato: { total: linhas.length, por_status: lSt, valor: brl(lValor) },
     contas: contas,
   }
+
+  // sem categoria: os maiores, para saber o que falta de-para
+  const semCat = (col, campoNome) => {
+    const recs = listar(col, 'id != ""', '-due_date', 20000)
+    const mapa = {}
+    for (let i = 0; i < recs.length; i++) {
+      const r = recs[i]
+      if (String(r.getString('category') || '').trim()) continue
+      const k = (r.getString(campoNome) || r.getString('description') || '').slice(0, 40)
+      if (!mapa[k]) mapa[k] = { n: 0, v: 0 }
+      mapa[k].n++
+      mapa[k].v += Number(r.get('amount') || 0)
+    }
+    const arr = Object.keys(mapa).map((k) => ({ k: k, n: mapa[k].n, v: brl(mapa[k].v) }))
+    arr.sort((a, b) => b.v - a.v)
+    return arr.slice(0, 10)
+  }
+  out.sem_categoria_top = {
+    pagar: semCat('accounts_payable', 'supplier_name'),
+    receber: semCat('accounts_receivable', 'customer_name'),
+  }
+
+  // atrasados a pagar: maiores
+  const apAtraso = listar(
+    'accounts_payable',
+    'status = "pendente" && due_date < "2026-12-24"',
+    'due_date',
+    500,
+  )
+  const listaAtraso = apAtraso.map((r) => ({
+    fornecedor: (r.getString('supplier_name') || r.getString('description')).slice(0, 34),
+    venc: dia(r.getString('due_date')),
+    v: brl(r.get('amount')),
+    nibo: r.getString('origin'),
+  }))
+  listaAtraso.sort((a, b) => b.v - a.v)
+  out.atrasados_pagar = { qtd: listaAtraso.length, top: listaAtraso.slice(0, 8) }
+
+  // filas por contagem real
+  out.filas2 = {
+    fiscal_queue: listar('fiscal_queue', 'id != ""', '-created', 500).length,
+    dfe_command_queue: listar('dfe_command_queue', 'id != ""', '-created', 500).length,
+    nfe_ingest_queue: listar('nfe_ingest_queue', 'id != ""', '-created', 500).length,
+    nfe_price_queue: listar('nfe_price_queue', 'id != ""', '-created', 500).length,
+    nfe_email_inbox: listar('nfe_email_inbox', 'id != ""', '-created', 500).length,
+    nibo_links: listar('nibo_links', 'id != ""', '-created', 500).length,
+  }
+
+  // OS detalhada: o que falta em cada uma
+  const osDet = []
+  for (let i = 0; i < oss.length; i++) {
+    const o = oss[i]
+    let its = []
+    try {
+      its = $app.findRecordsByFilter('order_items', 'order_id = {:oid}', 'created', 300, 0, {
+        oid: o.id,
+      })
+    } catch (_) {
+      its = []
+    }
+    let prodSemNcm = 0
+    let servicos = 0
+    for (let j = 0; j < its.length; j++) {
+      const it = its[j]
+      if (String(it.getString('item_type') || 'produto') === 'servico') {
+        servicos++
+        continue
+      }
+      const pid = it.getString('product_id')
+      if (!pid) continue
+      let ncm = ''
+      try {
+        ncm = String($app.findRecordById('products', pid).getString('ncm') || '').trim()
+      } catch (_) {
+        ncm = ''
+      }
+      if (!ncm) prodSemNcm++
+    }
+    let temDoc = false
+    const cid = o.getString('customer_id')
+    if (cid) {
+      try {
+        const c = $app.findRecordById('customers', cid)
+        temDoc = !!String(c.getString('cnpj') || c.getString('cpf') || '').replace(/\D/g, '')
+      } catch (_) {}
+    }
+    osDet.push({
+      code: o.getString('code'),
+      cliente: o.getString('client_name').slice(0, 30),
+      comercial: o.getString('commercial_status'),
+      valor: brl(o.get('total')),
+      itens: its.length,
+      servicos: servicos,
+      prod_sem_ncm: prodSemNcm,
+      cliente_tem_doc: temDoc,
+      doc_fiscal: o.getString('fiscal_document'),
+      st_fiscal: o.getString('fiscal_status'),
+    })
+  }
+  out.os_detalhe = osDet
 
   // servicos
   let serv = []
