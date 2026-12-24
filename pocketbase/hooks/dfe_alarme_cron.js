@@ -1,24 +1,22 @@
 // pocketbase/hooks/dfe_alarme_cron.js
 //
-// ALARME DO DF-e — pedido do Raphael em 22/12/2026 (voz):
-//   "se der problema no Sefaz, eu acho que tinha que dar um alarme, uma
-//    mensagem dizendo que não tá funcionando, porque o Sefaz parou e eu tô
-//    achando que tava funcionando."
+// ALARME DO DF-e — pedido do Raphael (22/12) e REGRA NOVA dele (24/12, voz):
+//   "quero que me avisa quando precisar de intervenção nas configurações;
+//    erro que tem de aguardar e não precisa mexer no worker, não me comunica;
+//    nem quando a máquina está desligada."
 //
-// O QUE ACONTECEU (medido 22/12): o worker parou em 18/12 com cStat 656
-// (Consumo Indevido) e NINGUÉM avisou. Ele achou que estava funcionando e a
-// nota da DPA da semana passada não entrou. O ponteiro ficou parado em
-// ult_nsu = max_nsu = 9450 desde 17/12 18:00.
+// TRADUZINDO A REGRA:
+//   AVISA  -> só quando alguém tem que mexer em alguma coisa:
+//             - certificado A1: arquivo não encontrado, senha errada, vencido
+//             - token DFe: inválido, revogado ou não configurado (401/403)
+//             - worker em modo SIMULAÇÃO (não está falando com a SEFAZ)
+//             - erro repetido 3 vezes seguidas que não se resolve sozinho
+//   CALA   -> cStat 656/496 (consumo indevido: é só esperar 1h, o worker volta sozinho)
+//             máquina desligada / worker parado (não há o que consertar)
+//             SEFAZ fora do ar / rede (aguardar também)
 //
-// COMO FUNCIONA: roda de hora em hora, lê dfe_pointer_state e manda WhatsApp
-// ao dono (5511947518805, o mesmo destino da escalada) quando:
-//   - worker_status = backoff_656  (SEFAZ bloqueou o consumo)
-//   - last_poll_at tem mais de 6 horas  (o worker parou de consultar)
-//   - consecutive_failures >= 3
-//
-// ANTI-REPETIÇÃO: guarda em settings.dfe_alarme_assinatura o "estado" que já
-// foi avisado. Só manda de novo quando o estado MUDA (ex.: 656 -> online).
-// Sem isso, seria uma mensagem por hora — e alarme que repete vira ruído.
+// ANTI-REPETIÇÃO: settings.dfe_alarme_assinatura guarda o estado já avisado.
+// Só manda de novo quando o estado MUDA. Alarme que repete vira ruído.
 //
 // REGRA DO JSVM: tudo inline, nada de função de topo.
 
@@ -43,50 +41,62 @@ cronAdd('dfe-alarme', '0 * * * *', () => {
     const ultNsu = String(ptr.getString('ult_nsu') || '')
     const maxNsu = String(ptr.getString('max_nsu') || '')
     const lastSuccess = String(ptr.getString('last_success_at') || '')
+    const lastError = String(ptr.getString('last_error') || '')
+    const modo = String(ptr.getString('worker_mode') || '').trim()
 
-    // horas desde a última consulta
-    let horasParado = 0
-    try {
-      const t = new Date(lastPoll).getTime()
-      if (isFinite(t) && t > 0) horasParado = Math.floor((Date.now() - t) / 3600000)
-    } catch (_) {}
+    const erro = lastError.toLowerCase()
 
-    // ---- decide se há problema
+    // ---------------------------------------------------------------
+    // 1) O QUE NÃO INTERESSA: esperar. Não avisa e limpa a assinatura.
+    // ---------------------------------------------------------------
+    // 656/496 = consumo indevido: o proprio worker aguarda 1h e volta.
+    const ehEspera = status === 'backoff_656' || cstat === '656' || cstat === '496'
+    // SEM ALARME DE "PAROU DE CONSULTAR": pedido dele em 24/12 (maquina desligada
+    // nao e defeito e nao tem o que consertar).
+
+    // ---------------------------------------------------------------
+    // 2) O QUE EXIGE INTERVENÇÃO NA CONFIGURAÇÃO — avisa na hora
+    // ---------------------------------------------------------------
+    let categoria = ''
     let problema = ''
-    let detalhe = ''
-    if (status === 'backoff_656' || cstat === '656') {
-      problema = 'SEFAZ bloqueou o consumo (cStat 656)'
-      detalhe =
-        'O worker tentou consultar e a SEFAZ recusou. Ele volta sozinho depois de 1 hora, mas enquanto isso NENHUMA nota nova entra. Se persistir, é preciso dar pm2 restart no worker (esperando 1h desde a última tentativa).'
-    } else if (horasParado >= 6) {
-      problema = 'o worker parou de consultar'
-      detalhe =
-        'A última consulta foi há ' +
-        horasParado +
-        ' horas. O normal é consultar a cada 30 segundos. Provavelmente a máquina da empresa está desligada ou o worker caiu.'
-    } else if (falhas >= 3) {
-      problema = 'falhas seguidas no worker'
-      detalhe =
-        'São ' +
-        falhas +
-        ' falhas seguidas. Último erro: ' +
-        String(ptr.getString('last_error') || '').slice(0, 200)
+    let oQueFazer = ''
+
+    if (/certificado/.test(erro) || /\.pfx/.test(erro)) {
+      categoria = 'certificado'
+      problema = 'problema no certificado digital A1'
+      oQueFazer =
+        'Conferir se o arquivo C:\\rpa-worker-dfe\\certs\\certificado.pfx existe e se a senha em config.json (CERT_PASSWORD) esta certa. Depois: Ctrl+C e npm start de novo.'
+    } else if (/token/.test(erro) || /\b401\b/.test(erro) || /\b403\b/.test(erro)) {
+      categoria = 'token'
+      problema = 'token do CRM invalido ou revogado'
+      oQueFazer =
+        'Gerar um token novo em Configuracoes > Captura Automatica DF-e (Gerar Token), colar em config.json (CRM_DFE_TOKEN) e reiniciar o worker.'
+    } else if (modo === 'simulacao') {
+      categoria = 'simulacao'
+      problema = 'o worker esta em MODO SIMULACAO'
+      oQueFazer =
+        'Em simulacao NENHUMA nota real entra. Conferir o certificado (.pfx + senha) e reiniciar o worker.'
+    } else if ((status === 'error' || cstat === 'FALHA') && falhas >= 3) {
+      categoria = 'erro_repetido'
+      problema = 'erro repetido ' + falhas + ' vezes seguidas e nao se resolve sozinho'
+      oQueFazer =
+        'Ver o erro abaixo e conferir config.json / certificado. Se o erro falar de rede ou de SEFAZ fora do ar, so aguardar.'
     }
 
-    if (!problema) {
-      // voltou ao normal? limpa a assinatura para o próximo problema avisar de novo
+    if (!categoria || ehEspera) {
+      // voltou ao normal (ou é espera): limpa a assinatura para avisar de novo depois
       try {
         const s = $app.findFirstRecordByFilter('settings', "id != ''")
         if (s && String(s.getString('dfe_alarme_assinatura') || '')) {
           s.set('dfe_alarme_assinatura', '')
           $app.save(s)
-          console.log('[DFE-ALARME-RESET] estado normal, assinatura limpa')
+          console.log('[DFE-ALARME-RESET] estado normal ou de espera, assinatura limpa')
         }
       } catch (_) {}
       return
     }
 
-    const assinatura = status + '|' + cstat + '|' + falhas
+    const assinatura = categoria + '|' + status + '|' + cstat + '|' + erro.slice(0, 80)
     let jaAvisado = ''
     let setRec = null
     try {
@@ -99,16 +109,18 @@ cronAdd('dfe-alarme', '0 * * * *', () => {
       'ALARME DF-e — ' +
       problema +
       '.\n' +
-      detalhe +
-      '\nÚltima consulta: ' +
+      oQueFazer +
+      '\n\nErro registrado: ' +
+      (lastError || '(sem texto)').slice(0, 300) +
+      '\nUltima consulta: ' +
       (lastPoll || 'nunca') +
-      '\nÚltimo sucesso: ' +
+      '\nUltimo sucesso: ' +
       (lastSuccess || 'nunca') +
       '\nPonteiro: NSU ' +
       ultNsu +
       ' de ' +
       maxNsu +
-      '\nNotas novas NÃO estão entrando.'
+      '\n\nEnquanto isso as notas novas NAO estao entrando.'
 
     // ---- envia pelo Z-API (mesmas credenciais da escalada)
     let enviou = false
@@ -134,7 +146,7 @@ cronAdd('dfe-alarme', '0 * * * *', () => {
         enviou = res.statusCode >= 200 && res.statusCode < 300
         console.log(
           '[DFE-ALARME-ENVIADO]',
-          JSON.stringify({ status: res.statusCode, assinatura: assinatura }),
+          JSON.stringify({ status: res.statusCode, categoria: categoria, assinatura: assinatura }),
         )
       } else {
         console.log('[DFE-ALARME-SEM-ZAPI]')
