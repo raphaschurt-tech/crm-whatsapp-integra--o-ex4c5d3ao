@@ -46,6 +46,7 @@ const STATUS: Record<string, { texto: string; classe: string }> = {
 export default function FiscalEmissaoPage() {
   const [ordens, setOrdens] = useState<any[]>([])
   const [fila, setFila] = useState<any>(null)
+  const [serie, setSerie] = useState<any>(null)
   const [carregando, setCarregando] = useState(true)
   const [conferindo, setConferindo] = useState(false)
   const [enfileirando, setEnfileirando] = useState(false)
@@ -57,12 +58,14 @@ export default function FiscalEmissaoPage() {
   const carregar = useCallback(async () => {
     setCarregando(true)
     try {
-      const [os, f] = await Promise.all([
+      const [os, f, s] = await Promise.all([
         pb.collection('orders').getFullList({ sort: '-created', limit: 100 } as any),
         pb.send<any>('/backend/v1/fiscal/fila', { method: 'POST', body: {} }),
+        pb.send<any>('/backend/v1/fiscal/serie', { method: 'GET' }),
       ])
       setOrdens(os || [])
       setFila(f)
+      setSerie(s)
     } catch (err: any) {
       toast({
         title: 'Erro ao carregar',
@@ -143,6 +146,47 @@ export default function FiscalEmissaoPage() {
           Atualizar
         </Button>
       </div>
+
+      <Card className="border-slate-200">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm font-bold">
+            0. Numeração — de onde cada documento continua
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded border border-slate-200 p-2">
+              <p className="text-[10px] uppercase text-slate-500">NF-e (produto)</p>
+              <p className="font-semibold text-slate-900">
+                próxima {serie?.nfe?.proximo || '—'} / série {serie?.nfe?.serie || '—'}
+              </p>
+              <p className="text-slate-500">última no SOU.IS: {serie?.nfe?.ultimo_souis || 0}</p>
+            </div>
+            <div className="rounded border border-slate-200 p-2">
+              <p className="text-[10px] uppercase text-slate-500">NFS-e (serviço)</p>
+              <p className="font-semibold text-slate-900">
+                próxima {serie?.nfse?.proximo || '—'} / série {serie?.nfse?.serie || '—'}
+              </p>
+              <p className="text-slate-500">
+                última RPS no SOU.IS: {serie?.nfse?.ultimo_souis || 0}
+              </p>
+            </div>
+            <div className="rounded border border-slate-200 p-2">
+              <p className="text-[10px] uppercase text-slate-500">Romaneio</p>
+              <p className="font-semibold text-slate-900">
+                próximo {serie?.romaneio?.proximo || '—'}
+              </p>
+              <p className="text-slate-500">
+                último ROM-{serie?.romaneio?.ultimo || 0} · não é nota fiscal
+              </p>
+            </div>
+          </div>
+          <p className="text-slate-500 mt-2">
+            Semente da virada do SOU.IS. Número de nota nova = maior entre a semente + 1 e o maior
+            número ainda vivo na fila + 1. Rejeitada devolve o número.
+          </p>
+        </CardContent>
+      </Card>
 
       <Card className="border-slate-200">
         <CardHeader className="pb-2">

@@ -77,6 +77,13 @@ routerAdd(
         ultimo_souis: st ? Number(st.get('fiscal_nfe_last_souis') || 0) : 0,
         proximo: st ? Number(st.get('fiscal_next_nfe') || 0) : 0,
       },
+      romaneio: {
+        // Romaneio nao e documento fiscal: nao tem chave, nao se manifesta e nao
+        // entra na numeracao da NF-e. Fica aqui so para a virada do SOU.IS.
+        ultimo: st ? Number(st.get('romaneio_last') || 0) : 0,
+        proximo: st ? Number(st.get('romaneio_next') || 0) : 0,
+        fiscal: false,
+      },
       ambiente: st ? String(st.getString('fiscal_environment') || '') : '',
       emissao_liberada: st ? Boolean(st.getBool('fiscal_live_enabled')) : false,
       fila_pendente: pendentes,
