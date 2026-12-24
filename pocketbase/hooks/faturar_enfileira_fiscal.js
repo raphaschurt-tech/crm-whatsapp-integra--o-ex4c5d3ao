@@ -7,19 +7,22 @@
 // O orders_faturar.js JA grava, ao faturar:
 //   fiscal_document = 'nfe' | 'nfse' | 'nfse_nfe' | 'romaneio'
 //   fiscal_status   = 'pendente_dados'   (romaneio: 'nao_emitido')
-// O que faltava: alguem pegar essa OS e montar o payload do worker. E isso que
-// este hook faz, escutando a atualizacao da OS.
+// O que faltava: alguem pegar essa OS e montar o payload do worker.
 //
 // REGRAS DE SEGURANCA:
 //  - romaneio nao e documento fiscal: ignorado.
 //  - faltando dado (NCM, CEST para item com ST, CPF/CNPJ do cliente, codigo de
 //    tributacao do servico): NAO enfileira. Grava a lista em `fiscal_missing` e
 //    mantem `pendente_dados`, para a tela de emissao mostrar o que falta.
-//    Enfileirar nota incompleta so gera rejeicao e queima numero.
+//  - ANTILACO (obrigatorio): este hook salva a propria OS, e salvar dispara o
+//    hook outra vez. Sem defesa isso virou laco infinito e derrubou o backend
+//    no teste de 24/12 19:23. Duas travas:
+//      1) so age quando `fiscal_hook_em` nao for igual a status+doc atuais;
+//      2) quando nada entrou na fila E o texto de faltas e o mesmo do registro,
+//         sai sem salvar nada.
 //  - idempotente: se ja existe item vivo na fila para a mesma OS e documento,
 //    nao cria outro.
-//  - serie de teste: usa a serie 2 quando settings.fiscal_serie_teste for true,
-//    para nao consumir a numeracao de producao dentro dos testes.
+//  - serie de teste: usa a serie 2 quando settings.fiscal_serie_teste for true.
 //
 // NAO transmite nada. Quem assina e transmite e o worker da Harmonia.
 
@@ -31,6 +34,11 @@ onRecordAfterUpdateSuccess((e) => {
 
     if (!doc || doc === 'romaneio') return e.next()
     if (statusOs !== 'pendente_dados') return e.next()
+
+    // TRAVA 1 (antilaco): se este hook ja passou por aqui com o mesmo
+    // status+documento, nao age de novo.
+    const assinatura = statusOs + '|' + doc
+    if (String(os.getString('fiscal_hook_em') || '') === assinatura) return e.next()
 
     const soDigitos = (s) => String(s == null ? '' : s).replace(/[^0-9]/g, '')
     const txt = (rec, campo) => {
@@ -99,7 +107,6 @@ onRecordAfterUpdateSuccess((e) => {
     for (let d = 0; d < documentos.length; d++) {
       const tipo = documentos[d]
 
-      // trava de duplicidade
       let jaTem = false
       try {
         const vivas = $app.findRecordsByFilter(
@@ -116,13 +123,11 @@ onRecordAfterUpdateSuccess((e) => {
 
       const faltasTipo = []
       let payload = null
-      let numero = 0
-      let serie = ''
 
       const serieConfigurada = txt(st, tipo === 'nfse' ? 'fiscal_nfse_serie' : 'fiscal_nfe_serie')
-      serie = serieTeste ? '2' : serieConfigurada || '1'
+      const serie = serieTeste ? '2' : serieConfigurada || '1'
       const campoBase = tipo === 'nfse' ? 'fiscal_nfse_last_souis' : 'fiscal_nfe_last_souis'
-      numero = Number(st.get(campoBase) || 0) + 1
+      let numero = Number(st.get(campoBase) || 0) + 1
       try {
         const usados = $app.findRecordsByFilter(
           'fiscal_queue',
@@ -163,8 +168,9 @@ onRecordAfterUpdateSuccess((e) => {
 
           if (ncm.length !== 8) faltasTipo.push('SKU ' + sku + ' sem NCM')
           if (!csosn) faltasTipo.push('SKU ' + sku + ' sem CSOSN')
-          if (temSt && cest.length !== 7)
+          if (temSt && cest.length !== 7) {
             faltasTipo.push('SKU ' + sku + ' com ST sem CEST (rejeicao 806)')
+          }
 
           itensNfe.push({
             sku: sku,
@@ -286,7 +292,6 @@ onRecordAfterUpdateSuccess((e) => {
         continue
       }
 
-      // ---- grava na fila
       try {
         const col = $app.findCollectionByNameOrId('fiscal_queue')
         const rec = new Record(col)
@@ -312,10 +317,18 @@ onRecordAfterUpdateSuccess((e) => {
       }
     }
 
-    // ---- estado da OS
+    // ---- estado da OS (com TRAVA 2 antilaco)
+    const faltasTexto = faltas.length ? faltas.join(' | ').slice(0, 4900) : ''
+    const faltasAntes = String(os.getString('fiscal_missing') || '')
+
+    // Se nada entrou na fila e o texto de faltas nao muda, NAO salva: salvar
+    // aqui reentraria neste mesmo hook e viraria laco.
+    if (!criados.length && faltasTexto === faltasAntes) return e.next()
+
     try {
       if (criados.length) os.set('fiscal_status', 'processando')
-      os.set('fiscal_missing', faltas.length ? faltas.join(' | ').slice(0, 4900) : '')
+      os.set('fiscal_missing', faltasTexto)
+      os.set('fiscal_hook_em', assinatura)
       $app.save(os)
     } catch (_) {}
 
