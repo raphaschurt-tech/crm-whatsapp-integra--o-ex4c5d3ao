@@ -20,10 +20,10 @@
 //
 // REGRA DO JSVM: tudo inline, nada de função de topo.
 
-cronAdd('dfe-alarme', '* * * * *', () => {
+cronAdd('dfe-alarme', '0 * * * *', () => {
   try {
     const DONO = '5511947518805'
-    const DRY = String($os.getenv('DFE_ALARME_DRY') || '') === '1'
+
     let ptr = null
     try {
       const l = $app.findRecordsByFilter('dfe_pointer_state', "id != ''", '-updated', 1, 0)
@@ -46,18 +46,12 @@ cronAdd('dfe-alarme', '* * * * *', () => {
 
     const erro = lastError.toLowerCase()
 
-    // ---------------------------------------------------------------
-    // 1) O QUE NÃO INTERESSA: esperar. Não avisa e limpa a assinatura.
-    // ---------------------------------------------------------------
-    // 656/496 = consumo indevido: o proprio worker aguarda 1h e volta.
+    // 656/496 = consumo indevido: o proprio worker aguarda 1h e volta sozinho.
+    // NAO AVISA. Tambem NAO existe mais alarme de "parou de consultar" (24/12:
+    // maquina desligada nao e defeito e nao tem o que consertar).
     const ehEspera = status === 'backoff_656' || cstat === '656' || cstat === '496'
-    // SEM ALARME DE "PAROU DE CONSULTAR": pedido dele em 24/12 (maquina desligada
-    // nao e defeito e nao tem o que consertar).
-    // ---------------------------------------------------------------
-    // 2) O QUE EXIGE INTERVENÇÃO NA CONFIGURAÇÃO — avisa na hora
-    // ---------------------------------------------------------------
-    // Erro que se resolve sozinho: rede caiu, SEFAZ fora do ar, timeout, DNS.
-    // Nesses casos NAO HA o que consertar na configuracao — so aguardar.
+
+    // Erro que se resolve sozinho: rede, DNS, SEFAZ fora do ar, timeout.
     const ehTransitorio =
       /econn|etimedout|timeout|socket|enotfound|eai_again|network|fetch failed|servico em manutencao|servico indisponivel|sefaZ|\b108\b|\b109\b/.test(
         erro,
@@ -107,7 +101,6 @@ cronAdd('dfe-alarme', '* * * * *', () => {
         ehEspera: ehEspera,
         ehTransitorio: ehTransitorio,
         categoria: categoria,
-        dry: DRY,
       }),
     )
 
