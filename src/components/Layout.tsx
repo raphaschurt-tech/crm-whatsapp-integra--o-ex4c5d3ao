@@ -261,6 +261,18 @@ export default function Layout() {
                   icon: BarChart2,
                 },
                 {
+                  id: 'financeiro-manifestacao',
+                  label: 'Manifestação NF-e',
+                  path: '/financeiro/manifestacao',
+                  icon: ShieldAlert,
+                },
+                {
+                  id: 'financeiro-os-nota',
+                  label: 'Conferência OS × Nota',
+                  path: '/financeiro/os-nota',
+                  icon: Link2,
+                },
+                {
                   id: 'financeiro-nibo',
                   label: 'Nibo (integração)',
                   path: '/financeiro/nibo',
@@ -368,6 +380,8 @@ export default function Layout() {
     if (path.startsWith('/financeiro/receber')) return 'Contas a Receber'
     if (path.startsWith('/financeiro/contas-bancarias')) return 'Contas Bancárias'
     if (path.startsWith('/financeiro/relatorios')) return 'Relatórios'
+    if (path.startsWith('/financeiro/manifestacao')) return 'Manifestação NF-e'
+    if (path.startsWith('/financeiro/os-nota')) return 'Conferência OS × Nota'
     if (path.startsWith('/financeiro/nibo')) return 'Nibo — integração'
     if (path.startsWith('/rh/custo-pessoal')) return 'RH — Custo de Pessoal'
     if (path.startsWith('/relatorios/vendas')) return 'Relatório de Vendas'

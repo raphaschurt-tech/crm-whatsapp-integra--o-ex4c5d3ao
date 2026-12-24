@@ -44,6 +44,8 @@ import { BankAccountsPage } from './pages/Financial/BankAccountsPage'
 import { BankReconciliationPage } from './pages/Financial/BankReconciliationPage'
 import NfeFilaRevisaoPage from './pages/Financial/NfeFilaRevisaoPage'
 import NfeNotasPage from './pages/Financial/NfeNotasPage'
+import FiscalManifestacaoPage from './pages/Financial/FiscalManifestacaoPage'
+import FiscalOsNotaPage from './pages/Financial/FiscalOsNotaPage'
 import NotFound from './pages/NotFound'
 import ErrorBoundary from './components/ErrorBoundary'
 import { Toaster } from './components/ui/toaster'
@@ -141,6 +143,22 @@ export function App() {
                   element={
                     <ProtectedRoute adminOnly>
                       <FinancialReportsPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="financeiro/manifestacao"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <FiscalManifestacaoPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="financeiro/os-nota"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <FiscalOsNotaPage />
                     </ProtectedRoute>
                   }
                 />
