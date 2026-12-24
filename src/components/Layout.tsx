@@ -280,6 +280,12 @@ export default function Layout() {
                   icon: ListChecks,
                 },
                 {
+                  id: 'financeiro-emissao',
+                  label: 'Emissão de Notas',
+                  path: '/financeiro/emissao',
+                  icon: FileText,
+                },
+                {
                   id: 'financeiro-nibo',
                   label: 'Nibo (integração)',
                   path: '/financeiro/nibo',
@@ -390,6 +396,7 @@ export default function Layout() {
     if (path.startsWith('/financeiro/manifestacao')) return 'Manifestação NF-e'
     if (path.startsWith('/financeiro/os-nota')) return 'Conferência OS × Nota'
     if (path.startsWith('/financeiro/fila-integracao')) return 'Fila de Integração'
+    if (path.startsWith('/financeiro/emissao')) return 'Emissão de Notas'
     if (path.startsWith('/financeiro/nibo')) return 'Nibo — integração'
     if (path.startsWith('/rh/custo-pessoal')) return 'RH — Custo de Pessoal'
     if (path.startsWith('/relatorios/vendas')) return 'Relatório de Vendas'

@@ -540,7 +540,7 @@ async function main() {
         tomador_nome: 'CLIENTE EXEMPLO',
         tomador_documento: '12345678909',
         descricao: 'Mao de obra de troca de bucha de bandeja',
-        ctrib_nac: cfg.ctribNac || '14.01',
+        ctrib_nac: cfg.ctribNac || '140101',
       }),
     }
     const r = await emitir(cfg, exemplo)

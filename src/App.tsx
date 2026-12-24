@@ -47,6 +47,7 @@ import NfeNotasPage from './pages/Financial/NfeNotasPage'
 import FiscalManifestacaoPage from './pages/Financial/FiscalManifestacaoPage'
 import FiscalOsNotaPage from './pages/Financial/FiscalOsNotaPage'
 import IntegrationTasksPage from './pages/Financial/IntegrationTasksPage'
+import FiscalEmissaoPage from './pages/Financial/FiscalEmissaoPage'
 import NotFound from './pages/NotFound'
 import ErrorBoundary from './components/ErrorBoundary'
 import { Toaster } from './components/ui/toaster'
@@ -168,6 +169,14 @@ export function App() {
                   element={
                     <ProtectedRoute adminOnly>
                       <IntegrationTasksPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="financeiro/emissao"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <FiscalEmissaoPage />
                     </ProtectedRoute>
                   }
                 />
