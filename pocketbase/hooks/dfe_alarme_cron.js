@@ -20,7 +20,7 @@
 //
 // REGRA DO JSVM: tudo inline, nada de função de topo.
 
-cronAdd('dfe-alarme', '0 * * * *', () => {
+cronAdd('dfe-alarme', '* * * * *', () => {
   try {
     const DONO = '5511947518805'
     const DRY = String($os.getenv('DFE_ALARME_DRY') || '') === '1'
