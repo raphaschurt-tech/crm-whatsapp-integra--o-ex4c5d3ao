@@ -153,6 +153,10 @@ routerAdd(
       let nbsPadrao = txt(st, 'fiscal_nbs')
       let valorServicos = 0
       let descricaoServicos = []
+      // O NBS do SERVICO tem prioridade sobre o de settings: antes o codigo do
+      // servico era lido e descartado, e o payload sempre levava o fiscal_nbs
+      // global (por isso trocar o NBS na tela de Servicos nao mudava a nota).
+      let nbsDoServico = ''
 
       if (tipo === 'nfse') {
         if (servicos.length === 0) {
@@ -177,6 +181,7 @@ routerAdd(
           }
           if (!ctrib) ctrib = ctribNacPadrao
           if (!nbs) nbs = nbsPadrao
+          if (nbs && !nbsDoServico) nbsDoServico = nbs
 
           if (!ctrib || ctrib.length !== 6) {
             faltas.push(
@@ -326,7 +331,7 @@ routerAdd(
           tomador_documento: docTomador,
           descricao: descricaoServicos.join('; ').slice(0, 2000) || 'Serviço prestado',
           ctrib_nac: ctribFinal,
-          nbs: nbsPadrao,
+          nbs: nbsDoServico || nbsPadrao,
           cst: txt(st, 'fiscal_cst') || '000',
           cclass_trib: txt(st, 'fiscal_cclass_trib') || '000001',
           cind_op: txt(st, 'fiscal_cind_op') || '010101',
