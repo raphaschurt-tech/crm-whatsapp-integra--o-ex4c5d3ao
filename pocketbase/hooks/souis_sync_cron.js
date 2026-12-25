@@ -27,15 +27,35 @@
 // às 00:00 UTC de ter a sáb (2-6), correspondendo a 21:00 BRT de segunda a sexta.
 
 cronAdd('souis-view-sync-scheduled', '0 15,18 * * 1-5', () => {
-  // PAUSA REVERSIVEL (migracao 0245, 22/12/2026): se settings.souis_sync_paused
-  // estiver true, o sync nao busca nem grava nada. Voltar = por a chave em false.
+  // ===== TRAVA DEFINITIVA DO SOU.IS (25/12/2026) =====
+  // Este cron ESCREVE em products. Pedido do dono: as correcoes feitas a mao no
+  // CRM nao podem ser sobrescritas quando os dados do SOU.IS chegarem — de
+  // 01/01/2027 em diante ele aposenta o SOU.IS e o CRM passa a ser a verdade.
+  //
+  // A trava exige as DUAS condicoes para rodar: souis_escrita_liberada = true
+  // E souis_sync_paused = false. Uma so nao basta, de proposito. E se nao
+  // conseguir ler as configuracoes, NAO roda (falha fechada).
   try {
-    const sPausa = $app.findFirstRecordByFilter('settings', "id != ''")
-    if (sPausa && sPausa.get('souis_sync_paused') === true) {
-      console.log('[SOUIS-SYNC-PAUSADO] sync do SOU.IS pausado por settings.souis_sync_paused')
+    const sT = $app.findFirstRecordByFilter('settings', "id != ''")
+    const liberado = sT && sT.get('souis_escrita_liberada') === true
+    const pausado = sT && sT.get('souis_sync_paused') === true
+    if (!liberado || pausado) {
+      console.log(
+        '[SOUIS-TRAVA] sync do SOU.IS nao roda: escrita travada de proposito ' +
+          '(souis_escrita_liberada=' +
+          String(liberado) +
+          ', souis_sync_paused=' +
+          String(pausado) +
+          ')',
+      )
       return
     }
-  } catch (_) {}
+  } catch (err) {
+    console.log(
+      '[SOUIS-TRAVA-ERR] nao consegui ler as settings; sync nao roda: ' + String(err).slice(0, 120),
+    )
+    return
+  }
 
   // Funções inline de mapeamento SOU.IS
   function extractPrice(row) {

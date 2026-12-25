@@ -2,13 +2,27 @@ routerAdd(
   'POST',
   '/backend/v1/stock/sync',
   (e) => {
-    // PAUSA REVERSIVEL (migracao 0245, 22/12/2026)
+    // ===== TRAVA DEFINITIVA DO SOU.IS (25/12/2026) =====
+    // Esta rota escreve em products (preco e estoque) a partir de uma API
+    // externa. O dono travou: as correcoes de produto feitas a mao no CRM nao
+    // podem ser sobrescritas. Falha fechada se nao conseguir ler a trava.
     try {
-      const sPausa = $app.findFirstRecordByFilter('settings', "id != ''")
-      if (sPausa && sPausa.get('souis_sync_paused') === true) {
-        return e.json(200, { ok: false, paused: true, updated: 0, created: 0 })
+      const sT = $app.findFirstRecordByFilter('settings', "id != ''")
+      const liberado = sT && sT.get('souis_escrita_liberada') === true
+      const pausado = sT && sT.get('souis_sync_paused') === true
+      if (!liberado || pausado) {
+        console.log('[SOUIS-TRAVA] /stock/sync recusado: escrita do SOU.IS travada')
+        return e.json(200, {
+          ok: false,
+          travado: true,
+          updated: 0,
+          created: 0,
+          error: 'Escrita de produto vinda do SOU.IS esta travada de proposito.',
+        })
       }
-    } catch (_) {}
+    } catch (_) {
+      return e.json(200, { ok: false, travado: true, updated: 0, created: 0 })
+    }
 
     let stockApiUrl = 'https://dummyjson.com/products'
     try {

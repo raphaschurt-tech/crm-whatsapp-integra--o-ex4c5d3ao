@@ -8,17 +8,31 @@ routerAdd('POST', '/backend/v1/souis/sync', (e) => {
     return e.json(403, { ok: false, error: 'Apenas o administrador.' })
   }
 
-  // PAUSA REVERSIVEL (migracao 0245, 22/12/2026)
+  // ===== TRAVA DEFINITIVA DO SOU.IS (25/12/2026) =====
+  // Pedido do Raphael: as alteracoes de produto feitas a mao no CRM nao podem ser
+  // sobrescritas pelo sync. Esta rota ESCREVE em products, entao para aqui.
+  //
+  // Ligar de novo exige as DUAS condicoes: souis_escrita_liberada = true E
+  // souis_sync_paused = false. Uma so nao basta, de proposito.
   try {
-    const sPausa = $app.findFirstRecordByFilter('settings', "id != ''")
-    if (sPausa && sPausa.get('souis_sync_paused') === true) {
+    const sT = $app.findFirstRecordByFilter('settings', "id != ''")
+    const liberado = sT && sT.get('souis_escrita_liberada') === true
+    const pausado = sT && sT.get('souis_sync_paused') === true
+    if (!liberado || pausado) {
+      console.log('[SOUIS-TRAVA] /souis/sync recusado: escrita do SOU.IS travada')
       return e.json(200, {
         ok: false,
-        paused: true,
-        error: 'Sincronizacao com o SOU.IS esta pausada (settings.souis_sync_paused).',
+        travado: true,
+        updated: 0,
+        created: 0,
+        error:
+          'A escrita do SOU.IS esta travada de proposito: os produtos do CRM estao sendo corrigidos a mao e o sync sobrescreveria. Para religar: settings.souis_escrita_liberada = true E settings.souis_sync_paused = false.',
       })
     }
-  } catch (_) {}
+  } catch (_) {
+    // Se nem consegui ler a trava, NAO escrevo. Falha fechada.
+    return e.json(200, { ok: false, travado: true, updated: 0, created: 0 })
+  }
 
   let reqData = {}
   try {
