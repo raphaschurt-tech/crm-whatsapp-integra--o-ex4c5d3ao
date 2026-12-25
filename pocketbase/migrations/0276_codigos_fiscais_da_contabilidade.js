@@ -1,10 +1,13 @@
-// 0275 — Codigos fiscais da NFS-e conforme a CONTABILIDADE enviou (24/12/2026).
+// 0276 — Codigos fiscais da NFS-e conforme a CONTABILIDADE enviou (24/12/2026).
+//
+// NOTA DE NUMERACAO (25/12): escrito como 0275 na arvore, o banco registrou
+// como 0276. Renomeado para casar com o banco (ver comentario em 0274).
 //
 // O QUE O RAPHAEL MANDOU (texto da contabilidade):
 //   Codigo do servico (padrao nacional 6 digitos) - 14.01.01
 //   Codigo Complementar Municipal - 14.01.01.009
-//   NBS 1.2001.83.00 - Servicos de manutencao e reparacao de outros maquinarios
-//                      e equipamentos nao classificados em subposicoes anteriores
+//   NBS 1.2001.83.00 - "Servicos de manutencao e reparacao de outros maquinarios
+//                      e equipamentos nao classificados em subposicoes anteriores"
 //   NBS 1.2001.39.00
 //   Indop 050101
 //   ClassTrib 0000001
@@ -26,9 +29,10 @@
 //     oficial de CST 000 / tributacao integral e 000001.
 //
 //  4) O codigo municipal 14.01.01.009 e o 07498 de Sao Paulo, que diz
-//     "EXCETO VEICULO" — nao se aplica a oficina. Mas o campo nao existe na
-//     NFS-e nacional (so cTribNac de 6 digitos e cNBS de 9), entao nao entra
-//     no XML; fica registrado aqui apenas como referencia do CCM.
+//     "EXCETO VEICULO" — nao se aplica a oficina. O de veiculo e o 07455. Mas
+//     o campo nao existe na NFS-e nacional (so cTribNac de 6 digitos e cNBS de
+//     9): os dois codigos municipais apontam para o MESMO cTribNac 140101, e a
+//     distincao veiculo x nao-veiculo e feita pelo NBS.
 //
 // O QUE ESTA MIGRATION GRAVA (o que da para emitir sem rejeicao):
 //   fiscal_ctrib_nac  = 140101
@@ -37,7 +41,7 @@
 //   fiscal_cst        = 000
 //   fiscal_nbs        = 120013900  (1.2001.39.00, o da lista deles que aceita
 //                                   CST 000 / cClassTrib 000001)
-//   E o mesmo NBS nos 12 servicos, mantendo o NBS por servico funcionando.
+//   E o mesmo NBS nos 12 servicos.
 //
 // NAO uso 120018300 (1.2001.83.00): alem de ser equipamento militar, exigiria
 // cClassTrib 200044 e mudaria o CST da nota inteira. Se for isso que a
@@ -60,9 +64,9 @@ migrate(
       st.set('fiscal_cst', ALVO.cst)
       st.set('fiscal_nbs', ALVO.nbs)
       app.save(st)
-      console.log('[0275] settings fiscal atualizado')
+      console.log('[0276] settings fiscal atualizado')
     } catch (err) {
-      console.log('[0275-ERR] settings: ' + String(err).slice(0, 180))
+      console.log('[0276-ERR] settings: ' + String(err).slice(0, 180))
     }
 
     let atualizados = 0
@@ -87,15 +91,14 @@ migrate(
         }
       }
     } catch (err) {
-      console.log('[0275-ERR] servicos: ' + String(err).slice(0, 180))
+      console.log('[0276-ERR] servicos: ' + String(err).slice(0, 180))
     }
 
     console.log(
-      '[0275-RESUMO] ' + JSON.stringify({ servicos_atualizados: atualizados, alvo: ALVO }),
+      '[0276-RESUMO] ' + JSON.stringify({ servicos_atualizados: atualizados, alvo: ALVO }),
     )
   },
   (app) => {
-    // Volta ao que a 0274 tinha deixado
     try {
       const st = app.findFirstRecordByFilter('settings', "id != ''")
       st.set('fiscal_nbs', '120013110')

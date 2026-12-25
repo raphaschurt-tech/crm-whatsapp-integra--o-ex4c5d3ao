@@ -1,4 +1,7 @@
-// 0274 — NBS por servico: conserto de veiculo rodoviario motorizado.
+// 0275 — NBS por servico: conserto de veiculo rodoviario motorizado.
+//
+// NOTA DE NUMERACAO (25/12): escrito como 0274 na arvore, o banco registrou
+// como 0275. Renomeado para casar com o banco (ver comentario em 0274).
 //
 // PEDIDO DO RAPHAEL (24/12/2026): "vamos focar no codigo para conseguirmos
 // resolver isso e seguir em diante... traga cada codigo sugerido para cada
@@ -12,23 +15,22 @@
 //    1.2001.31.10 e aceito com o codigo de tributacao nacional 14.01.01,
 //    cIndOp 050101 (IBS no municipio do prestador) ou 050102 (IBS no municipio
 //    da prestacao) e cClassTrib 000001 (CST 000, tributacao integral).
-//    Isso CONFIRMA a combinacao que antes eu disse nao ter conseguido conferir.
 //  - NEBS do 1.2001.31.10 lista expressamente: regulagem de motores, reparacao
 //    e ajuste de direcao, reparacao da suspensao, reparacao e ajuste dos freios.
 //    Ou seja: alinhamento, balanceamento, freio, suspensao, amortecedor, pivo,
 //    terminal de direcao e bandeja caem todos neste mesmo codigo.
 //
 // O QUE ESTA MIGRATION FAZ
-//  1. Corrige o NBS dos 12 servicos do CRM, hoje todos com 120013900
-//     (residual de transporte, errado para oficina).
-//  2. Corrige settings.fiscal_nbs, que era o valor efetivamente usado na nota.
+//  1. Corrige o NBS dos 12 servicos do CRM, hoje todos com 120013900.
+//  2. Corrige settings.fiscal_nbs.
 //     Junto com a correcao no hook fiscal_enfileirar_completo.js, a partir de
 //     agora o NBS do SERVICO da linha da OS e o que vai no cNBS.
 //
 // O QUE ELA NAO FAZ
-//  - Nao mexe em ISS. Todos os servicos estao com iss_percent = 0 e o ISS de
-//    conserto de veiculo em Sao Paulo e 5%. Isso e decisao do contador, nao
-//    minha: zerar ISS na nota e um problema fiscal serio.
+//  - Nao mexe em ISS. No Simples Nacional o ISS NAO se destaca nota a nota:
+//    e apurado no PGDAS-D e pago dentro do DAS (FAQ do Portal da NFS-e, item
+//    20.2; regras E1302/E1307 bloqueiam o campo para opSimpNac=3). Os servicos
+//    com iss_percent = 0 estao CORRETOS.
 //  - Nao define codigo municipal. Na NFS-e NACIONAL o campo nao existe: a DPS
 //    leva cTribNac (6 digitos) e cNBS (9). O codigo municipal 07455 de Sao
 //    Paulo e da nota paulistana antiga, nao do emissor nacional.
@@ -38,7 +40,7 @@ migrate(
     const NBS_CONSERTO_VEICULO = '120013110'
 
     // Mapa nome do servico -> NBS. Todos os 12 sao conserto/manutencao de
-    // veiculo rodoviario motorizado, com uma excecao em aberto (usinagem).
+    // veiculo rodoviario motorizado.
     const mapa = {
       alinhamento: NBS_CONSERTO_VEICULO,
       balanceamento: NBS_CONSERTO_VEICULO,
@@ -51,9 +53,6 @@ migrate(
       'troca de pastilha de freio': NBS_CONSERTO_VEICULO,
       'troca de pivo de suspensao': NBS_CONSERTO_VEICULO,
       'troca de terminal de direcao': NBS_CONSERTO_VEICULO,
-      // Usinagem: a peca vem de um veiculo, entao o mesmo codigo se aplica.
-      // Fica marcado para o contador confirmar, porque se for peca industrial
-      // generica o codigo seria o 1.2001.10.00 (120011000).
       'servico de torno / usinagem': NBS_CONSERTO_VEICULO,
     }
 
@@ -79,25 +78,24 @@ migrate(
             app.save(s)
             atualizados++
           } catch (err) {
-            console.log('[0274-ERR] servico ' + nome + ': ' + String(err).slice(0, 120))
+            console.log('[0275-ERR] servico ' + nome + ': ' + String(err).slice(0, 120))
           }
         }
       }
     } catch (err) {
-      console.log('[0274-ERR] listar servicos: ' + String(err).slice(0, 160))
+      console.log('[0275-ERR] listar servicos: ' + String(err).slice(0, 160))
     }
 
-    // settings.fiscal_nbs era o valor usado na nota antes da correcao do hook
     try {
       const st = app.findFirstRecordByFilter('settings', "id != ''")
       st.set('fiscal_nbs', NBS_CONSERTO_VEICULO)
       app.save(st)
     } catch (err) {
-      console.log('[0274-ERR] settings.fiscal_nbs: ' + String(err).slice(0, 160))
+      console.log('[0275-ERR] settings.fiscal_nbs: ' + String(err).slice(0, 160))
     }
 
     console.log(
-      '[0274-RESUMO] nbs=' +
+      '[0275-RESUMO] nbs=' +
         NBS_CONSERTO_VEICULO +
         ' atualizados=' +
         atualizados +
@@ -107,8 +105,6 @@ migrate(
     )
   },
   (app) => {
-    // Volta ao valor anterior (o residual de transporte) para deixar o banco
-    // no estado em que estava, caso alguem precise reverter.
     try {
       const servicos = app.findRecordsByFilter('services', 'id != ""', 'name', 500, 0)
       for (let i = 0; i < servicos.length; i++) {

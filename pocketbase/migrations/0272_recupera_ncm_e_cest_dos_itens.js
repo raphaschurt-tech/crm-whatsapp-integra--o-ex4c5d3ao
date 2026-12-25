@@ -1,11 +1,15 @@
-// 0271 — Recupera o NCM e o CEST de cada item das notas JA guardadas.
+// 0272 — Recupera o NCM e o CEST de cada item das notas JA guardadas.
+//
+// NOTA DE NUMERACAO (25/12): escrito originalmente como 0271 na arvore, mas o
+// banco registrou como 0272 — o 0271 ja estava ocupado por outra migration.
+// Renomeado para casar com o banco; sem isso o deploy reexecutaria a cada
+// publish. Ver o comentario no topo de 0274 para a explicacao completa.
 //
 // O QUE ACONTECEU (medido em 24/12/2026):
-//   nfe_processed tem 41 notas e 3.141 itens gravados em raw_items. Desses,
-//   apenas 90 tem NCM. Mas o XML esta guardado em xml_payload e, em 36 das 41
-//   notas, esta completo e traz o <NCM> de cada <det>. Ou seja: o dado nunca
-//   faltou — a versao antiga do pipeline simplesmente nao copiava o NCM para o
-//   item. Nao depende de fornecedor, nem de e-mail, nem de SEFAZ.
+//   nfe_processed tem 41 notas e 108 itens gravados em raw_items. Desses,
+//   apenas 90 tinham NCM na versao antiga do leitor. O XML esta guardado em
+//   xml_payload e traz o <NCM> de cada <det>. O dado nunca faltou — a versao
+//   antiga do pipeline simplesmente nao copiava o NCM para o item.
 //
 // O QUE ESTA MIGRATION FAZ:
 //   Le o xml_payload de cada nota, extrai por item o NCM, o CEST, o CFOP e o
@@ -91,7 +95,7 @@ migrate(
     try {
       notas = app.findRecordsByFilter('nfe_processed', 'id != ""', 'created', 500, 0)
     } catch (err) {
-      console.log('[0271-ERR] listar notas: ' + String(err).slice(0, 160))
+      console.log('[0272-ERR] listar notas: ' + String(err).slice(0, 160))
     }
     resumo.notas = notas.length
 
@@ -100,7 +104,6 @@ migrate(
       const xml = String(rec.getString('xml_payload') || '')
       const itensAtuais = lerItens(rec)
 
-      // conta o que havia
       let antesComNcm = 0
       for (let j = 0; j < itensAtuais.length; j++) {
         if (digitos(itensAtuais[j].ncm).length === 8) antesComNcm++
@@ -116,8 +119,7 @@ migrate(
       }
       resumo.notas_com_xml++
 
-      const infNFe = tag(xml, 'infNFe').length ? xml : xml
-      const dets = blocos(infNFe, 'det')
+      const dets = blocos(xml, 'det')
       if (!dets.length) {
         resumo.notas_xml_truncado++
         resumo.itens_depois += itensAtuais.length
@@ -252,7 +254,7 @@ migrate(
           rec.set('raw_items', novaLista)
           app.save(rec)
           console.log(
-            '[0271-NCM] nota ' +
+            '[0272-NCM] nota ' +
               rec.getString('nfe_number') +
               ': itens ' +
               itensAtuais.length +
@@ -265,13 +267,13 @@ migrate(
           )
         } catch (err) {
           console.log(
-            '[0271-ERR] nota ' + rec.getString('nfe_number') + ': ' + String(err).slice(0, 160),
+            '[0272-ERR] nota ' + rec.getString('nfe_number') + ': ' + String(err).slice(0, 160),
           )
         }
       }
     }
 
-    console.log('[0271-RESUMO] ' + JSON.stringify(resumo))
+    console.log('[0272-RESUMO] ' + JSON.stringify(resumo))
   },
   (app) => {
     // Nao desfaz: o NCM veio do proprio XML da nota, e' dado factual.

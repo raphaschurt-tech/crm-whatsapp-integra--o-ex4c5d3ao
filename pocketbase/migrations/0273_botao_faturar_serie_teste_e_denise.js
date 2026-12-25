@@ -1,5 +1,8 @@
-// 0272 — Botao de faturar ligado na fila fiscal: o campo da serie de teste e a
+// 0273 — Botao de faturar ligado na fila fiscal: o campo da serie de teste e a
 // classificacao da transferencia da Denise.
+//
+// NOTA DE NUMERACAO (25/12): escrito como 0272 na arvore, o banco registrou
+// como 0273. Renomeado para casar com o banco (ver comentario em 0274).
 //
 // 1) settings.fiscal_serie_teste (bool, padrao TRUE)
 //    Enquanto ele estiver true, o que o botao de faturar enfileirar sai na
@@ -12,11 +15,11 @@
 //    nao poderia ter feito, nao e venda nem despesa; tem um valor que entrou no
 //    cartao de mais de 12 mil no dia 09/11 e somente repassei o dinheiro para
 //    ele".
-//    Ou seja: entrou na conta dele e saiu para o amigo. Nao e receita, nao e
-//    despesa, nao da baixa em titulo. E transferencia — mesma regra da
-//    categoria "Transferencia entre contas": registra o caixa e fica fora da DRE.
-//    Aqui os dois lancamentos (o que entrou e o que saiu) vao para a categoria
-//    de transferencia do seu tipo, e o motivo fica escrito na observacao.
+//    Confirmado em 25/12 que o segundo lancamento (R$ 580,00 em 27/11) e da
+//    mesma natureza: "a 580 e a mesma coisa da outra".
+//    Nao e receita, nao e despesa, nao da baixa em titulo. E transferencia —
+//    mesma regra da categoria "Transferencia entre contas": registra o caixa e
+//    fica fora da DRE.
 migrate(
   (app) => {
     const resumo = { campo_serie_teste: false, denise_ok: 0, denise_valor: 0, denise_nao_achado: 0 }
@@ -34,10 +37,10 @@ migrate(
         col.fields.add(new BoolField({ name: 'fiscal_serie_teste' }))
         app.save(col)
         resumo.campo_serie_teste = true
-        console.log('[0272] settings.fiscal_serie_teste criado')
+        console.log('[0273] settings.fiscal_serie_teste criado')
       }
     } catch (err) {
-      console.log('[0272-ERR] campo fiscal_serie_teste: ' + String(err).slice(0, 180))
+      console.log('[0273-ERR] campo fiscal_serie_teste: ' + String(err).slice(0, 180))
     }
 
     // liga a serie de teste (padrao desta fase: emitir teste, nao producao)
@@ -46,7 +49,7 @@ migrate(
       st.set('fiscal_serie_teste', true)
       app.save(st)
     } catch (err) {
-      console.log('[0272-ERR] ligar fiscal_serie_teste: ' + String(err).slice(0, 180))
+      console.log('[0273-ERR] ligar fiscal_serie_teste: ' + String(err).slice(0, 180))
     }
 
     // ---------- 2) categorias de transferencia (criadas na 0268)
@@ -98,7 +101,7 @@ migrate(
     }
     resumo.denise_valor = Math.round(resumo.denise_valor * 100) / 100
 
-    console.log('[0272-RESUMO] ' + JSON.stringify(resumo))
+    console.log('[0273-RESUMO] ' + JSON.stringify(resumo))
   },
   (app) => {
     try {
