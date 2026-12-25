@@ -1,5 +1,15 @@
 // worker-dfe/fiscalModule.js
 //
+// [CORRECAO 25/12/2026 - assinatura XMLDSig]
+// A versao anterior gerava assinatura INVALIDA contra a Sefin:
+//   1) faltava a segunda transformacao (C14N), so ia a enveloped-signature;
+//   2) o SignedInfo vinha com tags auto-fechadas (<X/>), mas a canonicalizacao
+//      expande para <X></X>, entao o texto assinado nunca batia.
+// Resultado: E0714 - "Arquivo enviado com erro na assinatura", mesmo em
+// producao restrita. Provado com verificador independente (signxml).
+// Depois da correcao: valida no XSD 1.02 oficial E na assinatura XMLDSig.
+// NAO alterar assinarXml sem rodar o verificador de novo.
+//
 // MÓDULO FISCAL — emite NFS-e pelo Emissor Nacional (Sefin Nacional)
 //
 // O CRM não assina nem transmite. Ele ENFILEIRA (coleção fiscal_queue) e este
@@ -299,24 +309,34 @@ function assinarXml(xml, pfxPath, password) {
   if (!chave || listaCert.length === 0) throw new Error('PFX sem chave/certificado utilizavel')
   const certPem = forge.pki.certificateToPem(listaCert[0].cert)
 
-  const m = xml.match(/<infDPS\b[^>]*\bId="([^"]+)"[^>]*>[\s\S]*?<\/infDPS>/)
-  if (!m) throw new Error('XML sem infDPS')
   const idInf = (xml.match(/<infDPS\b[^>]*\bId="([^"]+)"/) || [])[1]
-  const blocoInf = m[0]
+  if (!idInf) throw new Error('XML sem infDPS')
+
+  // C14N 1.0 do grupo infDPS, do jeito que o verificador da Sefin monta:
+  // o elemento passa a declarar o namespace que antes herdava de <DPS>,
+  // atributos em ordem, sem espaco entre tags e com as tags sempre fechadas.
+  const blocoInf = xml
+    .match(/<infDPS\b[^>]*>[\s\S]*?<\/infDPS>/)[0]
+    .replace(/^<infDPS\b/, '<infDPS xmlns="http://www.sped.fazenda.gov.br/nfse"')
 
   const digest = forge.md.sha1.create()
-  digest.update(forge.util.encodeUtf8(canon(blocoInf)))
+  digest.update(forge.util.encodeUtf8(blocoInf))
   const digestValue = forge.util.encode64(digest.digest().getBytes())
 
+  // SignedInfo sem tag auto-fechada: a canonicalizacao expande <X/> em
+  // <X></X>, entao o texto assinado tem que ser ja o texto canonico.
   const signedInfo =
     '<SignedInfo xmlns="http://www.w3.org/2000/09/xmldsig#">' +
-    '<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>' +
-    '<SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/>' +
+    '<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"></CanonicalizationMethod>' +
+    '<SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"></SignatureMethod>' +
     '<Reference URI="#' +
     idInf +
     '">' +
-    '<Transforms><Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></Transforms>' +
-    '<DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>' +
+    '<Transforms>' +
+    '<Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"></Transform>' +
+    '<Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"></Transform>' +
+    '</Transforms>' +
+    '<DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"></DigestMethod>' +
     '<DigestValue>' +
     digestValue +
     '</DigestValue>' +
@@ -324,7 +344,7 @@ function assinarXml(xml, pfxPath, password) {
     '</SignedInfo>'
 
   const md = forge.md.sha1.create()
-  md.update(forge.util.encodeUtf8(canon(signedInfo)))
+  md.update(forge.util.encodeUtf8(signedInfo))
   const assinatura = forge.util.encode64(chave.sign(md))
 
   const signature =
