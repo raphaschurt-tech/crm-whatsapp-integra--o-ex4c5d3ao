@@ -1,3 +1,4 @@
+// AUTOR: Sistemas (25/12/2026)
 // 0278 — TRAVA DE ESCRITA DO SOU.IS sobre `products`.
 //
 // PEDIDO DO RAPHAEL (25/12/2026, texto): "quero travar o acesso dos produtos da
