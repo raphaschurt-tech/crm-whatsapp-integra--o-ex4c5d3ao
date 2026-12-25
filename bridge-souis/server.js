@@ -17,9 +17,21 @@ app.use(express.json())
 const PORT = parseInt(process.env.PORT || '3000', 10)
 const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || ''
 
+// FREIO DE SEGURANCA (25/12/2026): antes, sem BRIDGE_TOKEN definido a ponte
+// respondia a QUALQUER UM (o authMiddleware so barrava quando o token existia).
+// Agora, sem token configurado ela recusa tudo: o modo aberto era o defeito.
+if (!BRIDGE_TOKEN) {
+  console.error('[PONTE-BLOQUEIO] BRIDGE_TOKEN nao configurado. A ponte nao atende sem token.')
+}
+
 const sqlConfig = {
   user: process.env.MSSQL_USER || 'rpa_sp_crm',
-  password: process.env.MSSQL_PASSWORD || 'Raphael@123',
+  // SENHA NAO TEM PADRAO, DE PROPOSITO (25/12/2026).
+  // Antes esta linha era `process.env.MSSQL_PASSWORD || 'Raphael@123'`, e essa
+  // senha ficou legivel no repositorio. Segredo nao mora no codigo: se a
+  // variavel nao estiver definida no Render, a ponte tem que FALHAR na hora e
+  // dizer isso, nao subir com uma senha que o mundo conhece.
+  password: process.env.MSSQL_PASSWORD || '',
   server: process.env.MSSQL_HOST || 'db2.sou.is',
   port: parseInt(process.env.MSSQL_PORT || '1433', 10),
   database: process.env.MSSQL_DATABASE || 'IS_RPA',
@@ -109,9 +121,16 @@ function getPool() {
 
 // Middleware de autenticação por token
 function authMiddleware(req, res, next) {
-  // Se não houver token configurado na env var, permite acesso com aviso
+  // FECHADO em 25/12/2026. Antes: sem BRIDGE_TOKEN configurado, caía em
+  // `return next()` — ou seja, variavel ausente virava ACESSO LIVRE à view de
+  // produto e preço. Agora, sem token configurado, recusa (503), avisa no log
+  // e no /health (auth_enabled=false). Config ausente não pode ser permissão.
   if (!BRIDGE_TOKEN) {
-    return next()
+    return res.status(503).json({
+      ok: false,
+      error: 'Ponte sem BRIDGE_TOKEN configurado: acesso recusado.',
+      code: 'BRIDGE_TOKEN_MISSING',
+    })
   }
 
   const clientToken =

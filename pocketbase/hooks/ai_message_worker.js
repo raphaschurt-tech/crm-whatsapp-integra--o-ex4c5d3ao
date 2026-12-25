@@ -3115,7 +3115,10 @@ onRecordAfterCreateSuccess((e) => {
         procRecord.set('notes', 'Resposta suprimida: identica a enviada nos ultimos 90s')
         $app.save(procRecord)
       } catch (_) {}
-      return
+      // e.next() OBRIGATORIO (25/12/2026): sem ele, o PocketBase avisa a cada
+      // execucao que o update em tempo real e os handlers after-success nao
+      // rodam. O registro ja foi salvo acima; o que faltava era liberar o fluxo.
+      return e.next()
     }
 
     // ===== AVISO DE RECESSO EM IMAGEM (pedido do Raphael 15/12/2026) =====
@@ -3340,7 +3343,10 @@ onRecordAfterCreateSuccess((e) => {
           )
           $app.save(procRecord)
         } catch (_) {}
-        return
+        // e.next() OBRIGATORIO (25/12/2026): o aviso de recesso e o fim deste
+        // caminho; sem liberar o fluxo o PocketBase acusa a cada execucao que o
+        // update em tempo real e os handlers after-success nao rodam.
+        return e.next()
       }
     } catch (eRec) {
       console.log('[RECESSO-ERR]', String(eRec).slice(0, 160))

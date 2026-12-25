@@ -468,7 +468,51 @@ async function emitir(cfg, trabalho) {
 }
 
 // ---------------------------------------------------------------- ciclo
+// Consulta a trava do CRM antes de cada ciclo.
+//
+// POR QUE EXISTE (25/12/2026): `fiscal_live_enabled` vivia so no CRM e o worker
+// nunca o lia — a unica mencao no codigo era um comentario. Na pratica a trava
+// era a flag `--producao` na maquina, e o campo da tela nao valia nada. Agora,
+// rodando com `--producao`, o worker pergunta ao CRM a cada ciclo e recusa se
+// o campo estiver desligado ou se estiver em serie de teste.
+//
+// Se a rota nao responder (rede, CRM fora, token errado), o worker NAO emite
+// em producao: na duvida, producao fica fechada. Producao restrita (tpAmb 2)
+// segue livre, porque nao tem valor fiscal.
+//
+// Retorna { permitido, motivo }.
+async function travaDoCrm(cfg) {
+  if (!MODO_PRODUCAO) return { permitido: true, motivo: 'producao_restrita' }
+  try {
+    const r = await crmPost(cfg, '/backend/v1/fiscal/estado', {})
+    if (!r || r.ok !== true) {
+      return { permitido: false, motivo: 'CRM recusou a consulta de estado' }
+    }
+    if (r.live !== true) {
+      return { permitido: false, motivo: 'fiscal_live_enabled = false no CRM' }
+    }
+    if (r.serie_teste === true) {
+      return { permitido: false, motivo: 'CRM esta em serie de teste (serie 2)' }
+    }
+    return { permitido: true, motivo: 'liberado pelo CRM' }
+  } catch (e) {
+    return {
+      permitido: false,
+      motivo: 'nao consegui consultar o CRM: ' + String(e && e.message ? e.message : e),
+    }
+  }
+}
+
 async function ciclo(cfg) {
+  // 1) A TRAVA VEM PRIMEIRO. Sem producao liberada pelo CRM, o worker nem
+  // retira trabalho da fila — retirar moveria o item para `processando` e
+  // deixaria a nota presa se o processo morresse no meio.
+  const trava = await travaDoCrm(cfg)
+  if (!trava.permitido) {
+    console.log('[FISCAL-TRAVA-CRM] emissao em producao recusada: ' + trava.motivo)
+    return 'travado'
+  }
+
   let trabalho = null
   try {
     const r = await crmPost(cfg, '/backend/v1/fiscal/proximo', {})
