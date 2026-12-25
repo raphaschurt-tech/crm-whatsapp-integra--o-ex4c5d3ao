@@ -13,7 +13,7 @@
  * NAO grava ponteiro. NAO escreve no CRM. NAO altera arquivo nenhum do worker.
  * O unico arquivo que cria e sonda-656-resposta.xml, ao lado do script.
  *
- * USO (Prompt de Comando, dentro de C:\worker-dfe):
+ * USO (dentro da pasta do worker, no Windows ou no Linux):
  *     node sonda-656.js
  */
 

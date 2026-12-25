@@ -294,7 +294,10 @@ async function emitirNfe(cfg, trabalho) {
   } catch (e) {
     return {
       autorizada: false,
-      erro: 'nfewizard-io nao instalado: ' + e.message + ' (rode npm install no C:\\worker-dfe)',
+      erro:
+        'nfewizard-io nao instalado: ' +
+        e.message +
+        ' (rode `npm install` na pasta do worker, seja Windows ou Linux)',
     }
   }
 

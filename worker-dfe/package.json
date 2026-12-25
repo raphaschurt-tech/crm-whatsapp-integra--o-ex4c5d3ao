@@ -1,11 +1,13 @@
 {
   "name": "rpa-worker-dfe",
-  "version": "1.2.0",
-  "description": "Worker externo Node.js para Captura Automática de NF-e via Distribuição DFe da SEFAZ com Certificado Digital A1",
+  "version": "1.3.0",
+  "description": "Worker externo Node.js para Captura Automatica de NF-e via Distribuicao DFe da SEFAZ com Certificado Digital A1, e para emissao fiscal (NFS-e/NF-e) pela fila do CRM",
   "main": "index.js",
   "scripts": {
     "prestart": "node -e \"try { require('./dfeAdapter').buildIcpBrasilCaFile(); } catch(e) { console.warn('[PRESTART-CA]', e.message); }\"",
-    "start": "set NODE_EXTRA_CA_CERTS=%cd%\\icp-brasil-ca.pem && node index.js",
+    "start": "node index.js",
+    "fiscal": "node fiscalModule.js --loop",
+    "fiscal:dry": "node fiscalModule.js --dry",
     "test-mock": "node test-simulation.js",
     "test-oom": "node test-oom-restart.js"
   },
