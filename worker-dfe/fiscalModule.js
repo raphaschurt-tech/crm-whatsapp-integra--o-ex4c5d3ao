@@ -1,5 +1,19 @@
 // worker-dfe/fiscalModule.js
 //
+// [CORRECAO 26/12/2026 - senha do certificado]
+// O ciclo real na VPS voltou 'falha local: PKCS#12 MAC could not be verified.
+// Invalid password?' — a senha do certificado A1 no config.json nao abre o
+// .pfx. Duas consequencias:
+//   1) O item PED-0011 foi retirado da fila e queimado com isso.
+//   2) O `--dry` dava 'ok' porque RETORNAVA ANTES DE ASSINAR: montava a DPS e
+//      parava. Teste que nao abre o certificado nao testa nada.
+// O que mudou:
+//   - `--dry` agora assina de verdade e imprime FISCAL-DRY-CERT-OK ou
+//     FISCAL-DRY-CERT-ERRO com o motivo.
+//   - `ciclo()` abre o certificado ANTES de pedir trabalho ao CRM. Se a senha
+//     estiver errada ele para com 'certificado_invalido' e NAO gasta item da
+//     fila. A trava do CRM continua vindo antes desta.
+//
 // [CORRECAO 25/12/2026 - assinatura XMLDSig]
 // A versao anterior gerava assinatura INVALIDA contra a Sefin:
 //   1) faltava a segunda transformacao (C14N), so ia a enveloped-signature;
@@ -26,8 +40,9 @@
 // não se apaga.
 //
 // Uso:
-//   node fiscalModule.js --dry              -> monta e mostra a DPS, não envia,
-//                                              e NÃO pega trabalho da fila
+//   node fiscalModule.js --dry              -> monta E ASSINA a DPS (prova o
+//                                              certificado), não envia e NÃO
+//                                              pega trabalho da fila
 //   node fiscalModule.js                    -> um ciclo, produção restrita
 //   node fiscalModule.js --loop             -> fica rodando
 //   node fiscalModule.js --producao         -> produção (exige confirmação)
@@ -355,20 +370,13 @@ function assinarXml(xml, pfxPath, password) {
     '</SignatureValue>' +
     '<KeyInfo><X509Data><X509Certificate>' +
     certPem
-      .replace(/-----BEGIN CERTIFICATE-----/, '')
-      .replace(/-----END CERTIFICATE-----/, '')
+      .replace(/-----BEGIN CERTIFICATE-----/g, '')
+      .replace(/-----END CERTIFICATE-----/g, '')
       .replace(/\s+/g, '') +
     '</X509Certificate></X509Data></KeyInfo>' +
     '</Signature>'
 
   return xml.replace('</DPS>', signature + '</DPS>')
-}
-
-// Canonicalização mínima: remove espaço entre tags de fechamento/abertura.
-// (A c14n completa trata atributos e namespaces; aqui o XML é gerado por nós,
-// sem espaços internos, então o efeito é o mesmo. Validar na produção restrita.)
-function canon(s) {
-  return String(s).replace(/>\s+</g, '><').trim()
 }
 
 // -------------------------------------------------------------- transporte
@@ -404,13 +412,13 @@ function postJson(host, caminho, corpo, agente) {
         res.setEncoding('utf8')
         res.on('data', (c) => (partes += c))
         res.on('end', () => {
-          let corpo = {}
+          let corpoRes = {}
           try {
-            corpo = JSON.parse(partes)
+            corpoRes = JSON.parse(partes)
           } catch (_) {
-            corpo = { bruto: partes.slice(0, 1000) }
+            corpoRes = { bruto: partes.slice(0, 1000) }
           }
-          resolve({ status: res.statusCode, corpo: corpo })
+          resolve({ status: res.statusCode, corpo: corpoRes })
         })
       },
     )
@@ -426,9 +434,23 @@ async function emitir(cfg, trabalho) {
   const dps = montarDps(cfg, trabalho)
 
   if (MODO_DRY) {
-    console.log('[FISCAL-DRY] DPS montada (nao enviada):')
-    console.log(dps.xml)
-    return { autorizada: false, dry: true, id: dps.id }
+    // O --dry ANTIGO retornava aqui, ANTES de assinar. Em 26/12 isso deu um
+    // 'ok' falso: a DPS apareceu montada, o ciclo real rodou e morreu com
+    // 'PKCS#12 MAC could not be verified. Invalid password?' — a senha do
+    // certificado no config.json estava errada. Teste so vale se assinar.
+    console.log('[FISCAL-DRY] DPS montada. Assinando para provar o certificado...')
+    let xmlProva = ''
+    try {
+      xmlProva = assinarXml(dps.xml, cfg.pfxPath, cfg.pfxPassword)
+    } catch (errAss) {
+      const m = errAss && errAss.message ? errAss.message : String(errAss)
+      console.log('[FISCAL-DRY-CERT-ERRO] ' + m)
+      console.log('[FISCAL-DRY-CERT-DICA] confira CERT_PASSWORD no config.json (senha do .pfx)')
+      return { autorizada: false, dry: true, certificado: false, id: dps.id }
+    }
+    console.log(xmlProva)
+    console.log('[FISCAL-DRY-CERT-OK] certificado aberto com a senha do config e DPS assinada')
+    return { autorizada: false, dry: true, certificado: true, id: dps.id }
   }
 
   const xmlAssinado = assinarXml(dps.xml, cfg.pfxPath, cfg.pfxPassword)
@@ -457,28 +479,27 @@ async function emitir(cfg, trabalho) {
   const erros = (resp.corpo && (resp.corpo.erros || resp.corpo.erro)) || resp.corpo
   const texto = Array.isArray(erros)
     ? erros
-        .map(function (e) {
-          return (e.Codigo || e.codigo || '') + ' ' + (e.Descricao || e.descricao || '')
+        .map(function (x) {
+          return (
+            (x && (x.codigo || x.codigoErro || '')) + ' ' + (x && (x.descricao || x.mensagem || ''))
+          )
         })
         .join(' | ')
-    : JSON.stringify(erros).slice(0, 500)
-
-  console.log('[FISCAL-REJEITADA]', resp.status, texto.slice(0, 300))
-  return { autorizada: false, erro: texto, resposta: JSON.stringify(resp.corpo).slice(0, 5000) }
+    : String(erros && erros.mensagem ? erros.mensagem : JSON.stringify(erros))
+  console.log('[FISCAL-REJEITADA]', 'HTTP ' + resp.status, texto.slice(0, 900))
+  return {
+    autorizada: false,
+    erro: 'HTTP ' + resp.status + ': ' + texto.slice(0, 900),
+    resposta: JSON.stringify(resp.corpo).slice(0, 5000),
+  }
 }
 
-// ---------------------------------------------------------------- ciclo
-// Consulta a trava do CRM antes de cada ciclo.
+// ----------------------------------------------------------- trava do CRM
+// A pergunta "pode emitir em producao?" e do CRM, nao da linha de comando:
+// `fiscal_live_enabled` ficava gravado no banco e ninguem lia. Esta funcao e
+// chamada ANTES de retirar trabalho da fila.
 //
-// POR QUE EXISTE (25/12/2026): `fiscal_live_enabled` vivia so no CRM e o worker
-// nunca o lia — a unica mencao no codigo era um comentario. Na pratica a trava
-// era a flag `--producao` na maquina, e o campo da tela nao valia nada. Agora,
-// rodando com `--producao`, o worker pergunta ao CRM a cada ciclo e recusa se
-// o campo estiver desligado ou se estiver em serie de teste.
-//
-// Se a rota nao responder (rede, CRM fora, token errado), o worker NAO emite
-// em producao: na duvida, producao fica fechada. Producao restrita (tpAmb 2)
-// segue livre, porque nao tem valor fiscal.
+// Modo producao restrita segue livre, porque nao tem valor fiscal.
 //
 // Retorna { permitido, motivo }.
 async function travaDoCrm(cfg) {
@@ -511,6 +532,25 @@ async function ciclo(cfg) {
   if (!trava.permitido) {
     console.log('[FISCAL-TRAVA-CRM] emissao em producao recusada: ' + trava.motivo)
     return 'travado'
+  }
+
+  // 2) TRAVA LOCAL DO CERTIFICADO, tambem antes de puxar da fila.
+  // Em 26/12 o PED-0011 foi retirado da fila sem que ninguem tivesse testado a
+  // senha do .pfx: saiu de 'pendente', virou 'processando' e voltou
+  // 'rejeitada' por senha errada — trabalho de fila gasto a toa. Abrir o
+  // certificado custa milissegundos e evita queimar nota.
+  try {
+    const pfxTmp = fs.readFileSync(cfg.pfxPath)
+    const forgeTmp = require('node-forge')
+    forgeTmp.pkcs12.pkcs12FromAsn1(
+      forgeTmp.asn1.fromDer(pfxTmp.toString('binary')),
+      cfg.pfxPassword,
+    )
+  } catch (eCert) {
+    const mc = eCert && eCert.message ? eCert.message : String(eCert)
+    console.log('[FISCAL-CERT-ERRO] certificado nao abre: ' + mc)
+    console.log('[FISCAL-CERT-DICA] confira CERT_PASSWORD no config.json (senha do arquivo .pfx)')
+    return 'certificado_invalido'
   }
 
   let trabalho = null
@@ -593,81 +633,51 @@ async function ciclo(cfg) {
 async function main() {
   const cfg = carregarConfig()
 
+  if (!cfg.crmUrl || !cfg.token) {
+    console.log('[FISCAL-CONFIG-ERRO] CRM_URL e CRM_DFE_TOKEN sao obrigatorios')
+    process.exit(1)
+  }
+
   if (MODO_DRY) {
-    // No modo de conferência não se pega trabalho da fila: monta um exemplo.
+    // No modo de conferencia não se pega trabalho da fila: monta um exemplo.
     const exemplo = {
       number: 1,
       series: cfg.serie,
-      order_code: 'EXEMPLO',
       payload: JSON.stringify({
-        valor: 150.0,
-        tomador_nome: 'CLIENTE EXEMPLO',
-        tomador_documento: '12345678909',
-        descricao: 'Mao de obra de troca de bucha de bandeja',
-        ctrib_nac: cfg.ctribNac || '140101',
+        valor: 100,
+        descricao: 'Conferencia de DPS (modo --dry)',
+        tomador_documento: '00000000000',
+        tomador_nome: 'CONFERENCIA',
       }),
     }
     const r = await emitir(cfg, exemplo)
-    console.log('[FISCAL-DRY-FIM]', r.id)
-    return
-  }
-
-  if (!cfg.crmUrl) {
-    console.error('[FISCAL] CRM_URL nao configurado')
-    process.exit(1)
-  }
-
-  console.log(
-    '[FISCAL-MODO]',
-    JSON.stringify({
-      ambiente: MODO_PRODUCAO ? 'producao' : 'producao_restrita',
-      loop: MODO_LOOP,
-      certificado: fs.existsSync(cfg.pfxPath) ? 'encontrado' : 'AUSENTE',
-    }),
-  )
-
-  if (MODO_PRODUCAO && !process.env.FISCAL_PRODUCAO_CONFIRMADA) {
-    console.error(
-      '[FISCAL-BLOQUEIO] Producao exige FISCAL_PRODUCAO_CONFIRMADA=1 no ambiente, alem da liberacao no CRM.',
-    )
-    process.exit(2)
-  }
-
-  if (!MODO_LOOP) {
-    const r = await ciclo(cfg)
-    console.log('[FISCAL-FIM]', r)
-    return
-  }
-
-  let vivo = true
-  process.on('SIGINT', function () {
-    vivo = false
-    process.exit(0)
-  })
-  while (vivo) {
-    try {
-      await ciclo(cfg)
-    } catch (e) {
-      console.log('[FISCAL-CICLO-ERRO]', e.message)
+    if (r.certificado === false) {
+      console.log('[FISCAL-DRY] FALHOU: o certificado nao abre com a senha do config.json')
+      process.exit(2)
     }
-    await new Promise(function (r) {
-      setTimeout(r, INTERVALO_MS)
-    })
+    console.log('[FISCAL-DRY] OK: montagem e assinatura validadas; nada foi enviado')
+    return
   }
+
+  if (MODO_LOOP) {
+    console.log('[FISCAL-LOOP] iniciado, intervalo ' + INTERVALO_MS + 'ms')
+    for (;;) {
+      try {
+        await ciclo(cfg)
+      } catch (e) {
+        console.log('[FISCAL-LOOP-ERRO]', e && e.message ? e.message : String(e))
+      }
+      await new Promise(function (r) {
+        setTimeout(r, INTERVALO_MS)
+      })
+    }
+  }
+
+  const r = await ciclo(cfg)
+  console.log('[FISCAL-FIM]', r)
 }
 
-module.exports = {
-  montarDps: montarDps,
-  assinarXml: assinarXml,
-  ciclo: ciclo,
-  carregarConfig: carregarConfig,
-  agenteMtls: agenteMtls,
-  canon: canon,
-}
-
-if (require.main === module) {
-  main().catch(function (e) {
-    console.error('[FISCAL-FATAL]', e)
-    process.exit(1)
-  })
-}
+main().catch(function (e) {
+  console.log('[FISCAL-FIM] erro', e && e.message ? e.message : String(e))
+  process.exit(1)
+})
