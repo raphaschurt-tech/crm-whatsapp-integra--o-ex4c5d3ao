@@ -5,19 +5,27 @@
 // o CRM dizia "emissao liberada" e quem decidia o ambiente era a flag
 // `--producao` na maquina. A trava existia de um lado so.
 //
-// Esta rota e o lado do CRM: o worker chama ANTES DE CADA CICLO com o token
-// dele e so emite em producao se `live` for true. Quem mexer no campo na tela
-// passa a valer de verdade, sem precisar editar nada na maquina.
+// Esta rota e o lado do CRM: o worker chama ANTES DE CADA CICLO e so emite em
+// producao se `live` for true.
 //
-// AUTENTICACAO: a mesma do resto da fila fiscal — token do worker
-// (`settings.dfe_worker_token`), aceito em header `X-DFe-Token`/`Authorization`
-// ou em `?dfe_token=`. A rota NAO e publica e NAO exige login de usuario.
+// AUTENTICACAO (corrigido em 25/12 apos erro real na VPS):
+// O `fiscalModule.js` do worker chama esta rota com o token NO CORPO da
+// requisicao — `crmPost(cfg, rota, corpo)` faz
+// `body: JSON.stringify({...corpo, token: cfg.token})` e manda so o
+// Content-Type como cabecalho. A primeira versao desta rota lia APENAS o
+// cabecalho e o query string, entao recusava o worker com "token invalido"
+// (HTTP 401) mesmo com o token certo. Agora aceita as TRES formas, na mesma
+// ordem de prioridade das outras rotas da fila fiscal:
+//   1. cabecalho X-DFe-Token / Authorization: Bearer / X-Api-Key
+//   2. corpo JSON: { token: "..." }
+//   3. query string: ?dfe_token=...
 //
 // Resposta e minima de proposito: so o que a decisao precisa. Nao devolve
 // numero, chave, payload nem nada do tomador.
 //
 // JSVM: tudo inline no callback (cada callback roda em pool de VM separado).
 routerAdd('POST', '/backend/v1/fiscal/estado', (e) => {
+  // ---- 1) cabecalho
   let token = ''
   try {
     const h = e.requestInfo().headers || {}
@@ -26,6 +34,19 @@ routerAdd('POST', '/backend/v1/fiscal/estado', (e) => {
   } catch (_) {
     token = ''
   }
+
+  // ---- 2) corpo JSON (e por aqui que o worker manda)
+  let corpo = {}
+  try {
+    corpo = e.requestInfo().body || {}
+  } catch (_) {
+    corpo = {}
+  }
+  if (!token && corpo && corpo.token) {
+    token = String(corpo.token).trim()
+  }
+
+  // ---- 3) query string
   if (!token) {
     try {
       token = String(e.request.url.query().get('dfe_token') || '').trim()
