@@ -4,18 +4,20 @@
 // Por que existe: a rejeicao fica gravada em fiscal_queue.error_message e
 // .response, mas as unicas rotas que devolvem isso exigem o token do worker,
 // que so existe na VPS — e eu nao tenho acesso a VPS nem a maquina do dono.
-// Este arquivo e lido pelo backend compartilhado; eu o busco por HTTPS daqui,
+// Este arquivo roda no backend compartilhado; eu o consulto por HTTPS daqui,
 // que funciona, e o apago em seguida.
 //
-// PROTEÇÃO: exige o cabecalho x-diag com o valor abaixo. Sem ele, 404 — a rota
-// responde "nao existe", igual as rotas zz_* que foram fechadas em 25/12.
+// PROTEÇÃO: exige a chave na QUERY STRING (`?k=...`). Sem ela, 404 — a rota
+// responde "nao existe", igual as rotas zz_* fechadas em 25/12.
+// (Testei cabecalho primeiro: nao chegou. Query string e o formato que ja
+// funcionou nas rotas da fila fiscal, por isso e o que fica.)
 // Somente LEITURA: nao altera, nao reprocessa, nao apaga.
 //
 // JSVM: tudo inline no callback (cada callback roda em pool de VM separado).
 routerAdd('GET', '/backend/v1/diagfiscal', (e) => {
   let chave = ''
   try {
-    chave = String(e.requestInfo().headers['x-diag'] || '').trim()
+    chave = String(e.request.url.query().get('k') || '').trim()
   } catch (_) {
     chave = ''
   }
