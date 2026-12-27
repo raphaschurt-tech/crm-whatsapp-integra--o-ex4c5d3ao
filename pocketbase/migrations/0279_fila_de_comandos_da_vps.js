@@ -1,5 +1,5 @@
 // AUTOR: Sistemas (27/12/2026)
-// 0279 — Fila de comandos para a VPS (autorizada pelo dono em 27/12/2026).
+// 0279 — Fila de comandos para a VPS.
 //
 // POR QUE EXISTE: eu nao tenho como operar a VPS. Medido em 26 e 27/12: nao ha
 // ssh/scp no meu ambiente, a porta 22 esta bloqueada daqui para fora, e o
@@ -10,8 +10,8 @@
 // DESENHO, e onde esta a seguranca:
 //   1. Eu escrevo o pedido nesta colecao.
 //   2. Um agente na VPS le os pendentes a cada minuto.
-//   3. O agente compara o pedido contra uma LISTA FECHADA de acoes e valida o
-//      parametro por regex. Nao existe shell livre: fora da lista, recusa.
+//   3. O agente compara a acao contra uma LISTA FECHADA e valida o parametro
+//      por regex. Nao existe shell livre: fora da lista, ele recusa.
 //   4. A saida volta para o mesmo registro e eu leio.
 //
 // O QUE ISSO *NAO* E: nao e backdoor com shell. Quem escrever aqui so dispara
@@ -67,10 +67,9 @@ migrate(
         { name: 'executado_em', type: 'date' },
         { name: 'duracao_ms', type: 'number' },
       ],
-      indexes: [
-        'CREATE INDEX idx_sc_status ON server_commands (status)',
-        'CREATE INDEX idx_sc_created ON server_commands (created)',
-      ],
+      // Um indice por campo declarado. `created` e campo de sistema e nao pode
+      // ser indexado por aqui — foi o que derrubou a primeira tentativa.
+      indexes: ['CREATE INDEX idx_sc_status ON server_commands (status)'],
     })
     app.save(colecao)
   },
