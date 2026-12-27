@@ -77,7 +77,7 @@ const INTERVALO_MS = Number(process.env.FISCAL_INTERVAL_MS || 60000)
 // a mensagem NOVA, mas o ciclo real continuou falhando com "Unsupported PKCS12
 // PFX data" — que so existe no codigo ANTIGO. Olhando a tela nao dava para
 // saber qual versao estava rodando. Agora a primeira linha responde.
-const VERSAO_WORKER = '0.0.1000-sem-ibscbs'
+const VERSAO_WORKER = '0.0.1001-grupo-trib'
 console.log('[FISCAL-VERSAO] ' + VERSAO_WORKER)
 
 const HOSTS = {
@@ -141,6 +141,18 @@ function carregarConfig() {
     // cAtvSN, opSimpNac=4) — deixa o grupo inconsistente para opSimpNac=3.
     // Em 01/01/2027, ligar com FISCAL_IBSCBS=1.
     ibscbs: String(get('FISCAL_IBSCBS', '0')) === '1',
+    // TRIBUTACAO DO ISSQN (grupo <trib>) — faltava por completo e derrubava a
+    // DPS com HTTP 500 / E999. A validacao contra o XSD oficial de 24/11/2026
+    // acusou: "Missing child element(s). Expected is one of (vDescCondIncond,
+    // vAjusteBC, trib)". O XML mandava <valores> so com vServPrest.
+    // tribISSQN = 1 -> operacao tributavel (a RPA recolhe ISSQN no Simples).
+    tribISSQN: String(get('FISCAL_TRIB_ISSQN', '1')),
+    // tpRetISSQN = 1 -> nao retido (o tomador nao retem; o Simples recolhe).
+    tpRetISSQN: String(get('FISCAL_TP_RET_ISSQN', '1')),
+    // pTotTribSN: aliquota do Simples para o valor aproximado dos tributos.
+    // Vazio -> manda indTotTrib=0 ("nao informar estimativa", Decreto
+    // 8.264/2014), que o schema aceita como alternativa.
+    pTotTribSN: String(get('FISCAL_PTOT_TRIB_SN', '')).trim(),
   }
 }
 
@@ -318,6 +330,22 @@ function montarDps(cfg, trabalho) {
     '<vServPrest><vServ>' +
     valor +
     '</vServ></vServPrest>' +
+    // ---- GRUPO trib (OBRIGATORIO no leiaute; faltava e derrubava com E999) ----
+    '<trib>' +
+    '<tribMun>' +
+    '<tribISSQN>' +
+    esc(cfg.tribISSQN) +
+    '</tribISSQN>' +
+    '<tpRetISSQN>' +
+    esc(cfg.tpRetISSQN) +
+    '</tpRetISSQN>' +
+    '</tribMun>' +
+    '<totTrib>' +
+    (cfg.pTotTribSN
+      ? '<pTotTribSN>' + esc(cfg.pTotTribSN) + '</pTotTribSN>'
+      : '<indTotTrib>0</indTotTrib>') +
+    '</totTrib>' +
+    '</trib>' +
     '</valores>' +
     // ---- GRUPO IBS/CBS (Reforma Tributaria) ----
     // NT 009 v1.02: o grupo IBSCBS vem DEPOIS de valores, no fim do infDPS.
