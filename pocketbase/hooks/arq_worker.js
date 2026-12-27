@@ -89,6 +89,15 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
       return e.json(200, { ok: true, diag: insp })
     }
     if (!melhor) return e.json(200, { ok: true, vazio: true })
+    // A VERSAO vem da PROPRIA MARCA dentro do arquivo, nao de um campo extra.
+    // Motivo medido em 27/12: o campo `meta` (migration 0281) nao aceita
+    // gravacao aqui — `set('meta', ...)` volta vazio, igual ao que aconteceu
+    // com 'error_message'. Depender de campo novo que nao grava me custou uma
+    // regressao do worker (instalou a v1001). Ler a marca do proprio conteudo
+    // nao depende de nada: se o arquivo tem VERSAO_WORKER, eu sei a versao.
+    const conteudoMelhor = String(melhor.getString('saida') || '')
+    const mVersao = conteudoMelhor.match(/VERSAO_WORKER\s*=\s*'([^']+)'/)
+    const versaoArquivo = mVersao ? mVersao[1] : ''
     let meta = {}
     try {
       meta = JSON.parse(melhor.getString('meta') || '{}')
@@ -99,9 +108,9 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
       ok: true,
       id: melhor.id,
       nome: melhor.getString('parametro'),
-      versao: String(meta.versao || ''),
+      versao: versaoArquivo || String(meta.versao || ''),
       sha256: String(meta.sha256 || ''),
-      bytes: melhor.getString('saida').length,
+      bytes: conteudoMelhor.length,
     })
   }
 
@@ -135,18 +144,14 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
     const out = []
     for (let i = 0; i < ms.length; i++) {
       const r = ms[i]
-      let meta = {}
-      try {
-        meta = JSON.parse(r.getString('meta') || '{}')
-      } catch (_) {
-        meta = {}
-      }
+      const cont = String(r.getString('saida') || '')
+      const mv = cont.match(/VERSAO_WORKER\s*=\s*'([^']+)'/)
       out.push({
         id: r.id,
         nome: r.getString('parametro'),
-        versao: String(meta.versao || ''),
-        bytes: r.getString('saida').length,
-        atualizado: r.getString('updated'),
+        seq: parseInt(String(r.getString('versao_seq') || '0'), 10) || 0,
+        versao: mv ? mv[1] : '',
+        bytes: cont.length,
       })
     }
     return e.json(200, { ok: true, total: out.length, arquivos: out })
