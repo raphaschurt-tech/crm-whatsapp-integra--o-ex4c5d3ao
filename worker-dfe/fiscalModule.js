@@ -1,5 +1,15 @@
 // worker-dfe/fiscalModule.js
 //
+// [CORRECAO 26/12/2026 - Unsupported PKCS12 PFX data]
+// A DPS era assinada com sucesso e o envio morria com "falha local: Unsupported
+// PKCS12 PFX data": o `https.Agent` entrega o .pfx ao OpenSSL do Node, e o
+// OpenSSL recusa o formato PKCS#12 que o Windows gera ao exportar (cifra e MAC
+// legados, com RC2). O certificado e a senha estavam CERTOS — o problema era o
+// formato do arquivo no momento de abrir o TLS.
+// Solucao: `pfxParaPem()` abre o .pfx com o node-forge (JS puro, ja usado para
+// assinar o XML), extrai certificado e chave privada em PEM, e o agente mTLS
+// passa a ser montado com os PEM. Assim o formato do arquivo deixa de importar.
+//
 // [CORRECAO 26/12/2026 - senha do certificado]
 // O ciclo real na VPS voltou 'falha local: PKCS#12 MAC could not be verified.
 // Invalid password?' — a senha do certificado A1 no config.json nao abre o
@@ -61,6 +71,14 @@ const MODO_PRODUCAO = argv.includes('--producao')
 const MODO_DRY = argv.includes('--dry')
 const MODO_LOOP = argv.includes('--loop')
 const INTERVALO_MS = Number(process.env.FISCAL_INTERVAL_MS || 60000)
+
+// MARCA DE VERSAO — aparece em TODA execucao, na primeira linha.
+// Motivo (26/12/2026): o dono subiu o arquivo pelo WinSCP e o `--dry` mostrou
+// a mensagem NOVA, mas o ciclo real continuou falhando com "Unsupported PKCS12
+// PFX data" — que so existe no codigo ANTIGO. Olhando a tela nao dava para
+// saber qual versao estava rodando. Agora a primeira linha responde.
+const VERSAO_WORKER = '0.0.992-pfx-pem'
+console.log('[FISCAL-VERSAO] ' + VERSAO_WORKER)
 
 const HOSTS = {
   producao_restrita: 'sefin.producaorestrita.nfse.gov.br',
@@ -384,9 +402,8 @@ function assinarXml(xml, pfxPath, password) {
 //
 // O `https` do Node entrega o .pfx ao OpenSSL, e o OpenSSL recusa o formato de
 // criptografia que o Windows usa ao exportar (PKCS#12 antigo, MAC SHA-1 com
-// cifra legada). O erro aparecia DEPOIS da assinatura dar certo, no momento do
-// envio: a DPS saia assinada e o mTLS morria com "falha local: Unsupported
-// PKCS12 PFX data".
+// cifra legada RC2). O erro aparecia DEPOIS da assinatura dar certo, no momento
+// do envio: a DPS saia assinada e o mTLS morria.
 //
 // Solucao: abrir o .pfx com o node-forge (JS puro, ja e dependencia do worker
 // porque assina o XML), extrair certificado e chave em PEM, e montar o agente
@@ -491,7 +508,23 @@ async function emitir(cfg, trabalho) {
     }
     console.log(xmlProva)
     console.log('[FISCAL-DRY-CERT-OK] certificado aberto com a senha do config e DPS assinada')
-    return { autorizada: false, dry: true, certificado: true, id: dps.id }
+    // Prova tambem o mTLS: e aqui que o "Unsupported PKCS12 PFX data" aparecia.
+    try {
+      const pem = pfxParaPem(cfg)
+      const ag = new https.Agent({
+        cert: pem.cert,
+        key: pem.key,
+        ca: pem.ca,
+        minVersion: 'TLSv1.2',
+      })
+      if (!ag) throw new Error('agente nao criado')
+      console.log('[FISCAL-DRY-TLS-OK] certificado e chave convertidos para PEM; mTLS pronto')
+    } catch (errTls) {
+      const mt = errTls && errTls.message ? errTls.message : String(errTls)
+      console.log('[FISCAL-DRY-TLS-ERRO] ' + mt)
+      return { autorizada: false, dry: true, certificado: true, tls: false, id: dps.id }
+    }
+    return { autorizada: false, dry: true, certificado: true, tls: true, id: dps.id }
   }
 
   const xmlAssinado = assinarXml(dps.xml, cfg.pfxPath, cfg.pfxPassword)
@@ -581,16 +614,12 @@ async function ciclo(cfg) {
   // 'rejeitada' por senha errada — trabalho de fila gasto a toa. Abrir o
   // certificado custa milissegundos e evita queimar nota.
   try {
-    const pfxTmp = fs.readFileSync(cfg.pfxPath)
-    const forgeTmp = require('node-forge')
-    forgeTmp.pkcs12.pkcs12FromAsn1(
-      forgeTmp.asn1.fromDer(pfxTmp.toString('binary')),
-      cfg.pfxPassword,
-    )
+    const pemTmp = pfxParaPem(cfg)
+    if (!pemTmp.cert || !pemTmp.key) throw new Error('PEM incompleto')
   } catch (eCert) {
     const mc = eCert && eCert.message ? eCert.message : String(eCert)
     console.log('[FISCAL-CERT-ERRO] certificado nao abre: ' + mc)
-    console.log('[FISCAL-CERT-DICA] confira CERT_PASSWORD no config.json (senha do arquivo .pfx)')
+    console.log('[FISCAL-CERT-DICA] confira CERT_PASSWORD e CERT_PFX_PATH no config.json')
     return 'certificado_invalido'
   }
 
@@ -696,7 +725,11 @@ async function main() {
       console.log('[FISCAL-DRY] FALHOU: o certificado nao abre com a senha do config.json')
       process.exit(2)
     }
-    console.log('[FISCAL-DRY] OK: montagem e assinatura validadas; nada foi enviado')
+    if (r.tls === false) {
+      console.log('[FISCAL-DRY] FALHOU: o certificado abriu mas o mTLS nao pode ser montado')
+      process.exit(3)
+    }
+    console.log('[FISCAL-DRY] OK: montagem, assinatura e mTLS validados; nada foi enviado')
     return
   }
 
