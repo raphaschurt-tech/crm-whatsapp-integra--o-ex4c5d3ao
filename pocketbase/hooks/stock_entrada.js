@@ -519,14 +519,19 @@ routerAdd(
           c: propria,
         })
         if (ordens && ordens.length > 0) {
-          // A CHAVE NAO E SO DIGITO. A chave de acesso da NF-e tem 44
-          // caracteres ALFANUMERICOS (aqui: ...000026ZAM2). Usar /\D/g
-          // descartava as letras e a comparacao de 44 nunca fechava — o
-          // teste no dev mostrou "os-sem-nota" para uma OS que TEM chave.
-          const chave = String(ordens[0].getString('fiscal_key') || '')
+          // A CHAVE NAO E SO DIGITO, E O TAMANHO NAO E SEMPRE 44.
+          // Medido no dev em 27/12: fiscal_key = "NFS" + 44 chars = 50
+          // caracteres (35503...26ZAM2 precedida de "NFS"). A NFS-e grava o
+          // idDps com prefixo; a NF-e grava 44 limpos. Exigir exatamente 44
+          // fazia a OS com nota parecer "sem nota", e a trava de duplicidade
+          // continuava cega. Aceito as duas formas e guardo os 44 finais, que
+          // sao a chave canonica nas duas.
+          const bruta = String(ordens[0].getString('fiscal_key') || '')
             .replace(/[^0-9A-Za-z]/g, '')
             .toUpperCase()
-          if (chave.length === 44) return { ref: chave, origem: 'os+nota' }
+          if (bruta.length >= 44) {
+            return { ref: bruta.slice(-44), origem: 'os+nota' }
+          }
         }
       } catch (_) {}
 

@@ -102,8 +102,8 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
       const chave = String(ordem.getString('fiscal_key') || '')
         .replace(/[^0-9A-Za-z]/g, '')
         .toUpperCase()
-      if (chave.length === 44) {
-        canonica = chave
+      if (chave.length >= 44) {
+        canonica = chave.slice(-44)
         origem = 'os+nota'
       }
     }
