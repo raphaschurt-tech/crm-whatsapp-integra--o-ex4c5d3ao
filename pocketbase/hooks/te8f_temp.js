@@ -42,6 +42,22 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, itens: out })
   }
 
+  if (op === 'resp') {
+    let rec = null
+    try {
+      rec = $app.findRecordById('fiscal_queue', 'l58ug0dcblzgetr')
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'nao achei' })
+    }
+    return e.json(200, {
+      ok: true,
+      status: rec.getString('status'),
+      erro: rec.getString('error_message'),
+      resposta: rec.getString('response'),
+      payload: rec.getString('payload').slice(0, 6000),
+    })
+  }
+
   if (op === 'reset') {
     const id = String(q.get('id') || '')
     if (!id) return e.json(400, { ok: false, error: 'id obrigatorio' })
