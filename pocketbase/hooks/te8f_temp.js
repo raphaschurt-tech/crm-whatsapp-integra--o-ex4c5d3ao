@@ -76,6 +76,55 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
   }
 
+  if (op === 'fiscalgap') {
+    // MEDE o que falta de dado fiscal nos produtos (autorizado 27/12/2026).
+    // Nao inventa nada: so conta e mostra amostra.
+    let prods = []
+    try {
+      prods = $app.findRecordsByFilter('products', 'is_active = true', '', 7000, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    let semNcm = 0
+    let ncmRuim = 0
+    let semTax = 0
+    let semPreco = 0
+    let completos = 0
+    const amostraSemNcm = []
+    const amostraSemTax = []
+    for (let i = 0; i < prods.length; i++) {
+      const p = prods[i]
+      const ncm = String(p.getString('ncm') || '').replace(/\D/g, '')
+      const tax = String(p.getString('tax_code') || '').trim()
+      const preco = Number(p.get('price') || 0)
+      if (!ncm) {
+        semNcm++
+        if (amostraSemNcm.length < 8)
+          amostraSemNcm.push({ sku: p.getString('sku'), nome: p.getString('name') })
+      } else if (ncm.length !== 8) {
+        ncmRuim++
+      }
+      if (!tax) {
+        semTax++
+        if (amostraSemTax.length < 8)
+          amostraSemTax.push({ sku: p.getString('sku'), nome: p.getString('name') })
+      }
+      if (preco <= 0) semPreco++
+      if (ncm.length === 8 && tax && preco > 0) completos++
+    }
+    return e.json(200, {
+      ok: true,
+      total_ativos: prods.length,
+      sem_ncm: semNcm,
+      ncm_com_tamanho_errado: ncmRuim,
+      sem_tax_code: semTax,
+      sem_preco: semPreco,
+      prontos_para_nfe: completos,
+      amostra_sem_ncm: amostraSemNcm,
+      amostra_sem_tax: amostraSemTax,
+    })
+  }
+
   if (op === 'refcanonica') {
     // TESTE NO DEV da correcao de duplicidade de estoque (27/12/2026).
     // Mostra qual referencia seria gravada em stock_movements para uma OS,
