@@ -42,6 +42,36 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, itens: out })
   }
 
+  if (op === 'setaliquota') {
+    const valor = String(q.get('valor') || '').trim()
+    const comp = String(q.get('competencia') || '').trim()
+    if (!/^(0|0\.[0-9]{2}|[1-9][0-9]?(\.[0-9]{2})?)$/.test(valor)) {
+      return e.json(400, {
+        ok: false,
+        error: 'valor fora do formato do schema (TSDec2V2): use 8.46, 10.50, 0.00',
+      })
+    }
+    let st = null
+    try {
+      st = $app.findFirstRecordByFilter('settings', "id != ''")
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+    try {
+      st.set('fiscal_p_tot_trib_sn', valor)
+      st.set('fiscal_p_tot_trib_sn_competencia', comp)
+      $app.save(st)
+    } catch (err) {
+      return e.json(500, { ok: false, error: 'falhou ao gravar: ' + String(err) })
+    }
+    return e.json(200, {
+      ok: true,
+      p_tot_trib_sn: String(st.getString('fiscal_p_tot_trib_sn') || '').trim(),
+      competencia: String(st.getString('fiscal_p_tot_trib_sn_competencia') || '').trim(),
+    })
+  }
+
   if (op === 'aliquota') {
     let st = null
     try {
