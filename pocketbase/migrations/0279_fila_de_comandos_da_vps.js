@@ -1,3 +1,4 @@
+// AUTOR: Sistemas (27/12/2026)
 // 0279 — Fila de comandos para a VPS (autorizada pelo dono em 27/12/2026).
 //
 // POR QUE EXISTE: eu nao tenho como operar a VPS. Medido em 26 e 27/12: nao ha
