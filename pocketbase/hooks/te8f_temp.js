@@ -126,6 +126,12 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
       ok: true,
       os: codigo,
       fiscal_key: String(ordem.getString('fiscal_key') || ''),
+      fiscal_key_len: String(ordem.getString('fiscal_key') || '').length,
+      fiscal_key_limpa: String(ordem.getString('fiscal_key') || '')
+        .replace(/[^0-9A-Za-z]/g, '')
+        .toUpperCase(),
+      fiscal_key_limpa_len: String(ordem.getString('fiscal_key') || '').replace(/[^0-9A-Za-z]/g, '')
+        .length,
       referencia_gravada: canonica,
       origem: origem,
       movimentos_com_referencia_propria: movPropria,
