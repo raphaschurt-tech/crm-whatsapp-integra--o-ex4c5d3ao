@@ -162,13 +162,36 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
       rec.set('solicitante', 'sistemas-file')
     }
     rec.set('saida', conteudo)
-    rec.set('error_message', JSON.stringify({ sha256: sha, versao: versao }))
+    rec.set('meta', JSON.stringify({ sha256: sha, versao: versao }))
+    // sequencial de publicacao (migration 0282): maior existente + 1
+    let maior = 0
+    try {
+      const todos = $app.findRecordsByFilter(
+        'server_commands',
+        "solicitante = 'sistemas-file'",
+        '',
+        200,
+        0,
+      )
+      for (let i = 0; i < todos.length; i++) {
+        const v = Number(todos[i].get('versao_seq') || 0)
+        if (v > maior) maior = v
+      }
+    } catch (_) {}
+    rec.set('versao_seq', maior + 1)
     try {
       $app.save(rec)
     } catch (err) {
       return e.json(500, { ok: false, error: String(err) })
     }
-    return e.json(200, { ok: true, id: rec.id, nome: nome, versao: versao, bytes: conteudo.length })
+    return e.json(200, {
+      ok: true,
+      id: rec.id,
+      nome: nome,
+      versao: versao,
+      seq: maior + 1,
+      bytes: conteudo.length,
+    })
   }
 
   if (op === 'setaliquota') {
