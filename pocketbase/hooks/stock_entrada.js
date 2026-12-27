@@ -488,8 +488,56 @@ routerAdd(
       return e.json(400, { ok: false, error: 'Nao ha itens para dar entrada.' })
     }
 
-    const movCol = $app.findCollectionByNameOrId('stock_movements')
-    const ref = String(sessao.getString('reference') || sessao.getString('code') || '')
+    // ── REFERENCIA CANONICA (corrigido 27/12/2026, autorizado pelo dono) ──
+    // PROBLEMA REAL MEDIDO: a mesma mercadoria entrava duas vezes porque os
+    // dois caminhos gravavam referencias que nunca se encontram:
+    //   - entrada pela FOTO DA OS grava em `reference` o numero da OS (PED-0011)
+    //   - entrada pela NOTA grava a CHAVE DE ACESSO (44 digitos)
+    // A trava compara `stock_movements.reference` com essa string unica, entao
+    // OS e nota passavam as duas pela trava sem se enxergar -> mercadoria
+    // duplicada no estoque.
+    //
+    // SOLUCAO: gravar TAMBEM uma referencia canonica que identifica a
+    // mercadoria de forma independente do caminho. Quando a OS tem nota
+    // vinculada (fiscal_key), a canonica e a chave da nota — assim foto da OS e
+    // nota caem na MESMA string. Sem nota vinculada, a canonica e a propria
+    // referencia.
+    //
+    // Como o campo `reference` de stock_movements e texto livre, grava-se nele
+    // a canonica e a referencia de origem vai para a descricao/campo de nota,
+    // preservando o rastro.
+    function refCanonica(sess) {
+      const propria = String(sess.getString('reference') || sess.getString('code') || '')
+      // 1) a sessao pode ja trazer a chave da nota na propria referencia
+      const soDig = propria.replace(/\D/g, '')
+      if (soDig.length === 44) return { ref: soDig, origem: 'nota' }
+
+      // 2) a OS vinculada pode ter chave fiscal — tenta achar a OS pela
+      //    referencia e usar a chave dela
+      try {
+        const ordens = $app.findRecordsByFilter('orders', 'code = {:c}', '-created', 1, 0, {
+          c: propria,
+        })
+        if (ordens && ordens.length > 0) {
+          const chave = String(ordens[0].getString('fiscal_key') || '').replace(/\D/g, '')
+          if (chave.length === 44) return { ref: chave, origem: 'os+nota' }
+        }
+      } catch (_) {}
+
+      // 3) sem nota vinculada: a canonica e a propria referencia
+      return { ref: propria, origem: 'os-sem-nota' }
+    }
+    const canon = refCanonica(sessao)
+    const ref = canon.ref
+    console.log(
+      '[ENTRADA-REF]',
+      JSON.stringify({
+        sessao: sessionId,
+        referencia_sessao: String(sessao.getString('reference') || ''),
+        canonica: ref,
+        origem: canon.origem,
+      }),
+    )
     let totalQtd = 0
     const relatorio = []
     let erros = 0
