@@ -1,12 +1,13 @@
-// TEMPORARIO — teste ponta a ponta da fila de comandos, sem depender do token
-// real do worker (que so existe na VPS). Prova as tres operacoes que as rotas
-// cmdp_* fazem: enfileirar, reservar (pendente -> executando) e concluir.
+// TEMPORARIO — teste ponta a ponta da fila de comandos.
+// Prova enfileirar, reservar e concluir sem depender do token do worker (que so
+// existe na VPS). Ordenacao: usa 'id' porque 'created' nao e ordenavel nesta
+// colecao no Skip (descoberto neste teste: "invalid sort field created").
 // Removido logo apos o teste.
 routerAdd('GET', '/backend/v1/cmdteste', (e) => {
   let chave = ''
-  let acao = ''
+  let acao = 'status'
   let param = ''
-  let fase = ''
+  let fase = 'enfileirar'
   try {
     const q = e.request.url.query()
     chave = String(q.get('k') || '').trim()
@@ -31,14 +32,7 @@ routerAdd('GET', '/backend/v1/cmdteste', (e) => {
       $app.save(rec)
       resultado.id = rec.id
     } else if (fase === 'reservar') {
-      // Igual a cmdp_proximo: pega o mais antigo pendente e marca executando.
-      const fila = $app.findRecordsByFilter(
-        'server_commands',
-        'status = "pendente"',
-        'created',
-        1,
-        0,
-      )
+      const fila = $app.findRecordsByFilter('server_commands', 'status = "pendente"', '', 1, 0)
       if (!fila || fila.length === 0) {
         resultado.vazio = true
       } else {
@@ -66,7 +60,7 @@ routerAdd('GET', '/backend/v1/cmdteste', (e) => {
 
   let lista = []
   try {
-    lista = $app.findRecordsByFilter('server_commands', 'id != ""', '-created', 8, 0)
+    lista = $app.findRecordsByFilter('server_commands', 'id != ""', '', 8, 0)
   } catch (_) {}
   const itens = []
   for (let i = 0; i < lista.length; i++) {

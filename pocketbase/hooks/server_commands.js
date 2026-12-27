@@ -63,7 +63,7 @@ routerAdd('POST', '/backend/v1/cmdp_proximo', (e) => {
   // Marca como executando ANTES de devolver: dois pedidos nunca pegam o mesmo.
   let fila = []
   try {
-    fila = $app.findRecordsByFilter('server_commands', 'status = "pendente"', 'created', 1, 0)
+    fila = $app.findRecordsByFilter('server_commands', 'status = "pendente"', '', 1, 0)
   } catch (err) {
     return e.json(500, { ok: false, error: String(err) })
   }
