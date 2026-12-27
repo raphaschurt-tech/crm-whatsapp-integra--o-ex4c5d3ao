@@ -15,6 +15,60 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
   const q = e.request.url.query()
   const op = String(q.get('op') || '')
 
+  if (op === 'fila') {
+    let ms = []
+    try {
+      ms = $app.findRecordsByFilter('fiscal_queue', "order_code = 'PED-0011'", '', 20, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const out = []
+    for (let i = 0; i < ms.length; i++) {
+      const r = ms[i]
+      out.push({
+        id: r.id,
+        doc: r.getString('document_type'),
+        serie: r.getString('series'),
+        numero: r.get('number'),
+        status: r.getString('status'),
+        tentativas: r.get('attempts'),
+        chave: r.getString('access_key'),
+        protocolo: r.getString('protocol'),
+        erro: r.getString('error_message'),
+        enviado_em: r.getString('sent_at'),
+        criado: r.getString('created'),
+      })
+    }
+    return e.json(200, { ok: true, total: out.length, itens: out })
+  }
+
+  if (op === 'reset') {
+    const id = String(q.get('id') || '')
+    if (!id) return e.json(400, { ok: false, error: 'id obrigatorio' })
+    let rec = null
+    try {
+      rec = $app.findRecordById('fiscal_queue', id)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'nao achei' })
+    }
+    const antes = rec.getString('status')
+    if (String(rec.getString('access_key') || '').length > 0) {
+      return e.json(409, { ok: false, error: 'JA TEM CHAVE DE ACESSO — nao reenfileirar' })
+    }
+    rec.set('status', 'pendente')
+    rec.set('attempts', 0)
+    rec.set('error_message', '')
+    rec.set('response', '')
+    rec.set('sent_at', '')
+    rec.set('finished_at', '')
+    try {
+      $app.save(rec)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    return e.json(200, { ok: true, id: id, antes: antes, agora: 'pendente' })
+  }
+
   if (op === 'enq') {
     const acao = String(q.get('acao') || '')
     const permitidas = [
