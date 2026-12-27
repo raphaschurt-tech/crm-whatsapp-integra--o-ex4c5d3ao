@@ -42,6 +42,49 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, itens: out })
   }
 
+  if (op === 'criarnota') {
+    // Cria uma NFS-e de teste na fila, para provar o caminho depois do
+    // PED-0011 autorizado. Competencia e valor vem por query.
+    const comp = String(q.get('competencia') || '')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(comp)) {
+      return e.json(400, { ok: false, error: 'competencia AAAA-MM-DD obrigatoria' })
+    }
+    const valor = Number(q.get('valor') || '0')
+    const numero = Number(q.get('numero') || '0')
+    if (!numero) return e.json(400, { ok: false, error: 'numero obrigatorio' })
+
+    const payload = {
+      numero: numero,
+      serie: '2',
+      competencia: comp,
+      valor: valor,
+      tomador_nome: '1000HP MOTORSPORT',
+      tomador_documento: '44361538000105',
+      descricao: 'Troca de amortecedor',
+      ctrib_nac: '140101',
+      nbs: '120013900',
+      cst: '000',
+      cclass_trib: '000001',
+      cind_op: '050101',
+      order_code: 'TESTE-ALIQ-' + numero,
+    }
+    const col = $app.findCollectionByNameOrId('fiscal_queue')
+    const rec = new Record(col)
+    rec.set('order_code', 'TESTE-ALIQ-' + numero)
+    rec.set('document_type', 'nfse')
+    rec.set('series', '2')
+    rec.set('number', numero)
+    rec.set('status', 'pendente')
+    rec.set('payload', JSON.stringify(payload))
+    rec.set('attempts', 0)
+    try {
+      $app.save(rec)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    return e.json(200, { ok: true, id: rec.id, numero: numero, competencia: comp })
+  }
+
   if (op === 'pubarq') {
     // Publica um arquivo no canal do agente (arq_worker) sem eu precisar
     // manipular o token do worker na mao. Le o token de settings aqui dentro
