@@ -1,39 +1,12 @@
-// TEMPORARIO — leitura do erro do ciclo com a versao 0.0.992. Removido depois.
-// Somente leitura. Sem a chave, 404.
+// STUB — rota `lererro4` desativada em 26/12/2026, logo apos o uso.
+//
+// Leu o erro do ciclo com a 0.0.992: "falha local: unable to get local issuer
+// certificate". Causa: o Node nao tem a cadeia da Sefin (faltava o GlobalSign
+// Root R46 e o intermediario AC SERPRO AR46), e o sefaz-ssl-ca.pem do worker
+// trazia 10 certificados de 2021/2023, tres vencidos, nenhum deles util.
+// Corrigido na 0.0.998 com a cadeia embutida no codigo.
+//
+// Apagar o arquivo NAO remove a rota. Por isso o stub 404.
 routerAdd('GET', '/backend/v1/lererro4', (e) => {
-  let chave = ''
-  try {
-    chave = String(e.request.url.query().get('k') || '').trim()
-  } catch (_) {
-    chave = ''
-  }
-  if (chave !== 'TKoBMCYGjI7t49gtQkVgVU3boAODKSpnKduSshKo') {
-    return e.json(404, { ok: false, error: 'not found' })
-  }
-
-  let fila = []
-  try {
-    fila = $app.findRecordsByFilter('fiscal_queue', 'id != ""', '-updated', 3, 0)
-  } catch (err) {
-    return e.json(500, { ok: false, error: String(err) })
-  }
-
-  const itens = []
-  for (let i = 0; i < fila.length; i++) {
-    const r = fila[i]
-    itens.push({
-      id: r.id,
-      tipo: r.getString('document_type'),
-      serie: r.getString('series'),
-      numero: Number(r.get('number') || 0),
-      os: r.getString('order_code'),
-      status: r.getString('status'),
-      tentativas: Number(r.get('attempts') || 0),
-      erro: String(r.getString('error_message') || ''),
-      resposta: String(r.getString('response') || '').slice(0, 3000),
-      enviado: r.getString('sent_at') || '',
-      concluido: r.getString('finished_at') || '',
-    })
-  }
-  return e.json(200, { ok: true, itens: itens })
+  return e.json(404, { ok: false, error: 'not found' })
 })
