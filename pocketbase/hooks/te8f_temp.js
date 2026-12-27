@@ -68,19 +68,10 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
       out.push({
         id: r.id,
         nome: r.getString('parametro'),
+        seq: Number(r.get('versao_seq') || 0),
         versao: String(meta.versao || ''),
-        marca: marca,
-        bytes: r.getString('saida').length,
-        _rawCreated: JSON.stringify(r.get('created')),
-        _rawUpdated: JSON.stringify(r.get('updated')),
-        _rawMeta: String(r.getString('error_message') || '').slice(0, 120),
-        _status: r.getString('status'),
-        _fields: Object.keys(r).join(','),
+        _metaRaw: String(r.getString('meta') || '').slice(0, 100),
       })
-      if (marca > melhorData) {
-        melhorData = marca
-        melhor = out[out.length - 1]
-      }
     }
     return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
   }
