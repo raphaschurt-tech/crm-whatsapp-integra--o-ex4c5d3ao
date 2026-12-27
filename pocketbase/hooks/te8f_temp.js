@@ -76,6 +76,76 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
   }
 
+  if (op === 'statusnotas') {
+    // Diagnostico das notas de entrada: quantas tem XML com itens legiveis.
+    // O objetivo e saber onde esta o NCM que vai preencher os 5.652 produtos.
+    let notas = []
+    try {
+      notas = $app.findRecordsByFilter('nfe_processed', "id != ''", '', 200, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const porStatus = {}
+    let comItens = 0
+    let semItens = 0
+    let totalItens = 0
+    const amostraCom = []
+    for (let i = 0; i < notas.length; i++) {
+      const n = notas[i]
+      const st = n.getString('status') || '(vazio)'
+      porStatus[st] = (porStatus[st] || 0) + 1
+      let itens = null
+      try {
+        itens = n.get('raw_items')
+      } catch (_) {}
+      if (typeof itens === 'string') {
+        try {
+          itens = JSON.parse(itens)
+        } catch (_) {
+          itens = null
+        }
+      }
+      if (itens && typeof itens.length === 'number' && itens.length > 0) {
+        // confere se e array de objetos e nao de bytes
+        let primeiro = itens[0]
+        if (typeof primeiro === 'number' && itens.length > 2) {
+          try {
+            let txt = ''
+            for (let k = 0; k < itens.length; k++) txt += String.fromCharCode(itens[k])
+            itens = JSON.parse(txt)
+            primeiro = itens[0]
+          } catch (_) {}
+        }
+        if (primeiro && typeof primeiro === 'object') {
+          comItens++
+          totalItens += itens.length
+          if (amostraCom.length < 5) {
+            amostraCom.push({
+              status: st,
+              chave: String(n.getString('access_key') || '').slice(-12),
+              itens: itens.length,
+              fornecedor: n.getString('supplier_name') || '',
+              campos_item: Object.keys(primeiro).slice(0, 12),
+            })
+          }
+        } else {
+          semItens++
+        }
+      } else {
+        semItens++
+      }
+    }
+    return e.json(200, {
+      ok: true,
+      total_notas: notas.length,
+      por_status: porStatus,
+      com_itens_legiveis: comItens,
+      sem_itens: semItens,
+      total_itens_somados: totalItens,
+      amostra: amostraCom,
+    })
+  }
+
   if (op === 'preencher') {
     // Chama a rota nfe/preencher-fiscal com o token do worker (ela exige token
     // ou auth). Aqui eu so repasso, para testar pelo dev sem precisar do token.
