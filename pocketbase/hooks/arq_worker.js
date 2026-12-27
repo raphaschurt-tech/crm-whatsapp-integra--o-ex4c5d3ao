@@ -73,6 +73,21 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
         melhor = r
       }
     }
+    // DIAGNOSTICO TEMPORARIO — remover depois de achar a causa
+    if (q.get('diag') === '1') {
+      const insp = []
+      for (let j = 0; j < ms.length; j++) {
+        const rr = ms[j]
+        insp.push({
+          nome: rr.getString('parametro'),
+          raw: String(rr.get('versao_seq')),
+          tipo: typeof rr.get('versao_seq'),
+          int: rr.getInt('versao_seq'),
+          metaLen: String(rr.getString('meta') || '').length,
+        })
+      }
+      return e.json(200, { ok: true, diag: insp })
+    }
     if (!melhor) return e.json(200, { ok: true, vazio: true })
     let meta = {}
     try {
