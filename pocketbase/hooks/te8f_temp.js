@@ -82,6 +82,37 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'veagent') {
+    // MEDE exatamente o que o AGENTE ve ao chamar arq_worker?op=atual.
+    // Faz a chamada HTTP com o token do worker, aqui de dentro do servidor.
+    let st = null
+    try {
+      st = $app.findFirstRecordByFilter('settings', "id != ''")
+    } catch (_) {
+      st = null
+    }
+    if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+    const tk = String(st.getString('dfe_worker_token') || '').trim()
+
+    // URL base: o proprio host que atendeu esta chamada
+    let base = ''
+    try {
+      base = 'https://' + String(e.request.host || '')
+    } catch (_) {
+      base = ''
+    }
+    const rota = base + '/backend/v1/arq_worker?op=atual&dfe_token=' + encodeURIComponent(tk)
+    let resposta = null
+    let erro = ''
+    try {
+      const r = $http.send({ url: rota, method: 'GET', timeout: 25 })
+      resposta = { status: r.statusCode, corpo: r.json || String(r.body || '').slice(0, 600) }
+    } catch (err) {
+      erro = String(err && err.message ? err.message : err)
+    }
+    return e.json(200, { ok: true, url: base, resposta: resposta, erro: erro })
+  }
+
   if (op === 'xmlautorizado') {
     // O XML autorizado que o DANFE precisa representar. Mede o que o CRM tem.
     let id = String(q.get('id') || '')
