@@ -76,6 +76,62 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
   }
 
+  if (op === 'refcanonica') {
+    // TESTE NO DEV da correcao de duplicidade de estoque (27/12/2026).
+    // Mostra qual referencia seria gravada em stock_movements para uma OS,
+    // segundo o mesmo codigo do stock_entrada.js: chave da nota quando a OS
+    // tem nota, senao a propria referencia.
+    const codigo = String(q.get('os') || 'PED-0011')
+    let ordem = null
+    try {
+      const l = $app.findRecordsByFilter('orders', 'code = {:c}', '-created', 1, 0, { c: codigo })
+      ordem = l && l.length > 0 ? l[0] : null
+    } catch (err) {
+      return e.json(500, { ok: false, error: 'consulta orders: ' + String(err) })
+    }
+    if (!ordem) return e.json(404, { ok: false, error: 'OS nao encontrada: ' + codigo })
+
+    const propria = codigo
+    const soDig = propria.replace(/\D/g, '')
+    let canonica = propria
+    let origem = 'os-sem-nota'
+    if (soDig.length === 44) {
+      canonica = soDig
+      origem = 'nota'
+    } else {
+      const chave = String(ordem.getString('fiscal_key') || '').replace(/\D/g, '')
+      if (chave.length === 44) {
+        canonica = chave
+        origem = 'os+nota'
+      }
+    }
+
+    // movimentos que ja existem contra cada uma das duas referencias
+    let movPropria = 0
+    let movCanonica = 0
+    try {
+      movPropria = $app.findRecordsByFilter('stock_movements', 'reference = {:r}', '', 50, 0, {
+        r: propria,
+      }).length
+    } catch (_) {}
+    try {
+      movCanonica = $app.findRecordsByFilter('stock_movements', 'reference = {:r}', '', 50, 0, {
+        r: canonica,
+      }).length
+    } catch (_) {}
+
+    return e.json(200, {
+      ok: true,
+      os: codigo,
+      fiscal_key: String(ordem.getString('fiscal_key') || ''),
+      referencia_gravada: canonica,
+      origem: origem,
+      movimentos_com_referencia_propria: movPropria,
+      movimentos_com_referencia_canonica: movCanonica,
+      trava_vai_ver: movCanonica > 0 ? 'JA ENTROU (bloqueia)' : 'LIVRE (permite)',
+    })
+  }
+
   if (op === 'diagseq') {
     // Chama arq_worker?op=atual&diag=1 com o token do worker, para eu ver o
     // tipo real do valor de versao_seq sem precisar do token na mao.
