@@ -71,7 +71,7 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
     }
     let meta = {}
     try {
-      meta = JSON.parse(melhor.getString('error_message') || '{}')
+      meta = JSON.parse(melhor.getString('meta') || '{}')
     } catch (_) {
       meta = {}
     }
@@ -117,7 +117,7 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
       const r = ms[i]
       let meta = {}
       try {
-        meta = JSON.parse(r.getString('error_message') || '{}')
+        meta = JSON.parse(r.getString('meta') || '{}')
       } catch (_) {
         meta = {}
       }
@@ -206,9 +206,11 @@ routerAdd('POST', '/backend/v1/arq_worker', (e) => {
     rec.set('solicitante', 'sistemas-file')
   }
   rec.set('saida', conteudo)
-  // sha256 e versao viajam em 'error_message', que esta livre nesta colecao e
-  // nao e lida por nenhuma trava do agente.
-  rec.set('error_message', JSON.stringify({ sha256: sha, versao: versao }))
+  // sha256 e versao viajam no campo 'meta' (migration 0281). Antes de existir
+  // esse campo eu gravava em 'error_message', que NAO existe em
+  // server_commands — `set` em campo inexistente nao falha, e ignorado em
+  // silencio, e por isso a auto-atualizacao nunca disparava.
+  rec.set('meta', JSON.stringify({ sha256: sha, versao: versao }))
   try {
     $app.save(rec)
   } catch (err) {
