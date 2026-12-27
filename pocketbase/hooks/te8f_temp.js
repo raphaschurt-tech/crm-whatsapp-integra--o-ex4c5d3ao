@@ -1,0 +1,80 @@
+// TEMPORARIO — teste de ponta a ponta da fila de comandos da VPS.
+// Criado 27/12 12:15 para provar que: CRM enfileira -> agente pega -> executa ->
+// devolve resultado. Vira stub 404 assim que o teste terminar.
+//
+// op=ping                 -> cria um comando 'status' pendente e devolve o id
+// op=ver&id=<id>          -> devolve status/saida/duracao daquele comando
+// op=lista                -> ultimos 5 comandos desta rodada
+const T_KEY = 'k7f3a91b2c'
+
+routerAdd('GET', '/backend/v1/te8f', (e) => {
+  const q = e.request.url.query()
+  const k = String(q.get('k') || '')
+  if (k !== T_KEY) return e.json(404, { ok: false, error: 'nao encontrado' })
+
+  const op = String(q.get('op') || '')
+
+  if (op === 'ping') {
+    const col = $app.findCollectionByNameOrId('server_commands')
+    const rec = new Record(col)
+    rec.set('acao', 'status')
+    rec.set('parametro', '')
+    rec.set('status', 'pendente')
+    rec.set('solicitante', 'sistemas-teste')
+    try {
+      $app.save(rec)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    return e.json(200, { ok: true, id: rec.id, criado: rec.getString('status') })
+  }
+
+  if (op === 'ver') {
+    const id = String(q.get('id') || '')
+    if (!id) return e.json(400, { ok: false, error: 'id obrigatorio' })
+    let rec = null
+    try {
+      rec = $app.findRecordById('server_commands', id)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'nao achei' })
+    }
+    return e.json(200, {
+      ok: true,
+      id: rec.id,
+      acao: rec.getString('acao'),
+      status: rec.getString('status'),
+      executado_em: rec.getString('executado_em'),
+      duracao_ms: rec.get('duracao_ms'),
+      saida: rec.getString('saida'),
+    })
+  }
+
+  if (op === 'lista') {
+    let ms = []
+    try {
+      ms = $app.findRecordsByFilter(
+        'server_commands',
+        "solicitante = 'sistemas-teste'",
+        '-created',
+        5,
+        0,
+      )
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const out = []
+    for (let i = 0; i < ms.length; i++) {
+      const r = ms[i]
+      out.push({
+        id: r.id,
+        status: r.getString('status'),
+        executado_em: r.getString('executado_em'),
+        duracao_ms: r.get('duracao_ms'),
+        saida: r.getString('saida').slice(0, 4000),
+      })
+    }
+    return e.json(200, { ok: true, total: out.length, itens: out })
+  }
+
+  return e.json(400, { ok: false, error: 'op invalida' })
+})
