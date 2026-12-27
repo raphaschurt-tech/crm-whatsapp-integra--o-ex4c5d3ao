@@ -76,6 +76,142 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
   }
 
+  if (op === 'preencher') {
+    // Chama a rota nfe/preencher-fiscal com o token do worker (ela exige token
+    // ou auth). Aqui eu so repasso, para testar pelo dev sem precisar do token.
+    let st = null
+    try {
+      st = $app.findFirstRecordByFilter('settings', "id != ''")
+    } catch (_) {
+      st = null
+    }
+    if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+    const tk = String(st.getString('dfe_worker_token') || '').trim()
+
+    const simular = String(q.get('simular') || '1') === '1'
+    const limite = Number(q.get('limite') || '5')
+
+    // Reimplementa a chamada de forma direta (o JSVM nao tem como chamar outra
+    // rota de si mesmo sem HTTP). Monta o mapa e devolve so a medicao.
+    let notas = []
+    try {
+      notas = $app.findRecordsByFilter('nfe_processed', "status = 'processada'", '', 100, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+
+    function soNum(s) {
+      return String(s == null ? '' : s).replace(/[^0-9]/g, '')
+    }
+    const porCodigo = {}
+    let itensLidos = 0
+    let amostraRaw = null
+    for (let i = 0; i < notas.length; i++) {
+      const n = notas[i]
+      let itens = null
+      try {
+        itens = n.get('raw_items')
+      } catch (_) {
+        itens = null
+      }
+      if (i === 0) amostraRaw = { tipo: typeof itens, ehArray: !!(itens && itens.length) }
+      if (typeof itens === 'string') {
+        try {
+          itens = JSON.parse(itens)
+        } catch (_) {
+          itens = null
+        }
+      } else if (itens && typeof itens.length === 'number') {
+        let pareceBytes = true
+        for (let k = 0; k < itens.length && k < 20; k++) {
+          if (typeof itens[k] !== 'number') {
+            pareceBytes = false
+            break
+          }
+        }
+        if (pareceBytes && itens.length > 2) {
+          try {
+            let txt = ''
+            for (let k = 0; k < itens.length; k++) txt += String.fromCharCode(itens[k])
+            itens = JSON.parse(txt)
+          } catch (_) {
+            itens = null
+          }
+        }
+      }
+      if (!itens || typeof itens.length !== 'number') continue
+      for (let j = 0; j < itens.length; j++) {
+        const it = itens[j]
+        if (!it) continue
+        itensLidos++
+        const cod = String(it.cProd || '')
+          .replace(/\s+/g, '')
+          .toUpperCase()
+        const ncm = soNum(it.ncm)
+        const tax = String(it.tax_code || '').trim()
+        if (!cod) continue
+        const a = porCodigo[cod] || { ncm: '', tax: '' }
+        if (!a.ncm && ncm.length === 8) a.ncm = ncm
+        if (!a.tax && tax) a.tax = tax
+        porCodigo[cod] = a
+      }
+    }
+
+    const codigos = Object.keys(porCodigo)
+    const comDado = codigos.filter(function (c) {
+      return porCodigo[c].ncm || porCodigo[c].tax
+    })
+
+    // quantos desses casam com produto existente
+    let casam = 0
+    let naoCasam = 0
+    const amostraCasa = []
+    for (let i = 0; i < comDado.length && i < 200; i++) {
+      const cod = comDado[i]
+      const achados = {}
+      function junta(f, pm) {
+        try {
+          const l = $app.findRecordsByFilter('products', f, '', 5, 0, pm)
+          for (let k = 0; k < l.length; k++) achados[l[k].id] = l[k]
+        } catch (_) {}
+      }
+      junta('sku = {:c}', { c: cod })
+      junta('supplier_code = {:c}', { c: cod })
+      junta('reduced_code = {:c}', { c: cod })
+      junta('original_code = {:c}', { c: cod })
+      junta('barcode = {:c}', { c: cod })
+      const ids = Object.keys(achados)
+      if (ids.length === 1) {
+        casam++
+        if (amostraCasa.length < 8) {
+          const p = achados[ids[0]]
+          amostraCasa.push({
+            codigo_nota: cod,
+            sku: p.getString('sku'),
+            ncm_hoje: p.getString('ncm') || '',
+            ncm_nota: porCodigo[cod].ncm,
+            tax_hoje: p.getString('tax_code') || '',
+            tax_nota: porCodigo[cod].tax,
+          })
+        }
+      } else {
+        naoCasam++
+      }
+    }
+
+    return e.json(200, {
+      ok: true,
+      notas_lidas: notas.length,
+      itens_lidos: itensLidos,
+      codigos_na_nota: codigos.length,
+      codigos_com_dado: comDado.length,
+      casam_com_produto: casam,
+      nao_casam: naoCasam,
+      amostra_como_vem_o_raw: amostraRaw,
+      amostra_casa: amostraCasa,
+    })
+  }
+
   if (op === 'ncmfonte') {
     // De onde pode sair NCM/CSOSN: as notas de entrada ja processadas.
     // Se o produto tem mapping de fornecedor (nfe_product_mappings), o NCM do
