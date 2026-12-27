@@ -108,10 +108,82 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
     const effPorDia = valePessoa ? effDailyRate > 0 : Boolean(tmpl.getBool('business_days_only'))
     const effFixo = valePessoa ? effFixedAmount : fixedAmount
 
+    // É um modelo de VALE TRANSPORTE? (o vencimento especial vale só para ele —
+    // as outras despesas fixas continuam vencendo no `due_day` que o dono definiu)
+    const ehVale = /^vale transporte/i.test(String(desc || '')) || !!valePessoa
+
     // VALE TRANSPORTE (adicionado 22/11): quando o modelo é por dia útil, o valor
     // do mês é "valor diário × dias úteis do mês de competência", descontando
     // sábados, domingos e os feriados cadastrados no próprio modelo.
-    // O vencimento é o ÚLTIMO dia do mês (due_day será ignorado nesse modo).
+    // O vencimento é o ÚLTIMO DIA ÚTIL do mês (due_day será ignorado nesse modo):
+    // parte do último dia de calendário e recua enquanto for sábado, domingo ou
+    // feriado — regra do dono (26/12): "se o último dia do mês é fim de semana ou
+    // feriado, antecipa para o dia anterior útil".
+    // Uma implementação só, usada pelos DOIS caminhos do vale: este (por dia útil)
+    // e o do valor fixo (Flávio), que não entra no `if` abaixo.
+    let _cacheFeriadosVale = null
+    function valeMapaFeriados() {
+      if (_cacheFeriadosVale) return _cacheFeriadosVale
+      const lista = {}
+      // 1) calendário da coleção: nacional + municipal de São Paulo/SP.
+      //    Estadual de SP não existe (o estado não tem feriado próprio).
+      try {
+        const registros = $app.findRecordsByFilter(
+          'holidays',
+          'is_working_day != true',
+          'date',
+          500,
+          0,
+        )
+        for (let h = 0; h < registros.length; h++) {
+          const r = registros[h]
+          const escopo = String(r.getString('scope') || 'nacional')
+          const cidade = String(r.getString('city') || '').toLowerCase()
+          const uf = String(r.getString('state') || '').toLowerCase()
+          let aplica = false
+          if (escopo === 'nacional') aplica = true
+          else if (escopo === 'municipal') {
+            aplica = cidade.indexOf('são paulo') !== -1 || cidade.indexOf('sao paulo') !== -1
+          } else if (escopo === 'estadual') {
+            aplica = uf === 'sp'
+          }
+          if (!aplica) continue
+          const d = String(r.getString('date') || '')
+          if (d) lista[d] = true
+        }
+      } catch (eCal) {
+        console.log('[FIN-VALE-CALENDARIO-ERR]', String(eCal).slice(0, 150))
+      }
+      // 2) exceções digitadas no modelo OU no cadastro da pessoa (por cima)
+      const partes = String(effHolidays || '').split(';')
+      for (let h = 0; h < partes.length; h++) {
+        const p = partes[h].trim()
+        if (p) lista[p] = true
+      }
+      _cacheFeriadosVale = lista
+      return lista
+    }
+
+    // Último dia ÚTIL do mês: parte do último dia de calendário e recua enquanto
+    // for sábado, domingo ou feriado. 02/2027 sai de 28/02 (dom) para 26/02 (sex);
+    // 08/2027 sai de 31/07 (sáb) para 30/07 (sex).
+    function valeUltimoDiaUtil(anoRef, mesRef) {
+      const mapa = valeMapaFeriados()
+      const ultimoCalendario = new Date(Date.UTC(anoRef, mesRef, 0)).getUTCDate()
+      let dia = ultimoCalendario
+      while (dia > 1) {
+        const dt = new Date(Date.UTC(anoRef, mesRef - 1, dia))
+        const dow = dt.getUTCDay() // 0=domingo, 6=sábado
+        if (dow !== 0 && dow !== 6) {
+          const iso =
+            anoRef + '-' + String(mesRef).padStart(2, '0') + '-' + String(dia).padStart(2, '0')
+          if (!mapa[iso]) break
+        }
+        dia--
+      }
+      return dia
+    }
+
     let valorCalculado = fixedAmount
     let vencimentoCalculado = ''
     let diasUteisDoMes = 0
@@ -126,53 +198,12 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
         // alguém. Agora ele lê a coleção `holidays`, que é o calendário de São
         // Paulo capital, e o campo do modelo continua valendo por cima (para a
         // exceção de um funcionário específico).
-        function feriadosDoModelo() {
-          const lista = {}
-
-          // 1) calendário da coleção: nacional + municipal de São Paulo/SP.
-          //    Estadual de SP não existe (o estado não tem feriado próprio).
-          try {
-            const registros = $app.findRecordsByFilter(
-              'holidays',
-              'is_working_day != true',
-              'date',
-              500,
-              0,
-            )
-            for (let h = 0; h < registros.length; h++) {
-              const r = registros[h]
-              const escopo = String(r.getString('scope') || 'nacional')
-              const cidade = String(r.getString('city') || '').toLowerCase()
-              const uf = String(r.getString('state') || '').toLowerCase()
-              let vale = false
-              if (escopo === 'nacional') vale = true
-              else if (escopo === 'municipal') {
-                vale = cidade.indexOf('são paulo') !== -1 || cidade.indexOf('sao paulo') !== -1
-              } else if (escopo === 'estadual') {
-                vale = uf === 'sp'
-              }
-              if (!vale) continue
-              const d = String(r.getString('date') || '')
-              if (d) lista[d] = true
-            }
-          } catch (eCal) {
-            console.log('[FIN-VALE-CALENDARIO-ERR]', String(eCal).slice(0, 150))
-          }
-
-          // 2) exceções digitadas no modelo OU no cadastro da pessoa (por cima)
-          const raw = effHolidays
-          const partes = raw.split(';')
-          for (let h = 0; h < partes.length; h++) {
-            const p = partes[h].trim()
-            if (p) lista[p] = true
-          }
-          return lista
-        }
         function ymd(y, m, d) {
           return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0')
         }
 
-        const feriados = feriadosDoModelo()
+        const feriados = valeMapaFeriados()
+
         // competência do MÊS SEGUINTE ao pagamento: paga no fim do mês o mês que vem
         let alvoAno = year
         let alvoMes = brDate.getUTCMonth() + 1 // 1..12
@@ -236,8 +267,9 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
         // VENCIMENTO (revisado 30/11): o pagamento acontece no ÚLTIMO DIA DO MÊS em
         // que o vale é gerado — e o valor é do mês seguinte. Nascia um mês depois
         // do combinado. Mantido aqui o mês corrente, que é o certo.
-        const ultimoDia = new Date(Date.UTC(year, brDate.getUTCMonth() + 1, 0)).getUTCDate()
-        vencimentoCalculado = ymd(year, brDate.getUTCMonth() + 1, ultimoDia)
+        const mesVenc = brDate.getUTCMonth() + 1
+        const ultimoDiaUtil = valeUltimoDiaUtil(year, mesVenc)
+        vencimentoCalculado = ymd(year, mesVenc, ultimoDiaUtil)
 
         // quais feriados realmente caíram dentro da janela contada (prova no log)
         const feriadosAplicados = []
@@ -273,6 +305,28 @@ cronAdd('financial-daily-recurring-cron', '0 6 * * *', () => {
       valorCalculado = effFixo
       diasUteisDoMes = 0
       vencimentoCalculado = vencimentoCalculado || ''
+    }
+
+    // VENCIMENTO DO VALE FIXO (corrigido 26/12): o Flávio tem valor fixo (R$ 300)
+    // e por isso NÃO entra no bloco por dia útil — caía no caminho genérico, que
+    // usa o `due_day` do modelo (31) e depois `Math.min(dueDay, maxDaysInMonth)`.
+    // Ou seja: o vencimento dele era o último dia de CALENDÁRIO, sem recuo para
+    // dia útil, e ainda ficava sem passar por aqui. Agora o vale (fixo ou por dia)
+    // vence no último dia ÚTIL do mês, pela mesma regra dos dois caminhos.
+    if (ehVale && effFixo > 0 && !vencimentoCalculado) {
+      try {
+        const mesVencF = brDate.getUTCMonth() + 1
+        const diaVencF = valeUltimoDiaUtil(year, mesVencF)
+        const isoVencF =
+          year + '-' + String(mesVencF).padStart(2, '0') + '-' + String(diaVencF).padStart(2, '0')
+        vencimentoCalculado = isoVencF
+        console.log(
+          '[FIN-VALE-VENC-FIXO]',
+          JSON.stringify({ modelo: desc, vencimento: vencimentoCalculado }),
+        )
+      } catch (eVencF) {
+        console.log('[FIN-VALE-VENC-FIXO-ERR]', String(eVencF).slice(0, 150))
+      }
     }
     if (origemVale === 'cadastro') {
       console.log(
