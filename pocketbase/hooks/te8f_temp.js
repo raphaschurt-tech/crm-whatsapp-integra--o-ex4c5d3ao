@@ -53,27 +53,33 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     }
     const out = []
     let melhor = null
-    let melhorData = ''
+    let maiorSeq = -1
     for (let i = 0; i < ms.length; i++) {
       const r = ms[i]
-      const d = String(r.getString('updated') || '')
-      const c = String(r.getString('created') || '')
-      const marca = d > c ? d : c
-      let meta = {}
-      try {
-        meta = JSON.parse(r.getString('error_message') || '{}')
-      } catch (_) {
-        meta = {}
-      }
+      // MESMA logica do arq_worker: maior versao_seq vence, parseInt porque
+      // Number() de valor do record nao converte neste JSVM.
+      const seq = parseInt(String(r.get('versao_seq') || '0'), 10) || 0
+      const cont = String(r.getString('saida') || '')
+      const mv = cont.match(/VERSAO_WORKER\s*=\s*'([^']+)'/)
       out.push({
         id: r.id,
         nome: r.getString('parametro'),
-        seq: Number(r.get('versao_seq') || 0),
-        versao: String(meta.versao || ''),
-        _metaRaw: String(r.getString('meta') || '').slice(0, 100),
+        seq: seq,
+        versao: mv ? mv[1] : '',
+        bytes: cont.length,
       })
+      if (seq > maiorSeq) {
+        maiorSeq = seq
+        melhor = { nome: r.getString('parametro'), seq: seq, versao: mv ? mv[1] : '', id: r.id }
+      }
     }
-    return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
+    return e.json(200, {
+      ok: true,
+      total: out.length,
+      maior_seq: maiorSeq,
+      escolhido: melhor,
+      todos: out,
+    })
   }
 
   if (op === 'xmlautorizado') {
