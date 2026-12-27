@@ -165,7 +165,7 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     // rota de si mesmo sem HTTP). Monta o mapa e devolve so a medicao.
     let notas = []
     try {
-      notas = $app.findRecordsByFilter('nfe_processed', "status = 'processada'", '', 100, 0)
+      notas = $app.findRecordsByFilter('nfe_processed', "id != ''", '', 300, 0)
     } catch (err) {
       return e.json(500, { ok: false, error: String(err) })
     }
