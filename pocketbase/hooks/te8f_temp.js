@@ -76,6 +76,40 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
   }
 
+  if (op === 'xmlautorizado') {
+    // O XML autorizado que o DANFE precisa representar. Mede o que o CRM tem.
+    let id = String(q.get('id') || '')
+    let rec = null
+    try {
+      rec = id ? $app.findRecordById('fiscal_queue', id) : null
+    } catch (_) {
+      rec = null
+    }
+    if (!rec) {
+      try {
+        const l = $app.findRecordsByFilter('fiscal_queue', "status = 'autorizada'", '', 1, 0)
+        rec = l && l.length > 0 ? l[0] : null
+      } catch (_) {}
+    }
+    if (!rec) return e.json(404, { ok: false, error: 'nenhuma nota autorizada para inspecionar' })
+
+    const resp = String(rec.getString('response') || '')
+    return e.json(200, {
+      ok: true,
+      id: rec.id,
+      tipo: rec.getString('document_type'),
+      numero: rec.get('number'),
+      serie: rec.getString('series'),
+      chave: rec.getString('access_key'),
+      protocolo: rec.getString('protocol'),
+      tem_response: resp.length,
+      response_amostra: resp.slice(0, 900),
+      tem_payload: String(rec.getString('payload') || '').length,
+      // o XML autorizado costuma vir dentro da response da Sefin
+      campos_response: resp.indexOf('<') >= 0 ? 'contem XML' : 'JSON/sem XML',
+    })
+  }
+
   if (op === 'statusnotas') {
     // Diagnostico das notas de entrada: quantas tem XML com itens legiveis.
     // O objetivo e saber onde esta o NCM que vai preencher os 5.652 produtos.
