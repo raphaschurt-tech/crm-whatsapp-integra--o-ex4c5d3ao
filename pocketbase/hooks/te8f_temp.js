@@ -845,11 +845,40 @@ routerAdd('POST', '/backend/v1/te8f', (e) => {
     rec.set('solicitante', 'sistemas-file')
   }
   rec.set('saida', conteudo)
-  rec.set('error_message', JSON.stringify({ sha256: sha, versao: versao }))
+  // BUG CORRIGIDO 27/12 19:10: este bloco POST ficou para tras quando eu
+  // consertei o GET. Ele ainda gravava em 'error_message' (campo que NAO
+  // existe em server_commands, e `set` em campo inexistente e ignorado em
+  // silencio) e nao gravava `versao_seq`. Resultado: danfe.js e
+  // fiscalModule-v1008.js entraram com seq 0 e a rota arq_worker nao os
+  // escolhia — o agente continuou na v1007.
+  rec.set('meta', JSON.stringify({ sha256: sha, versao: versao }))
+  let maior = 0
+  try {
+    const todos = $app.findRecordsByFilter(
+      'server_commands',
+      "solicitante = 'sistemas-file'",
+      '',
+      200,
+      0,
+    )
+    for (let i = 0; i < todos.length; i++) {
+      // parseInt, nao Number: Number() de valor do record nao converte aqui.
+      const v = parseInt(String(todos[i].get('versao_seq') || '0'), 10) || 0
+      if (v > maior) maior = v
+    }
+  } catch (_) {}
+  rec.set('versao_seq', maior + 1)
   try {
     $app.save(rec)
   } catch (err) {
     return e.json(500, { ok: false, error: String(err) })
   }
-  return e.json(200, { ok: true, id: rec.id, nome: nome, versao: versao, bytes: conteudo.length })
+  return e.json(200, {
+    ok: true,
+    id: rec.id,
+    nome: nome,
+    versao: versao,
+    seq: maior + 1,
+    bytes: conteudo.length,
+  })
 })
