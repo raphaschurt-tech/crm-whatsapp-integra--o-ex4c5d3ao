@@ -76,6 +76,45 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
   }
 
+  if (op === 'ncmfonte') {
+    // De onde pode sair NCM/CSOSN: as notas de entrada ja processadas.
+    // Se o produto tem mapping de fornecedor (nfe_product_mappings), o NCM do
+    // XML da nota pode preencher o cadastro. Aqui eu so MEDO quanto existe.
+    let mappings = []
+    try {
+      mappings = $app.findRecordsByFilter('nfe_product_mappings', "id != ''", '', 500, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: 'mappings: ' + String(err) })
+    }
+    let processed = []
+    try {
+      processed = $app.findRecordsByFilter('nfe_processed', "id != ''", '', 200, 0)
+    } catch (_) {}
+    let queue = []
+    try {
+      queue = $app.findRecordsByFilter('nfe_ingest_queue', "id != ''", '', 200, 0)
+    } catch (_) {}
+
+    const amostra = []
+    for (let i = 0; i < mappings.length && i < 5; i++) {
+      const m = mappings[i]
+      amostra.push({
+        id: m.id,
+        produto: m.getString('product'),
+        codigo_fornecedor: m.getString('supplier_code'),
+        ncm: m.getString('ncm'),
+        supplier: m.getString('supplier'),
+      })
+    }
+    return e.json(200, {
+      ok: true,
+      mappings_total: mappings.length,
+      nfe_processed_total: processed.length,
+      ingest_queue_total: queue.length,
+      amostra_mapping: amostra,
+    })
+  }
+
   if (op === 'fiscalgap') {
     // MEDE o que falta de dado fiscal nos produtos (autorizado 27/12/2026).
     // Nao inventa nada: so conta e mostra amostra.
