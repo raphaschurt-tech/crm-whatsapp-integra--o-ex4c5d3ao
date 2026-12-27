@@ -509,7 +509,7 @@ routerAdd(
     function refCanonica(sess) {
       const propria = String(sess.getString('reference') || sess.getString('code') || '')
       // 1) a sessao pode ja trazer a chave da nota na propria referencia
-      const soDig = propria.replace(/\D/g, '')
+      const soDig = propria.replace(/[^0-9A-Za-z]/g, '').toUpperCase()
       if (soDig.length === 44) return { ref: soDig, origem: 'nota' }
 
       // 2) a OS vinculada pode ter chave fiscal — tenta achar a OS pela
@@ -519,7 +519,13 @@ routerAdd(
           c: propria,
         })
         if (ordens && ordens.length > 0) {
-          const chave = String(ordens[0].getString('fiscal_key') || '').replace(/\D/g, '')
+          // A CHAVE NAO E SO DIGITO. A chave de acesso da NF-e tem 44
+          // caracteres ALFANUMERICOS (aqui: ...000026ZAM2). Usar /\D/g
+          // descartava as letras e a comparacao de 44 nunca fechava — o
+          // teste no dev mostrou "os-sem-nota" para uma OS que TEM chave.
+          const chave = String(ordens[0].getString('fiscal_key') || '')
+            .replace(/[^0-9A-Za-z]/g, '')
+            .toUpperCase()
           if (chave.length === 44) return { ref: chave, origem: 'os+nota' }
         }
       } catch (_) {}

@@ -92,14 +92,16 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     if (!ordem) return e.json(404, { ok: false, error: 'OS nao encontrada: ' + codigo })
 
     const propria = codigo
-    const soDig = propria.replace(/\D/g, '')
+    const soDig = propria.replace(/[^0-9A-Za-z]/g, '').toUpperCase()
     let canonica = propria
     let origem = 'os-sem-nota'
     if (soDig.length === 44) {
       canonica = soDig
       origem = 'nota'
     } else {
-      const chave = String(ordem.getString('fiscal_key') || '').replace(/\D/g, '')
+      const chave = String(ordem.getString('fiscal_key') || '')
+        .replace(/[^0-9A-Za-z]/g, '')
+        .toUpperCase()
       if (chave.length === 44) {
         canonica = chave
         origem = 'os+nota'
