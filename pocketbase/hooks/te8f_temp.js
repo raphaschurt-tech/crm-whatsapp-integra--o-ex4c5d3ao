@@ -5,13 +5,14 @@
 // op=ping                 -> cria um comando 'status' pendente e devolve o id
 // op=ver&id=<id>          -> devolve status/saida/duracao daquele comando
 // op=lista                -> ultimos 5 comandos desta rodada
-const T_KEY = 'k7f3a91b2c'
-
+//
+// JSVM: nada declarado no topo do arquivo — cada callback tem tudo inline.
 routerAdd('GET', '/backend/v1/te8f', (e) => {
-  const q = e.request.url.query()
-  const k = String(q.get('k') || '')
-  if (k !== T_KEY) return e.json(404, { ok: false, error: 'nao encontrado' })
+  if (String(e.request.url.query().get('k') || '') !== 'k7f3a91b2c') {
+    return e.json(404, { ok: false, error: 'nao encontrado' })
+  }
 
+  const q = e.request.url.query()
   const op = String(q.get('op') || '')
 
   if (op === 'ping') {
