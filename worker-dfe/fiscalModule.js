@@ -380,11 +380,52 @@ function assinarXml(xml, pfxPath, password) {
 }
 
 // -------------------------------------------------------------- transporte
+// CORRECAO 26/12/2026 — "Unsupported PKCS12 PFX data"
+//
+// O `https` do Node entrega o .pfx ao OpenSSL, e o OpenSSL recusa o formato de
+// criptografia que o Windows usa ao exportar (PKCS#12 antigo, MAC SHA-1 com
+// cifra legada). O erro aparecia DEPOIS da assinatura dar certo, no momento do
+// envio: a DPS saia assinada e o mTLS morria com "falha local: Unsupported
+// PKCS12 PFX data".
+//
+// Solucao: abrir o .pfx com o node-forge (JS puro, ja e dependencia do worker
+// porque assina o XML), extrair certificado e chave em PEM, e montar o agente
+// mTLS com os PEM. Assim o formato do arquivo deixa de importar.
+function pfxParaPem(cfg) {
+  const forge = require('node-forge')
+  const der = fs.readFileSync(cfg.pfxPath).toString('binary')
+  const p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(der), cfg.pfxPassword)
+
+  const bagsCert = p12.getBags({ bagType: forge.pki.oids.certBag })
+  const certs = bagsCert[forge.pki.oids.certBag] || []
+  if (certs.length === 0) throw new Error('PFX sem certificado')
+
+  const bagsChave = p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })
+  let chaves = bagsChave[forge.pki.oids.pkcs8ShroudedKeyBag] || []
+  if (chaves.length === 0) {
+    const bagsPk = p12.getBags({ bagType: forge.pki.oids.keyBag })
+    chaves = bagsPk[forge.pki.oids.keyBag] || []
+  }
+  if (chaves.length === 0 || !chaves[0].key) throw new Error('PFX sem chave privada utilizavel')
+
+  return {
+    cert: forge.pki.certificateToPem(certs[0].cert),
+    key: forge.pki.privateKeyToPem(chaves[0].key),
+    ca:
+      certs.length > 1
+        ? certs.slice(1).map(function (b) {
+            return forge.pki.certificateToPem(b.cert)
+          })
+        : [],
+  }
+}
+
 function agenteMtls(cfg) {
-  const pfx = fs.readFileSync(cfg.pfxPath)
+  const pem = pfxParaPem(cfg)
   return new https.Agent({
-    pfx: pfx,
-    passphrase: cfg.pfxPassword,
+    cert: pem.cert,
+    key: pem.key,
+    ca: pem.ca,
     keepAlive: true,
     minVersion: 'TLSv1.2',
   })
