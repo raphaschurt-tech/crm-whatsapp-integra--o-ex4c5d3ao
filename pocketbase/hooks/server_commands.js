@@ -213,6 +213,7 @@ routerAdd('POST', '/backend/v1/cmdp_enfileirar', (e) => {
     'ver_log',
     'reiniciar_pm2',
     'listar_pm2',
+    'atualizar_agente',
   ]
   const acao = String(corpo.acao || '').trim()
   if (acoes.indexOf(acao) === -1) {
