@@ -79,5 +79,13 @@ routerAdd('POST', '/backend/v1/fiscal/estado', (e) => {
     nfe_serie: String(st.getString('fiscal_nfe_serie') || ''),
     // Instrucao pronta para o worker decidir sem interpretar:
     permite_producao: st.getBool('fiscal_live_enabled') === true && serieTeste === false,
+    // ALIQUOTA DO SIMPLES para o grupo totTrib/pTotTribSN da DPS.
+    // O worker le daqui ANTES de cada ciclo, entao mudar o percentual na tela
+    // vale no ciclo seguinte, sem editar config.json e sem reiniciar processo.
+    // Vazio = worker usa o config.json / variavel de ambiente dele.
+    p_tot_trib_sn: String(st.getString('fiscal_p_tot_trib_sn') || '').trim(),
+    p_tot_trib_sn_competencia: String(
+      st.getString('fiscal_p_tot_trib_sn_competencia') || '',
+    ).trim(),
   })
 })
