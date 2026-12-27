@@ -57,11 +57,21 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
       return e.json(500, { ok: false, error: String(err) })
     }
     if (!ms || ms.length === 0) return e.json(200, { ok: true, vazio: true })
-    // O campo autodate ('created'/'updated') nao vem por getString() nesta
-    // versao do JSVM — vinha sempre vazio, e por isso a escolha do "mais
-    // recente" dava null e a auto-atualizacao nunca disparava. Aqui a propria
-    // consulta ja ordena por updated desc e eu pego o primeiro.
-    const melhor = ms[0]
+    // ORDEM DE PUBLICACAO: campo `versao_seq` (migration 0282), que eu
+    // incremento a cada publicacao. NAO usar 'created'/'updated' (nao vem por
+    // getString no JSVM) nem a ordem natural do findRecordsByFilter (que me fez
+    // instalar a v1001 em vez da v1007 em 27/12).
+    let melhor = null
+    let maiorSeq = -1
+    for (let i = 0; i < ms.length; i++) {
+      const r = ms[i]
+      const seq = Number(r.get('versao_seq') || 0)
+      if (seq > maiorSeq) {
+        maiorSeq = seq
+        melhor = r
+      }
+    }
+    if (!melhor) return e.json(200, { ok: true, vazio: true })
     let meta = {}
     try {
       meta = JSON.parse(melhor.getString('meta') || '{}')
@@ -199,11 +209,27 @@ routerAdd('POST', '/backend/v1/arq_worker', (e) => {
     rec.set('solicitante', 'sistemas-file')
   }
   rec.set('saida', conteudo)
-  // sha256 e versao viajam no campo 'meta' (migration 0281). Antes de existir
-  // esse campo eu gravava em 'error_message', que NAO existe em
-  // server_commands — `set` em campo inexistente nao falha, e ignorado em
-  // silencio, e por isso a auto-atualizacao nunca disparava.
+  // sha256 e versao viajam no campo 'meta' (migration 0281).
   rec.set('meta', JSON.stringify({ sha256: sha, versao: versao }))
+
+  // ORDEM DE PUBLICACAO: `versao_seq` (migration 0282). Cada publicacao ganha
+  // o maior valor existente + 1, para o agente saber qual e o mais novo sem
+  // depender de campo autodate (que nao funciona aqui).
+  let maior = 0
+  try {
+    const todos = $app.findRecordsByFilter(
+      'server_commands',
+      "solicitante = 'sistemas-file'",
+      '',
+      200,
+      0,
+    )
+    for (let i = 0; i < todos.length; i++) {
+      const v = Number(todos[i].get('versao_seq') || 0)
+      if (v > maior) maior = v
+    }
+  } catch (_) {}
+  rec.set('versao_seq', maior + 1)
   try {
     $app.save(rec)
   } catch (err) {
