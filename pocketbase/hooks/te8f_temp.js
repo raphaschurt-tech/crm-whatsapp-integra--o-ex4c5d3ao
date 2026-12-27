@@ -42,6 +42,21 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, itens: out })
   }
 
+  if (op === 'aliquota') {
+    let st = null
+    try {
+      st = $app.findFirstRecordByFilter('settings', "id != ''")
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+    return e.json(200, {
+      ok: true,
+      p_tot_trib_sn: String(st.getString('fiscal_p_tot_trib_sn') || '').trim(),
+      competencia: String(st.getString('fiscal_p_tot_trib_sn_competencia') || '').trim(),
+    })
+  }
+
   if (op === 'resp') {
     let rec = null
     try {
