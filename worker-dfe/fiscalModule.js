@@ -77,7 +77,7 @@ const INTERVALO_MS = Number(process.env.FISCAL_INTERVAL_MS || 60000)
 // a mensagem NOVA, mas o ciclo real continuou falhando com "Unsupported PKCS12
 // PFX data" — que so existe no codigo ANTIGO. Olhando a tela nao dava para
 // saber qual versao estava rodando. Agora a primeira linha responde.
-const VERSAO_WORKER = '0.0.992-pfx-pem'
+const VERSAO_WORKER = '0.0.998-ca-sefin'
 console.log('[FISCAL-VERSAO] ' + VERSAO_WORKER)
 
 const HOSTS = {
@@ -437,12 +437,110 @@ function pfxParaPem(cfg) {
   }
 }
 
+// ============================================================ CA DA SEFIN
+// O Node NAO traz a cadeia da Sefin Nacional, e nao busca emissor na rede.
+// Cadeia MEDIDA em 26/12/2026 com tls.connect contra
+// sefin.producaorestrita.nfse.gov.br:
+//   *.producaorestrita.nfse.gov.br  (o servidor)
+//     -> AC SERPRO AR46 OV TLS CA 2025   (intermediario)
+//       -> GlobalSign Root R46           (raiz)
+// Sem os dois, o Node devolve "unable to get local issuer certificate" e a
+// nota nunca sai — foi o erro que travou o PED-0011 em 26/12, DEPOIS de
+// resolver o .pfx. O `sefaz-ssl-ca.pem` que estava no worker trazia 10
+// certificados de 2021/2023 (tres VENCIDOS) e nenhum destes dois.
+//
+// Embutidos de proposito: basta subir ESTE arquivo. O .pem continua sendo
+// lido, se existir, para somar raizes extras.
+// Se a Sefin trocar de autoridade certificadora, refazer esta constante.
+const CA_SEFIN = [
+  '-----BEGIN CERTIFICATE-----',
+  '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',
+  'BheS1LHxSa8rZ7o=',
+  '-----END CERTIFICATE-----',
+  '-----BEGIN CERTIFICATE-----',
+  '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',
+  '-----END CERTIFICATE-----',
+].join('\n')
+
+function carregarCaSefaz() {
+  const partes = [CA_SEFIN]
+  const caminho = path.resolve(__dirname, 'sefaz-ssl-ca.pem')
+  if (fs.existsSync(caminho)) {
+    try {
+      const txt = fs.readFileSync(caminho, 'utf8')
+      if (txt.indexOf('BEGIN CERTIFICATE') !== -1) partes.push(txt)
+    } catch (_) {}
+  }
+  return partes.join('\n')
+}
+
 function agenteMtls(cfg) {
   const pem = pfxParaPem(cfg)
+  const caSefaz = carregarCaSefaz()
+  // `ca` precisa das DUAS coisas: a cadeia do SERVIDOR (Sefin), para verificar
+  // quem atende, e a cadeia do CLIENTE que vem dentro do .pfx.
+  const caFinal = pem.ca && pem.ca.length > 0 ? [caSefaz].concat(pem.ca) : [caSefaz]
   return new https.Agent({
     cert: pem.cert,
     key: pem.key,
-    ca: pem.ca,
+    ca: caFinal,
     keepAlive: true,
     minVersion: 'TLSv1.2',
   })
@@ -508,17 +606,31 @@ async function emitir(cfg, trabalho) {
     }
     console.log(xmlProva)
     console.log('[FISCAL-DRY-CERT-OK] certificado aberto com a senha do config e DPS assinada')
-    // Prova tambem o mTLS: e aqui que o "Unsupported PKCS12 PFX data" aparecia.
+    // Prova o mTLS de VERDADE: abre o TLS contra a Sefin e confere a cadeia.
+    // Em 26/12 a versao anterior so montava o agente e dizia "mTLS pronto" —
+    // e o ciclo real morria com "unable to get local issuer certificate":
+    // montar o agente NAO prova que o certificado do servidor e confiavel.
+    // O --dry NAO envia a nota: abre a conexao e fecha sem POST.
     try {
-      const pem = pfxParaPem(cfg)
-      const ag = new https.Agent({
-        cert: pem.cert,
-        key: pem.key,
-        ca: pem.ca,
-        minVersion: 'TLSv1.2',
+      const ag = agenteMtls(cfg)
+      const hostDry = MODO_PRODUCAO ? HOSTS.producao : HOSTS.producao_restrita
+      await new Promise(function (resolve, reject) {
+        const req = https.request(
+          { host: hostDry, port: 443, path: '/', method: 'GET', agent: ag, timeout: 20000 },
+          function (res) {
+            res.resume()
+            resolve()
+          },
+        )
+        req.on('timeout', function () {
+          req.destroy(new Error('timeout ao abrir TLS com ' + hostDry))
+        })
+        req.on('error', reject)
+        req.end()
       })
-      if (!ag) throw new Error('agente nao criado')
-      console.log('[FISCAL-DRY-TLS-OK] certificado e chave convertidos para PEM; mTLS pronto')
+      console.log(
+        '[FISCAL-DRY-TLS-OK] TLS aberto com ' + hostDry + ': servidor reconhecido pelo Node',
+      )
     } catch (errTls) {
       const mt = errTls && errTls.message ? errTls.message : String(errTls)
       console.log('[FISCAL-DRY-TLS-ERRO] ' + mt)

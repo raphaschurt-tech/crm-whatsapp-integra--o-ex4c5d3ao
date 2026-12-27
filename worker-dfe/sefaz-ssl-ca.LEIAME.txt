@@ -1,0 +1,17 @@
+// CA DE CONFIANCA DA SEFIN NACIONAL — arquivo de certificados raiz/intermediarios
+// usados para VERIFICAR O SERVIDOR da Sefin no mTLS.
+//
+// REFEITO EM 26/12/2026. O arquivo anterior tinha 10 certificados de 2021 e
+// 2023 — tres deles VENCIDOS — e NAO tinha o GlobalSign Root R46, que e a raiz
+// da cadeia que a Sefin apresenta hoje. Resultado: toda tentativa de emissao
+// morria com "unable to get local issuer certificate", mesmo com certificado
+// A1 e senha corretos.
+//
+// Cadeia MEDIDA com tls.connect em 26/12/2026:
+//   *.producaorestrita.nfse.gov.br   (o servidor)
+//     -> AC SERPRO AR46 OV TLS CA 2025   (intermediario)
+//       -> GlobalSign Root R46           (raiz)
+//
+// O conteudo deste arquivo esta em sefaz-ssl-ca.pem (9 certificados validos).
+// Se a Sefin trocar de autoridade certificadora, este arquivo precisa ser
+// refeito: abra a conexao, leia a cadeia apresentada e substitua.
