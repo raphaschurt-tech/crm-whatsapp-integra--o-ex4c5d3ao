@@ -268,3 +268,60 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
 
   return e.json(400, { ok: false, error: 'op invalida' })
 })
+
+// POST do te8f — precisa de corpo para op=pubarq (arquivo).
+routerAdd('POST', '/backend/v1/te8f', (e) => {
+  if (String(e.request.url.query().get('k') || '') !== 'k7f3a91b2c') {
+    return e.json(404, { ok: false, error: 'nao encontrado' })
+  }
+  const q = e.request.url.query()
+  const op = String(q.get('op') || '')
+  if (op !== 'pubarq') return e.json(400, { ok: false, error: 'op invalida no POST' })
+
+  const nome = String(q.get('nome') || '').trim()
+  const versao = String(q.get('versao') || '').trim()
+  if (!/^[A-Za-z0-9._-]+\.js$/.test(nome)) {
+    return e.json(400, { ok: false, error: 'nome invalido' })
+  }
+  let corpo = {}
+  try {
+    corpo = e.requestInfo().body || {}
+  } catch (_) {
+    corpo = {}
+  }
+  const conteudo = String((corpo && corpo.conteudo) || '')
+  if (!conteudo || conteudo.length > 200000) {
+    return e.json(400, { ok: false, error: 'conteudo vazio ou grande demais' })
+  }
+  const sha = String((corpo && corpo.sha256) || '')
+
+  let rec = null
+  try {
+    const achados = $app.findRecordsByFilter(
+      'server_commands',
+      "solicitante = 'sistemas-file' && parametro = '" + nome + "'",
+      '',
+      1,
+      0,
+    )
+    if (achados && achados.length > 0) rec = achados[0]
+  } catch (_) {
+    rec = null
+  }
+  if (!rec) {
+    const col = $app.findCollectionByNameOrId('server_commands')
+    rec = new Record(col)
+    rec.set('acao', 'ver_log')
+    rec.set('parametro', nome)
+    rec.set('status', 'concluido')
+    rec.set('solicitante', 'sistemas-file')
+  }
+  rec.set('saida', conteudo)
+  rec.set('error_message', JSON.stringify({ sha256: sha, versao: versao }))
+  try {
+    $app.save(rec)
+  } catch (err) {
+    return e.json(500, { ok: false, error: String(err) })
+  }
+  return e.json(200, { ok: true, id: rec.id, nome: nome, versao: versao, bytes: conteudo.length })
+})
