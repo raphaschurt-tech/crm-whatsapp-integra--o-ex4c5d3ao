@@ -53,13 +53,7 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
   if (op === 'lista') {
     let ms = []
     try {
-      ms = $app.findRecordsByFilter(
-        'server_commands',
-        "solicitante = 'sistemas-teste'",
-        '-created',
-        5,
-        0,
-      )
+      ms = $app.findRecordsByFilter('server_commands', "solicitante = 'sistemas-teste'", '', 5, 0)
     } catch (err) {
       return e.json(500, { ok: false, error: String(err) })
     }
