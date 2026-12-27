@@ -57,18 +57,11 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
       return e.json(500, { ok: false, error: String(err) })
     }
     if (!ms || ms.length === 0) return e.json(200, { ok: true, vazio: true })
-    let melhor = null
-    let melhorData = ''
-    for (let i = 0; i < ms.length; i++) {
-      const r = ms[i]
-      const d = String(r.getString('updated') || '')
-      const c = String(r.getString('created') || '')
-      const marca = d > c ? d : c
-      if (marca > melhorData) {
-        melhorData = marca
-        melhor = r
-      }
-    }
+    // O campo autodate ('created'/'updated') nao vem por getString() nesta
+    // versao do JSVM — vinha sempre vazio, e por isso a escolha do "mais
+    // recente" dava null e a auto-atualizacao nunca disparava. Aqui a propria
+    // consulta ja ordena por updated desc e eu pego o primeiro.
+    const melhor = ms[0]
     let meta = {}
     try {
       meta = JSON.parse(melhor.getString('meta') || '{}')
