@@ -71,6 +71,11 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
         versao: String(meta.versao || ''),
         marca: marca,
         bytes: r.getString('saida').length,
+        _rawCreated: JSON.stringify(r.get('created')),
+        _rawUpdated: JSON.stringify(r.get('updated')),
+        _rawMeta: String(r.getString('error_message') || '').slice(0, 120),
+        _status: r.getString('status'),
+        _fields: Object.keys(r).join(','),
       })
       if (marca > melhorData) {
         melhorData = marca
