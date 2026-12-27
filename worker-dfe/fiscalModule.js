@@ -77,7 +77,7 @@ const INTERVALO_MS = Number(process.env.FISCAL_INTERVAL_MS || 60000)
 // a mensagem NOVA, mas o ciclo real continuou falhando com "Unsupported PKCS12
 // PFX data" — que so existe no codigo ANTIGO. Olhando a tela nao dava para
 // saber qual versao estava rodando. Agora a primeira linha responde.
-const VERSAO_WORKER = '0.0.999-regaptrib'
+const VERSAO_WORKER = '0.0.1000-sem-ibscbs'
 console.log('[FISCAL-VERSAO] ' + VERSAO_WORKER)
 
 const HOSTS = {
@@ -128,6 +128,19 @@ function carregarConfig() {
     //   3 = federais e municipal por fora do SN
     // Padrao 1: caso normal de ME/EPP que nao ultrapassou sublimite.
     regApTribSN: String(get('FISCAL_REG_AP_TRIB_SN', '1')),
+    // GRUPO IBS/CBS — por que vem DESLIGADO (E999, 27/12/2026).
+    // A Sefin recusou a DPS com HTTP 500 e {"Codigo":"E999","Descricao":"Erro
+    // nao catalogado"} — o codigo que ela usa quando nao consegue classificar o
+    // problema. A documentacao oficial (Perguntas Frequentes v1.2, temas 15 e
+    // 20) diz: "Regime do Simples Nacional: para ME, EPP e MEI, o preenchimento
+    // de IBS/CBS so e obrigatorio a partir de 1o de janeiro de 2027 — se a
+    // empresa nao optar por destacar voluntariamente antes disso, a nota e
+    // autorizada sem o grupo."
+    // Em 2026, para ME/EPP, o grupo e OPCIONAL. Manda-lo agora, no leiaute
+    // 1.02 — que ainda nao aceita os campos novos do Simples (regApIBSCBSSN,
+    // cAtvSN, opSimpNac=4) — deixa o grupo inconsistente para opSimpNac=3.
+    // Em 01/01/2027, ligar com FISCAL_IBSCBS=1.
+    ibscbs: String(get('FISCAL_IBSCBS', '0')) === '1',
   }
 }
 
@@ -310,22 +323,24 @@ function montarDps(cfg, trabalho) {
     // NT 009 v1.02: o grupo IBSCBS vem DEPOIS de valores, no fim do infDPS.
     // CST e cClassTrib ficam em IBSCBS/valores/trib (subiram de gIBSCBS).
     // finNFSe e indDest NAO ficam aqui: subiram para a raiz do infDPS.
-    '<IBSCBS>' +
-    '<indFinal>0</indFinal>' +
-    '<cIndOp>' +
-    esc(cfg.cIndOp) +
-    '</cIndOp>' +
-    '<valores>' +
-    '<trib>' +
-    '<CST>' +
-    esc(cfg.cst) +
-    '</CST>' +
-    '<cClassTrib>' +
-    esc(cfg.cClassTrib) +
-    '</cClassTrib>' +
-    '</trib>' +
-    '</valores>' +
-    '</IBSCBS>' +
+    (cfg.ibscbs
+      ? '<IBSCBS>' +
+        '<indFinal>0</indFinal>' +
+        '<cIndOp>' +
+        esc(cfg.cIndOp) +
+        '</cIndOp>' +
+        '<valores>' +
+        '<trib>' +
+        '<CST>' +
+        esc(cfg.cst) +
+        '</CST>' +
+        '<cClassTrib>' +
+        esc(cfg.cClassTrib) +
+        '</cClassTrib>' +
+        '</trib>' +
+        '</valores>' +
+        '</IBSCBS>'
+      : '') +
     '</infDPS>' +
     '</DPS>'
 
