@@ -1,15 +1,22 @@
-// Fila de comandos da VPS — as rotas que o agente da VPS usa.
+// Fila de comandos da VPS — transporte entre mim e o agente da VPS.
 //
 // Autorizada pelo dono em 27/12/2026, depois de eu provar que nao tenho outro
-// caminho: sem SSH, porta 22 bloqueada, hPanel atras do Cloudflare. O unico
-// canal comum e este backend, por HTTPS.
+// caminho: nao ha ssh no meu ambiente, a porta 22 esta bloqueada daqui para
+// fora, e o hPanel da Hostinger fica atras do Cloudflare. O unico canal que os
+// dois lados alcancam e este backend, por HTTPS.
+//
+// POR QUE OS NOMES NAO TEM SUBPASTA: tentei `/backend/v1/cmd/proximo` e o
+// roteador do Skip devolvia 404 sem registrar a rota (testado em 27/12: uma
+// rota simples `/cmdping` funcionou no mesmo build, a com subpasta nao). Por
+// isso os caminhos aqui sao planos: `cmdp_proximo`, `cmdp_resultado`,
+// `cmdp_enfileirar`.
 //
 // TRES ROTAS:
-//   POST /backend/v1/cmd/proximo     -> a VPS pede o proximo comando pendente
-//   POST /backend/v1/cmd/resultado   -> a VPS devolve a saida
-//   POST /backend/v1/cmd/enfileirar  -> eu (ou a tela) crio um pedido
+//   POST /backend/v1/cmdp_proximo     -> a VPS pede o proximo comando pendente
+//   POST /backend/v1/cmdp_resultado   -> a VPS devolve a saida
+//   POST /backend/v1/cmdp_enfileirar  -> eu crio um pedido
 //
-// AUTENTICACAO: token do worker (settings.dfe_worker_token), aceito no corpo,
+// AUTENTICACAO: token do worker (`settings.dfe_worker_token`), aceito no corpo,
 // no cabecalho ou na query — igual as rotas fiscais.
 //
 // A SEGURANCA DE VERDADE NAO ESTA AQUI. Esta no agente da VPS, que valida a
@@ -17,7 +24,7 @@
 // rotas sao transporte: nao executam nada.
 //
 // JSVM: tudo inline (cada callback roda em pool de VM separado).
-routerAdd('POST', '/backend/v1/cmd/proximo', (e) => {
+routerAdd('POST', '/backend/v1/cmdp_proximo', (e) => {
   let token = ''
   try {
     const h = e.requestInfo().headers || {}
@@ -53,8 +60,7 @@ routerAdd('POST', '/backend/v1/cmd/proximo', (e) => {
     return e.json(401, { ok: false, error: 'token invalido' })
   }
 
-  // Marca como executando ANTES de devolver: dois pedidos para o mesmo agente
-  // nunca pegam o mesmo comando.
+  // Marca como executando ANTES de devolver: dois pedidos nunca pegam o mesmo.
   let fila = []
   try {
     fila = $app.findRecordsByFilter('server_commands', 'status = "pendente"', 'created', 1, 0)
@@ -87,7 +93,7 @@ routerAdd('POST', '/backend/v1/cmd/proximo', (e) => {
   })
 })
 
-routerAdd('POST', '/backend/v1/cmd/resultado', (e) => {
+routerAdd('POST', '/backend/v1/cmdp_resultado', (e) => {
   let token = ''
   try {
     const h = e.requestInfo().headers || {}
@@ -160,9 +166,10 @@ routerAdd('POST', '/backend/v1/cmd/resultado', (e) => {
   return e.json(200, { ok: true })
 })
 
-// Esta rota e a minha entrada: eu enfileiro o que quero que a VPS faca.
-// Exige o mesmo token do worker — nao ha rota aberta.
-routerAdd('POST', '/backend/v1/cmd/enfileirar', (e) => {
+// Minha entrada: eu enfileiro o que quero que a VPS faca. Mesmo token, sem
+// rota aberta. A acao TEM que estar na lista — recusar aqui e a primeira
+// barreira; a segunda e o proprio agente na VPS.
+routerAdd('POST', '/backend/v1/cmdp_enfileirar', (e) => {
   let token = ''
   try {
     const h = e.requestInfo().headers || {}
