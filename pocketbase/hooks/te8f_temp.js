@@ -599,7 +599,10 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
         0,
       )
       for (let i = 0; i < todos.length; i++) {
-        const v = Number(todos[i].get('versao_seq') || 0)
+        // parseInt, NAO Number: neste JSVM Number() de valor vindo do record
+        // nao converte e a comparacao da sempre falso. Foi assim que danfe.js
+        // e fiscalModule-v1008.js ficaram com versao_seq = 0 (medido 27/12).
+        const v = parseInt(String(todos[i].get('versao_seq') || '0'), 10) || 0
         if (v > maior) maior = v
       }
     } catch (_) {}
