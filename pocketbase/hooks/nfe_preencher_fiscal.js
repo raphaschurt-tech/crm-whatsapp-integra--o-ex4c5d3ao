@@ -56,7 +56,12 @@ routerAdd('POST', '/backend/v1/nfe/preencher-fiscal', (e) => {
   // ---------- 1) ler as notas processadas e montar o mapa de NCM por código
   let notas = []
   try {
-    notas = $app.findRecordsByFilter('nfe_processed', "status = 'processada'", '', 100, 0)
+    // TODAS as notas, nao so as 'processada'. Medido em 27/12: o filtro por
+    // status='processada' pegava 8 notas e 11 itens — todos com NCM igual ao
+    // que o produto ja tinha. As outras 33 (32 pendente_reconciliacao + 1
+    // erro) somam 97 itens e sao exatamente onde estao os NCMs que faltam no
+    // cadastro. Filtrar por status deixava 90% do dado de fora.
+    notas = $app.findRecordsByFilter('nfe_processed', "id != ''", '', 300, 0)
   } catch (err) {
     return e.json(500, { ok: false, error: 'nfe_processed: ' + String(err) })
   }
