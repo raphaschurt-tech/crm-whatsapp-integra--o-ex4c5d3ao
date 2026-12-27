@@ -65,7 +65,9 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
     let maiorSeq = -1
     for (let i = 0; i < ms.length; i++) {
       const r = ms[i]
-      const seq = Number(r.get('versao_seq') || 0)
+      // parseInt, nao Number: neste JSVM Number() de valor vindo do record nao
+      // converte como esperado e a comparacao dava sempre falso (escolhido null).
+      const seq = parseInt(String(r.get('versao_seq') || '0'), 10) || 0
       if (seq > maiorSeq) {
         maiorSeq = seq
         melhor = r
@@ -225,7 +227,7 @@ routerAdd('POST', '/backend/v1/arq_worker', (e) => {
       0,
     )
     for (let i = 0; i < todos.length; i++) {
-      const v = Number(todos[i].get('versao_seq') || 0)
+      const v = parseInt(String(todos[i].get('versao_seq') || '0'), 10) || 0
       if (v > maior) maior = v
     }
   } catch (_) {}
