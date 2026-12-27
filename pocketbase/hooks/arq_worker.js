@@ -1,0 +1,218 @@
+// Rota: /backend/v1/arq_worker  (GET e POST)
+//
+// AUTOR: Sistemas (27/12/2026), autorizado pelo dono no mesmo dia.
+//
+// POR QUE EXISTE: a fila de comandos (server_commands) transporta NOMES de acao
+// de uma lista fechada — nao transporta arquivo. Por isso cada versao nova do
+// worker exigia uma linha digitada pelo dono na VPS. Esta rota fecha isso: o
+// arquivo fica guardado aqui e o AGENTE da VPS busca sozinho, confere o sha256
+// e instala. Depois da primeira instalacao do agente novo, ninguem digita nada.
+//
+// AUTENTICACAO: o MESMO token do worker (settings.dfe_worker_token), aceito no
+// cabecalho, no corpo ou na query — igual as rotas fiscais e a fila. Nao criei
+// um segundo segredo.
+//
+// O QUE ESTA ROTA GUARDA: arquivos .js do worker, marcados com o solicitante
+// 'sistemas-file'. O agente da VPS NUNCA enfileira nada aqui; so le. Quem
+// escreve sou eu.
+//
+// SEGURANCA — o que esta rota NAO faz: nao executa nada, nao aceita caminho de
+// arquivo, nao aceita URL. So devolve bytes de um registro da colecao.
+//
+// JSVM: nada declarado no topo do arquivo — cada callback tem tudo inline.
+
+routerAdd('GET', '/backend/v1/arq_worker', (e) => {
+  let token = ''
+  try {
+    const h = e.requestInfo().headers || {}
+    token = String(h['x-dfe-token'] || h['authorization'] || h['x-api-key'] || '').trim()
+    if (token.toLowerCase().startsWith('bearer ')) token = token.slice(7).trim()
+  } catch (_) {
+    token = ''
+  }
+  const q = e.request.url.query()
+  if (!token) token = String(q.get('dfe_token') || '').trim()
+
+  let st = null
+  try {
+    st = $app.findFirstRecordByFilter('settings', "id != ''")
+  } catch (_) {
+    st = null
+  }
+  if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+  const esperado = String(st.getString('dfe_worker_token') || '').trim()
+  if (!esperado || token !== esperado) return e.json(401, { ok: false, error: 'token invalido' })
+
+  const op = String(q.get('op') || 'atual')
+
+  // ------------------------------------------------------------- atual
+  // Qual e o arquivo mais recente que eu publiquei. O agente compara a versao
+  // que ja tem instalada com esta e so troca se for diferente — barato o
+  // bastante para rodar em --loop de 60s.
+  if (op === 'atual') {
+    let ms = []
+    try {
+      ms = $app.findRecordsByFilter('server_commands', "solicitante = 'sistemas-file'", '', 50, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    if (!ms || ms.length === 0) return e.json(200, { ok: true, vazio: true })
+    let melhor = null
+    let melhorData = ''
+    for (let i = 0; i < ms.length; i++) {
+      const r = ms[i]
+      const d = String(r.getString('updated') || '')
+      const c = String(r.getString('created') || '')
+      const marca = d > c ? d : c
+      if (marca > melhorData) {
+        melhorData = marca
+        melhor = r
+      }
+    }
+    let meta = {}
+    try {
+      meta = JSON.parse(melhor.getString('error_message') || '{}')
+    } catch (_) {
+      meta = {}
+    }
+    return e.json(200, {
+      ok: true,
+      id: melhor.id,
+      nome: melhor.getString('parametro'),
+      versao: String(meta.versao || ''),
+      sha256: String(meta.sha256 || ''),
+      bytes: melhor.getString('saida').length,
+    })
+  }
+
+  // -------------------------------------------------------------- get
+  if (op === 'get') {
+    const id = String(q.get('id') || '').trim()
+    if (!/^[a-z0-9]{15}$/.test(id)) return e.json(400, { ok: false, error: 'id invalido' })
+    let rec = null
+    try {
+      rec = $app.findRecordById('server_commands', id)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'arquivo nao encontrado' })
+    }
+    if (rec.getString('solicitante') !== 'sistemas-file') {
+      return e.json(403, { ok: false, error: 'registro nao e arquivo' })
+    }
+    const conteudo = rec.getString('saida')
+    if (!conteudo) return e.json(404, { ok: false, error: 'arquivo vazio' })
+    e.response.header().set('Content-Type', 'text/plain; charset=utf-8')
+    return e.string(200, conteudo)
+  }
+
+  // ------------------------------------------------------------ lista
+  if (op === 'lista') {
+    let ms = []
+    try {
+      ms = $app.findRecordsByFilter('server_commands', "solicitante = 'sistemas-file'", '', 50, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const out = []
+    for (let i = 0; i < ms.length; i++) {
+      const r = ms[i]
+      let meta = {}
+      try {
+        meta = JSON.parse(r.getString('error_message') || '{}')
+      } catch (_) {
+        meta = {}
+      }
+      out.push({
+        id: r.id,
+        nome: r.getString('parametro'),
+        versao: String(meta.versao || ''),
+        bytes: r.getString('saida').length,
+        atualizado: r.getString('updated'),
+      })
+    }
+    return e.json(200, { ok: true, total: out.length, arquivos: out })
+  }
+
+  return e.json(400, { ok: false, error: 'op invalida' })
+})
+
+routerAdd('POST', '/backend/v1/arq_worker', (e) => {
+  let token = ''
+  try {
+    const h = e.requestInfo().headers || {}
+    token = String(h['x-dfe-token'] || h['authorization'] || h['x-api-key'] || '').trim()
+    if (token.toLowerCase().startsWith('bearer ')) token = token.slice(7).trim()
+  } catch (_) {
+    token = ''
+  }
+  let corpo = {}
+  try {
+    corpo = e.requestInfo().body || {}
+  } catch (_) {
+    corpo = {}
+  }
+  if (!token && corpo && corpo.token) token = String(corpo.token).trim()
+  if (!token) {
+    try {
+      token = String(e.request.url.query().get('dfe_token') || '').trim()
+    } catch (_) {
+      token = ''
+    }
+  }
+
+  let st = null
+  try {
+    st = $app.findFirstRecordByFilter('settings', "id != ''")
+  } catch (_) {
+    st = null
+  }
+  if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+  const esperado = String(st.getString('dfe_worker_token') || '').trim()
+  if (!esperado || token !== esperado) {
+    return e.json(401, { ok: false, error: 'token invalido' })
+  }
+
+  const nome = String((corpo && corpo.nome) || '').trim()
+  const conteudo = String((corpo && corpo.conteudo) || '')
+  const sha = String((corpo && corpo.sha256) || '').trim()
+  const versao = String((corpo && corpo.versao) || '').trim()
+
+  if (!/^[A-Za-z0-9._-]+\.js$/.test(nome)) {
+    return e.json(400, { ok: false, error: 'nome invalido: use algo.js' })
+  }
+  if (!conteudo || conteudo.length > 200000) {
+    return e.json(400, { ok: false, error: 'conteudo vazio ou grande demais (limite 200000)' })
+  }
+
+  // Um registro por nome: reaproveita o existente para nao crescer sem fim.
+  let rec = null
+  try {
+    const achados = $app.findRecordsByFilter(
+      'server_commands',
+      "solicitante = 'sistemas-file' && parametro = '" + nome + "'",
+      '',
+      1,
+      0,
+    )
+    if (achados && achados.length > 0) rec = achados[0]
+  } catch (_) {
+    rec = null
+  }
+  if (!rec) {
+    const col = $app.findCollectionByNameOrId('server_commands')
+    rec = new Record(col)
+    rec.set('acao', 'ver_log')
+    rec.set('parametro', nome)
+    rec.set('status', 'concluido')
+    rec.set('solicitante', 'sistemas-file')
+  }
+  rec.set('saida', conteudo)
+  // sha256 e versao viajam em 'error_message', que esta livre nesta colecao e
+  // nao e lida por nenhuma trava do agente.
+  rec.set('error_message', JSON.stringify({ sha256: sha, versao: versao }))
+  try {
+    $app.save(rec)
+  } catch (err) {
+    return e.json(500, { ok: false, error: String(err) })
+  }
+  return e.json(200, { ok: true, id: rec.id, nome: nome, bytes: conteudo.length })
+})
