@@ -76,6 +76,39 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
   }
 
+  if (op === 'diagseq') {
+    // Chama arq_worker?op=atual&diag=1 com o token do worker, para eu ver o
+    // tipo real do valor de versao_seq sem precisar do token na mao.
+    let st = null
+    try {
+      st = $app.findFirstRecordByFilter('settings', "id != ''")
+    } catch (_) {
+      st = null
+    }
+    if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+    const tk = String(st.getString('dfe_worker_token') || '').trim()
+    let ms = []
+    try {
+      ms = $app.findRecordsByFilter('server_commands', "solicitante = 'sistemas-file'", '', 50, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const insp = []
+    for (let j = 0; j < ms.length; j++) {
+      const rr = ms[j]
+      insp.push({
+        nome: rr.getString('parametro'),
+        rawGet: String(rr.get('versao_seq')),
+        tipoGet: typeof rr.get('versao_seq'),
+        intGet: rr.getInt('versao_seq'),
+        strGet: rr.getString('versao_seq'),
+        metaLen: String(rr.getString('meta') || '').length,
+        metaRaw: String(rr.getString('meta') || '').slice(0, 80),
+      })
+    }
+    return e.json(200, { ok: true, tokenLen: tk.length, itens: insp })
+  }
+
   if (op === 'criarnota') {
     // Cria uma NFS-e de teste na fila, para provar o caminho depois do
     // PED-0011 autorizado. Competencia e valor vem por query.
