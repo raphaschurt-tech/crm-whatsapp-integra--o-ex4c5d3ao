@@ -77,7 +77,7 @@ const INTERVALO_MS = Number(process.env.FISCAL_INTERVAL_MS || 60000)
 // a mensagem NOVA, mas o ciclo real continuou falhando com "Unsupported PKCS12
 // PFX data" — que so existe no codigo ANTIGO. Olhando a tela nao dava para
 // saber qual versao estava rodando. Agora a primeira linha responde.
-const VERSAO_WORKER = '0.0.998-ca-sefin'
+const VERSAO_WORKER = '0.0.999-regaptrib'
 console.log('[FISCAL-VERSAO] ' + VERSAO_WORKER)
 
 const HOSTS = {
@@ -120,6 +120,14 @@ function carregarConfig() {
     cClassTrib: String(get('FISCAL_CCLASS_TRIB', '000001')),
     cst: String(get('FISCAL_CST', '000')),
     opSimplesNacional: Number(get('FISCAL_OP_SIMPLES', 3)), // 3 = ME/EPP
+    // REGIME DE APURACAO PELO SIMPLES (E0166 — rejeicao real de 27/12/2026).
+    // `regApTribSN` e OBRIGATORIO quando opSimpNac = 3 (ME/EPP); sem ele a Sefin
+    // recusa a DPS. Valores:
+    //   1 = tributos federais E municipal apurados pelo Simples Nacional
+    //   2 = federais pelo SN e o ISSQN por fora, pela legislacao municipal
+    //   3 = federais e municipal por fora do SN
+    // Padrao 1: caso normal de ME/EPP que nao ultrapassou sublimite.
+    regApTribSN: String(get('FISCAL_REG_AP_TRIB_SN', '1')),
   }
 }
 
@@ -259,6 +267,7 @@ function montarDps(cfg, trabalho) {
     '<opSimpNac>' +
     cfg.opSimplesNacional +
     '</opSimpNac>' +
+    (cfg.opSimplesNacional === 3 ? '<regApTribSN>' + esc(cfg.regApTribSN) + '</regApTribSN>' : '') +
     '<regEspTrib>0</regEspTrib>' +
     '</regTrib>' +
     '</prest>' +
