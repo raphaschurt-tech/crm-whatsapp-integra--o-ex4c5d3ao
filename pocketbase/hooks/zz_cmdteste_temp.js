@@ -1,78 +1,15 @@
-// TEMPORARIO — teste ponta a ponta da fila de comandos.
-// Prova enfileirar, reservar e concluir sem depender do token do worker (que so
-// existe na VPS). Ordenacao: usa 'id' porque 'created' nao e ordenavel nesta
-// colecao no Skip (descoberto neste teste: "invalid sort field created").
-// Removido logo apos o teste.
+// STUB — rota `cmdteste` desativada em 27/12/2026, logo apos o teste.
+//
+// Provou o ciclo completo da fila de comandos: enfileirar -> reservar
+// (pendente vira executando) -> concluir com saida. Tambem revelou duas coisas
+// que foram corrigidas:
+//   1. `/backend/v1/cmd/<algo>` nao registra no roteador do Skip (404 sem erro
+//      de build) — as rotas viraram planas: cmdp_proximo, cmdp_resultado,
+//      cmdp_enfileirar.
+//   2. ordenar por 'created' da erro nesta colecao ("invalid sort field") —
+//      a reserva usa ordem padrao.
+//
+// Apagar o arquivo NAO remove a rota. Por isso o stub 404.
 routerAdd('GET', '/backend/v1/cmdteste', (e) => {
-  let chave = ''
-  let acao = 'status'
-  let param = ''
-  let fase = 'enfileirar'
-  try {
-    const q = e.request.url.query()
-    chave = String(q.get('k') || '').trim()
-    acao = String(q.get('acao') || 'status')
-    param = String(q.get('param') || '')
-    fase = String(q.get('fase') || 'enfileirar')
-  } catch (_) {}
-  if (chave !== 'TESTECMD279') {
-    return e.json(404, { ok: false, error: 'not found' })
-  }
-
-  const col = $app.findCollectionByNameOrId('server_commands')
-  const resultado = { fase: fase }
-
-  try {
-    if (fase === 'enfileirar') {
-      const rec = new Record(col)
-      rec.set('acao', acao)
-      rec.set('parametro', param)
-      rec.set('status', 'pendente')
-      rec.set('solicitante', 'teste-e2e')
-      $app.save(rec)
-      resultado.id = rec.id
-    } else if (fase === 'reservar') {
-      const fila = $app.findRecordsByFilter('server_commands', 'status = "pendente"', '', 1, 0)
-      if (!fila || fila.length === 0) {
-        resultado.vazio = true
-      } else {
-        const rec = fila[0]
-        rec.set('status', 'executando')
-        rec.set('executado_em', new Date().toISOString())
-        $app.save(rec)
-        resultado.id = rec.id
-        resultado.acao_reservada = rec.getString('acao')
-        resultado.parametro = rec.getString('parametro')
-      }
-    } else if (fase === 'concluir') {
-      const alvo = String(param || '')
-      if (!alvo) return e.json(400, { ok: false, error: 'param deve ser o id' })
-      const rec = $app.findRecordById('server_commands', alvo)
-      rec.set('status', 'concluido')
-      rec.set('saida', 'saida de teste do ciclo completo')
-      rec.set('duracao_ms', 1234)
-      $app.save(rec)
-      resultado.id = alvo
-    }
-  } catch (err) {
-    return e.json(500, { ok: false, error: String(err) })
-  }
-
-  let lista = []
-  try {
-    lista = $app.findRecordsByFilter('server_commands', 'id != ""', '', 8, 0)
-  } catch (_) {}
-  const itens = []
-  for (let i = 0; i < lista.length; i++) {
-    const r = lista[i]
-    itens.push({
-      id: r.id,
-      acao: r.getString('acao'),
-      parametro: r.getString('parametro'),
-      status: r.getString('status'),
-      saida: String(r.getString('saida') || '').slice(0, 300),
-    })
-  }
-  resultado.fila = itens
-  return e.json(200, Object.assign({ ok: true }, resultado))
+  return e.json(404, { ok: false, error: 'not found' })
 })
