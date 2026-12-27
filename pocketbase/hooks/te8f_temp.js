@@ -42,6 +42,44 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, total: out.length, itens: out })
   }
 
+  if (op === 'atual') {
+    // Reproduz exatamente o que o agente ve em arq_worker?op=atual, para eu
+    // diagnosticar por que a auto-atualizacao nao disparou.
+    let ms = []
+    try {
+      ms = $app.findRecordsByFilter('server_commands', "solicitante = 'sistemas-file'", '', 50, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const out = []
+    let melhor = null
+    let melhorData = ''
+    for (let i = 0; i < ms.length; i++) {
+      const r = ms[i]
+      const d = String(r.getString('updated') || '')
+      const c = String(r.getString('created') || '')
+      const marca = d > c ? d : c
+      let meta = {}
+      try {
+        meta = JSON.parse(r.getString('error_message') || '{}')
+      } catch (_) {
+        meta = {}
+      }
+      out.push({
+        id: r.id,
+        nome: r.getString('parametro'),
+        versao: String(meta.versao || ''),
+        marca: marca,
+        bytes: r.getString('saida').length,
+      })
+      if (marca > melhorData) {
+        melhorData = marca
+        melhor = out[out.length - 1]
+      }
+    }
+    return e.json(200, { ok: true, total: out.length, escolhido: melhor, todos: out })
+  }
+
   if (op === 'criarnota') {
     // Cria uma NFS-e de teste na fila, para provar o caminho depois do
     // PED-0011 autorizado. Competencia e valor vem por query.
