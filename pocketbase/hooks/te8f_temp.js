@@ -15,6 +15,34 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
   const q = e.request.url.query()
   const op = String(q.get('op') || '')
 
+  if (op === 'enq') {
+    const acao = String(q.get('acao') || '')
+    const permitidas = [
+      'status',
+      'rodar_dry',
+      'rodar_ciclo',
+      'listar_pm2',
+      'ver_log',
+      'atualizar_worker',
+      'reiniciar_pm2',
+    ]
+    if (permitidas.indexOf(acao) === -1) {
+      return e.json(400, { ok: false, error: 'acao fora da lista' })
+    }
+    const col = $app.findCollectionByNameOrId('server_commands')
+    const rec = new Record(col)
+    rec.set('acao', acao)
+    rec.set('parametro', String(q.get('parametro') || '').slice(0, 190))
+    rec.set('status', 'pendente')
+    rec.set('solicitante', 'sistemas-teste')
+    try {
+      $app.save(rec)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    return e.json(200, { ok: true, id: rec.id, acao: acao })
+  }
+
   if (op === 'ping') {
     const col = $app.findCollectionByNameOrId('server_commands')
     const rec = new Record(col)
