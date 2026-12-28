@@ -65,6 +65,11 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
     let maiorSeq = -1
     for (let i = 0; i < ms.length; i++) {
       const r = ms[i]
+      // SO fiscalModule aqui. Sem este filtro, ao publicar o nfeModule.js o
+      // op=atual passou a devolve-lo como se fosse o fiscalModule, e o agente
+      // baixou o conteudo errado e recusou por sha (medido 28/12 05:09).
+      // Os auxiliares sao servidos por op=arquivos.
+      if (!/^fiscalModule/i.test(String(r.getString('parametro') || ''))) continue
       // parseInt, nao Number: neste JSVM Number() de valor vindo do record nao
       // converte como esperado e a comparacao dava sempre falso (escolhido null).
       const seq = parseInt(String(r.get('versao_seq') || '0'), 10) || 0
@@ -137,6 +142,10 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
       const r = ms[i]
       const nome = String(r.getString('parametro') || '')
       if (!nome) continue
+      // SO o nome canonico de cada arquivo. No historico ha 12 versoes
+      // 'fiscalModule-v####.js'; sem este filtro o agente tentaria instalar
+      // todas e poderia terminar com uma antiga por cima da atual.
+      if (!/^(fiscalModule|nfeModule|danfe|agente-crm)\.js$/.test(nome)) continue
       const seq = parseInt(String(r.get('versao_seq') || '0'), 10) || 0
       const atual = porNome[nome]
       if (!atual || seq > atual.seq) {
