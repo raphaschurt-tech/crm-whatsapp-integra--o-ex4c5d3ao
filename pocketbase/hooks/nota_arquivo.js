@@ -1,53 +1,43 @@
-// Rota: /backend/v1/nota_arquivo  (recebe e guarda o PDF do DANFE)
+// Rota: /backend/v1/nota_arquivo  (recebe e guarda os PDFs da nota)
 // Rota: /backend/v1/nota_pdf      (link PUBLICO ASSINADO — o cliente abre no celular)
 //
 // PEDIDO DO DONO (28/12): "quando enviar a nota tem que ser o pdf que vem todas
 // informacao, o que enviou e codigo".
 //
-// POR QUE EXISTE A ROTA PUBLICA `nota_pdf`:
-// medi, no JSVM do Skip, as tres formas de anexar arquivo no e-mail do
-// PocketBase (array de {filename,path}, mapa nome->leitor, mapa nome->string) e
-// AS TRES recusam com "Go struct conversion error: could not convert ... to
-// io.Reader". Ou seja: ANEXAR PDF NO E-MAIL NAO E POSSIVEL por hook neste
-// ambiente. A saida e um LINK que abre o PDF no celular.
+// A OS TEM SERVICO E PRODUTO, ENTAO SAO DOIS DOCUMENTOS (28/12):
+//   tipo 'danfe'    -> DANFE da NF-e (produto), gerado no worker
+//   tipo 'nfse-doc' -> documento da NFS-e (servico), gerado no worker
+// O `meta.tipo` diz qual e qual, e a rota de envio manda os dois ao cliente.
 //
 // ┌──────────────────────────────────────────────────────────────────────────┐
-// │ DEFEITO GRAVE QUE O DONO ACHOU (28/12) E A CAUSA RAIZ                   │
+// │ DEFEITO DE 28/12 — O LINK DA NFS-e DAVA 403                             │
 // │                                                                          │
-// │ Ele abriu a nota pelo link e viu o PDF SEM O LOGO e com acento quebrado  │
-// │ ("SÃ‰RIE"). O arquivo guardado estava CERTO — o defeito era na ENTREGA.  │
-// │                                                                          │
-// │ Causa: a rota devolvia `e.string(200, bin)`, onde `bin = atob(b64)`.     │
-// │ `atob` devolve uma string onde cada caractere tem o codigo do byte       │
-// │ (0-255). O `e.string` grava essa string em UTF-8, e todo byte acima de   │
-// │ 0x7F vira DOIS bytes. Resultado: PDF de 30.967 bytes servido como 40.144 │
-// │ — cada acento e cada byte do JPEG da logo foram inflados.                │
-// │   - acento: C9 (Latin-1, certo) -> C3 89 (UTF-8) -> leitor WinAnsi mostra │
-// │     "Ã‰";                                                                 │
-// │   - logo: o JPEG comeca em FF D8 FF e chegou como C3 BF C3 98 C3 BF ...  │
-// │     O leitor descarta o XObject quebrado e imprime a pagina SEM a logo.  │
-// │                                                                          │
-// │ Prova: pegar os 40.144 bytes servidos, decodificar UTF-8 e reencodar     │
-// │ Latin-1 devolve 30.967 bytes, com `S\xC9RIE` e o JPEG comecando em FF D8 │
-// │ FF — e esse PDF renderiza COM logo e acento certo.                       │
-// │                                                                          │
-// │ Correcao: devolver BYTES (`e.blob`), nunca string. `atob` -> Uint8Array. │
+// │ Esta rota pegava o PRIMEIRO registro da OS (`achados[0]`), calculava o   │
+// │ token com o parametro DELE e comparava. Com dois documentos na OS, o     │
+// │ primeiro e o DANFE — entao o link assinado da NFS-e nunca conferia e     │
+// │ voltava "link invalido".                                                 │
+// │ Correcao: percorrer TODOS os documentos da OS e usar o que o token       │
+// │ confere. Assim o mesmo endereco serve os dois, e o token e o que         │
+// │ identifica o arquivo.                                                    │
 // └──────────────────────────────────────────────────────────────────────────┘
 //
+// ANEXAR PDF NO E-MAIL NAO E POSSIVEL neste ambiente: medi as tres formas de
+// `attachments` e todas recusam ("could not convert ... to io.Reader") — o
+// defeito e o binding do JSVM, nao o servidor de e-mail. Por isso o link.
+//
 // SEGURANCA DO LINK: token = sha256(os + '|' + parametro + segredo), 32 chars.
+// Sem o segredo ninguem monta o token; sem o token a rota nao entrega nada.
+// O segredo e o `dfe_worker_token`, que nao circula no chat.
 //
 // ONDE GUARDA: `server_commands` com `solicitante = 'sistemas-nota'`, campo
-// `saida` (limite 100.000 caracteres). DANFE de ~31 KB vira ~41 KB em base64.
+// `saida` (limite 100.000 caracteres).
 //
 // ARMADILHA: `findRecordsByFilter` em `server_commands` com sort `-created`
-// devolve VAZIO SEM ERRO. Por isso NENHUMA consulta aqui usa sort.
+// devolve VAZIO SEM ERRO. Por isso nenhuma consulta aqui usa sort.
 //
-// JSVM: tudo inline, sem helper de topo.
-
-// NOTA (armadilha do JSVM): funcao de TOPO nao e visivel dentro do callback do
-// routerAdd — cada rota roda em pool de VM separado. Por isso a conversao de
-// base64 para bytes e feita INLINE em cada rota que serve o PDF. Nao criar
-// helper de topo aqui: ja quebrou o financeiro em 26/12.
+// JSVM: funcao de TOPO nao e visivel dentro do callback do routerAdd — cada
+// rota roda em pool de VM separado. Por isso a conversao base64->bytes e feita
+// INLINE em cada rota que serve o PDF.
 
 routerAdd('POST', '/backend/v1/nota_arquivo', (e) => {
   let corpo = {}
@@ -161,25 +151,34 @@ routerAdd('GET', '/backend/v1/nota_pdf', (e) => {
   const segredo = String(st.getString('dfe_worker_token') || '').trim()
   if (!segredo) return e.json(500, { ok: false, error: 'sem segredo configurado' })
 
-  let rec = null
+  // TODOS os documentos da OS, nao so o primeiro: a OS tem DANFE (produto) e
+  // documento da NFS-e (servico), e o token diz qual dos dois foi pedido.
+  let achados = []
   try {
-    const achados = $app.findRecordsByFilter(
+    achados = $app.findRecordsByFilter(
       'server_commands',
       "solicitante = 'sistemas-nota' && parametro ~ {:o}",
       '',
-      1,
+      10,
       0,
       { o: os },
     )
-    if (achados && achados.length > 0) rec = achados[0]
   } catch (_) {
-    rec = null
+    achados = []
   }
-  if (!rec) return e.json(404, { ok: false, error: 'nota nao encontrada' })
+  if (!achados || achados.length === 0)
+    return e.json(404, { ok: false, error: 'nota nao encontrada' })
 
-  const parametro = String(rec.getString('parametro') || '')
-  const esperado = $security.sha256(os + '|' + parametro + '|' + segredo).slice(0, 32)
-  if (tk !== esperado) return e.json(403, { ok: false, error: 'link invalido' })
+  let rec = null
+  for (let i = 0; i < achados.length; i++) {
+    const par = String(achados[i].getString('parametro') || '')
+    const esperado = $security.sha256(os + '|' + par + '|' + segredo).slice(0, 32)
+    if (tk === esperado) {
+      rec = achados[i]
+      break
+    }
+  }
+  if (!rec) return e.json(403, { ok: false, error: 'link invalido' })
 
   const b64 = String(rec.getString('saida') || '')
   if (!b64) return e.json(404, { ok: false, error: 'PDF vazio' })
@@ -206,7 +205,8 @@ routerAdd('GET', '/backend/v1/nota_pdf', (e) => {
       'Content-Disposition',
       'inline; filename="' + nomeArq.replace(/[^A-Za-z0-9._-]/g, '') + '"',
     )
-  // BYTES, nao string. `e.string` grava em UTF-8 e destroi binario.
+  // BYTES, nao string. `e.string` grava em UTF-8 e destroi binario (foi o que
+  // apagou a logo e quebrou os acentos em 28/12).
   return e.blob(200, 'application/pdf', bytes)
 })
 
@@ -268,6 +268,7 @@ routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
 
   const id = String(q.get('id') || '').trim()
   const osCode = String(q.get('order_code') || '').trim()
+  const tipoPedido = String(q.get('tipo') || '').trim()
 
   let rec = null
   try {
@@ -281,11 +282,26 @@ routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
         'server_commands',
         "solicitante = 'sistemas-nota' && parametro ~ {:p}",
         '',
-        1,
+        10,
         0,
         { p: osCode },
       )
-      if (achados && achados.length > 0) rec = achados[0]
+      for (let i = 0; i < achados.length; i++) {
+        if (!tipoPedido) {
+          rec = achados[i]
+          break
+        }
+        let m = {}
+        try {
+          m = JSON.parse(achados[i].getString('meta') || '{}')
+        } catch (_) {
+          m = {}
+        }
+        if (String(m.tipo || '') === tipoPedido) {
+          rec = achados[i]
+          break
+        }
+      }
     }
   } catch (_) {
     rec = null
