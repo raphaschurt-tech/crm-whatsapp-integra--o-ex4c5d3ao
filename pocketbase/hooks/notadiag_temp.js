@@ -1,17 +1,17 @@
-// TEMPORARIO — diagnostico de ENTREGA do e-mail da nota (28/12)
+// TEMPORARIO — prova de entrega do E-MAIL DA NOTA como o cliente recebe (28/12)
 // Rota: /backend/v1/notadiag?chave=...&os=PED-0013[&enviar=1][&para=...]
 //
-// POR QUE EXISTE: o log do CRM diz "email sent" para a nota das 14:42, mas o
-// dono diz que nada chegou. "Sent" no log significa que o servidor SMTP aceitou
-// a mensagem — NAO significa que ela chegou na caixa de alguem. As hipoteses
-// que se medem:
-//   (a) o e-mail foi para o endereco do CLIENTE (Natalia), nao para o dono;
-//   (b) o e-mail do cliente esta vazio ou errado no cadastro;
-//   (c) o Gmail aceitou e descartou/colocou em spam.
+// POR QUE EXISTE: o dono confirmou que o e-mail chegou as 11:42 SEM anexo.
+// Isso bate com o que eu medi: este ambiente (binding do JSVM) nao consegue
+// entregar arquivo ao mailer — as tres formas de `attachments` recusam com
+// "could not convert ... to io.Reader". Logo:
+//   - Anexar PDF no e-mail: IMPOSSIVEL aqui (medido, nao suposto).
+//   - WhatsApp: o PDF vai ANEXADO e a Z-API confirmou entrega.
+//   - E-mail: leva um LINK assinado que abre o PDF no celular, sem login.
 //
-// Esta rota devolve, com o MESMO codigo do envio real: o e-mail do cliente, o
-// remetente configurado e quantas notas autorizadas existem. Com `enviar=1`
-// dispara um e-mail de verdade para o endereco pedido e diz o erro, se houver.
+// Este diagnostico monta a mensagem COM O MESMO CORPO do envio real (texto,
+// chave e link) e dispara por par&acirc;metro, para o dono ver com os proprios
+// olhos o que o cliente recebe. Com enviar=0 so relata o estado.
 //
 // Vira stub 404 quando o ciclo fechar.
 
@@ -45,18 +45,20 @@ routerAdd('GET', '/backend/v1/notadiag', (e) => {
     }
   } catch (_) {}
 
-  let autorizadas = 0
+  // notas autorizadas (mesma consulta do envio real)
+  let autorizadas = []
   try {
-    const fila = $app.findRecordsByFilter(
+    autorizadas = $app.findRecordsByFilter(
       'fiscal_queue',
       'order = {:o} && status = "autorizada"',
-      '',
+      '-created',
       10,
       0,
       { o: order.id },
     )
-    autorizadas = (fila || []).length
-  } catch (_) {}
+  } catch (_) {
+    autorizadas = []
+  }
 
   let s = null
   try {
@@ -67,16 +69,83 @@ routerAdd('GET', '/backend/v1/notadiag', (e) => {
   const de = String((s.meta && s.meta.senderAddress) || '')
   const nomeDe = String((s.meta && s.meta.senderName) || '')
 
+  // ---- PDF e link (mesma logica de orders/enviar-nota) ----
+  let pdfB64 = ''
+  let parametro = ''
+  try {
+    const arqs = $app.findRecordsByFilter(
+      'server_commands',
+      "solicitante = 'sistemas-nota' && parametro ~ {:o}",
+      '',
+      1,
+      0,
+      { o: codigo },
+    )
+    if (arqs && arqs.length > 0) {
+      pdfB64 = String(arqs[0].getString('saida') || '')
+      parametro = String(arqs[0].getString('parametro') || '')
+    }
+  } catch (_) {}
+
+  let pdfLink = ''
+  if (pdfB64 && parametro) {
+    try {
+      const segredo = String(s.getString ? s.getString('dfe_worker_token') || '' : '').trim()
+      let seg = segredo
+      if (!seg) {
+        const st = $app.findFirstRecordByFilter('settings', "id != ''")
+        seg = String(st.getString('dfe_worker_token') || '').trim()
+      }
+      const tk = $security.sha256(codigo + '|' + parametro + '|' + seg).slice(0, 32)
+      pdfLink =
+        'https://crm-whatsapp-integracao-aee3e.shrd00.internal.goskip.dev' +
+        '/backend/v1/nota_pdf?os=' +
+        encodeURIComponent(codigo) +
+        '&t=' +
+        tk
+    } catch (_) {}
+  }
+
+  // ---- corpo igual ao do envio real ----
+  const linhas = []
+  linhas.push('*' + (cli.nome || 'Cliente') + '*, segue a nota da OS ' + codigo + '.')
+  linhas.push('')
+  for (let i = 0; i < autorizadas.length; i++) {
+    const n = autorizadas[i]
+    const tipo = n.getString('document_type') === 'nfe' ? 'NF-e' : 'NFS-e'
+    linhas.push(
+      tipo +
+        ' n ' +
+        String(Number(n.get('number') || 0)) +
+        '/' +
+        String(n.getString('series') || '') +
+        (n.getString('access_key') ? '\nChave: ' + n.getString('access_key') : ''),
+    )
+    linhas.push('')
+  }
+  if (pdfLink) {
+    linhas.push('*Baixe o PDF da nota aqui:*')
+    linhas.push(pdfLink)
+    linhas.push('')
+  }
+  linhas.push('Qualquer duvida e so chamar.')
+  const texto = linhas.join('\n')
+
   const out = {
     ok: true,
     os: codigo,
     cliente: cli,
-    notas_autorizadas: autorizadas,
+    notas_autorizadas: autorizadas.length,
+    tem_pdf: !!pdfB64,
+    bytes_b64: pdfB64.length,
+    parametro: parametro,
+    link_pdf: pdfLink,
     smtp_host: String(s.smtp.host || ''),
     smtp_port: Number(s.smtp.port || 0),
     remetente: de,
     nome_remetente: nomeDe,
     tem_senha: !!String(s.smtp.password || ''),
+    corpo: texto,
     enviou: false,
   }
 
@@ -91,11 +160,24 @@ routerAdd('GET', '/backend/v1/notadiag', (e) => {
     const msg = new MailerMessage()
     msg.from = { address: de, name: nomeDe || 'RPA Auto Parts' }
     msg.to = [{ address: para }]
-    msg.subject = 'Diagnostico de entrega — RPA Auto Parts'
-    msg.text =
-      'Teste de entrega do CRM.\n\nSe voce recebeu isto, o caminho ate este endereco funciona.'
+    msg.subject = 'Nota da OS ' + codigo + ' — RPA Auto Parts'
+    msg.text = texto.replace(/\*+/g, '')
+
+    let htmlTexto = texto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    if (pdfLink) {
+      htmlTexto = htmlTexto.replace(
+        pdfLink,
+        '<a href="' +
+          pdfLink +
+          '" style="color:#1d4ed8;font-weight:bold">' +
+          'Clique aqui para abrir o PDF da nota</a>',
+      )
+    }
     msg.html =
-      '<p>Teste de entrega do CRM.</p><p>Se voce recebeu isto, o caminho ate este endereco funciona.</p>'
+      '<div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6;">' +
+      htmlTexto.replace(/\*(.+?)\*/g, '<b>$1</b>').replace(/\n/g, '<br>') +
+      '</div>'
+
     mailer.send(msg)
     out.enviou = true
   } catch (err) {
