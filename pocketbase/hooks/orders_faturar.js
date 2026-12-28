@@ -322,6 +322,39 @@ routerAdd(
     brutoTotal = Math.round(brutoTotal * 100) / 100
     liquidoTotal = Math.round(liquidoTotal * 100) / 100
 
+    // ---------------- FRETE CIF COMO LINHA DE RECEBIMENTO ----------------
+    //
+    // PEDIDO DO DONO (28/12): "Quero que o frete vire uma linha de título a
+    // receber junto com o faturamento".
+    //
+    // POR QUE ELE PRECISA DISSO: no CIF (modFrete 0) ele cobra o frete do
+    // cliente e repassa a transportadora. O frete ja entra no valor da NOTA
+    // (vNF) desde a correcao de hoje — mas sem titulo o CRM cobrava menos do
+    // que a nota declarava. A nota dizia R$ 250 e o contas a receber, R$ 100.
+    //
+    // COMO ENTRA: um titulo PROPRIO, e nao somado nos titulos dos itens. Somar
+    // no item foi descartado de proposito: o frete nao tem taxa de maquininha
+    // (a transportadora leva o valor cheio) e somar dentro do grupo "cartao"
+    // faria a taxa percentual morder o frete, cobrando do cliente um valor que
+    // ele nao pagou e reduzindo o que sobra para repassar.
+    //
+    // VENCIMENTO: o mesmo do primeiro vencimento da venda (boleto -> prazo do
+    // boleto; cartao -> a vista; 1o titulo). Frete nao se parcela: e um valor
+    // único.
+    //
+    // SO CIF: FOB o cliente paga a transportadora direto, e sem frete nao ha o
+    // que cobrar. Nesses dois casos nada e criado — nem titulo de R$ 0,00.
+    const freteModoOs = String(order.getString('frete_modo') || 'sem_frete')
+    const freteValorOs = Math.round(Number(order.get('frete_valor') || 0) * 100) / 100
+    const freteCif = freteModoOs === 'cif' && freteValorOs > 0
+    const freteTransportadora = String(order.getString('frete_transportadora') || '').trim()
+
+    // O frete tambem conta no bruto da venda: e dinheiro que entra.
+    if (freteCif) {
+      brutoTotal = Math.round((brutoTotal + freteValorOs) * 100) / 100
+      liquidoTotal = Math.round((liquidoTotal + freteValorOs) * 100) / 100
+    }
+
     // PRAZOS DO BOLETO (pedido de 05/12): 7, 10, 14, 28 dias — e também em 2x
     // (14 e 28). Ele escolhe na tela; aqui vira a lista de vencimentos, um
     // título por vencimento.
@@ -527,6 +560,59 @@ routerAdd(
             txApp.save(rec)
             titulos++
           }
+        }
+
+        // FRETE CIF — TÍTULO PRÓPRIO
+        //
+        // Vem DEPOIS dos títulos dos itens e DENTRO da mesma transação: se
+        // qualquer coisa falhar, nada fica pela metade (nem estoque baixado sem
+        // título, nem título sem baixa).
+        //
+        // Sem taxa de maquininha de propósito: o frete não passa pela máquina,
+        // é valor de transporte que o cliente paga e a transportadora leva
+        // inteiro. Aplicar a taxa do cartão aqui reduziria o repasse.
+        if (freteCif) {
+          const recFrete = new Record(arCol)
+          recFrete.set(
+            'description',
+            'OS ' +
+              codigoOs +
+              ' — frete CIF' +
+              (freteTransportadora ? ' (' + freteTransportadora + ')' : ''),
+          )
+          recFrete.set('customer', customerId || '')
+          recFrete.set('customer_name', osTx.getString('client_name') || '')
+          recFrete.set('order', orderId)
+          recFrete.set('order_code', codigoOs)
+          if (categoriaId) recFrete.set('category', categoriaId)
+          recFrete.set('amount', freteValorOs)
+
+          // Vencimento igual ao PRIMEIRO título da venda: é quando o cliente
+          // paga a conta. Sem títulos (OS só de cortesia), cai em 14 dias.
+          let diasFrete = 14
+          if (chaves.length > 0) {
+            const primeiro = grupos[chaves[0]]
+            diasFrete = primeiro.method === 'boleto' ? prazosBoleto[0] : 0
+          }
+          const vencFrete = new Date(baseMs + diasFrete * 24 * 60 * 60 * 1000)
+          recFrete.set('due_date', vencFrete.toISOString())
+          recFrete.set('status', 'pendente')
+          recFrete.set('origin', 'manual')
+          recFrete.set('installment_number', 1)
+          recFrete.set('installment_total', 1)
+          // `transferencia` no lugar de `cartao`: deixa claro no extrato que
+          // esse valor é repasse de frete, não venda de peça com taxa.
+          recFrete.set('payment_method', 'transferencia')
+
+          const obsFrete = [
+            'Frete CIF — cobrado do cliente e repassado à transportadora',
+            'Vai na NF-e como vFrete (modFrete 0), soma no total da nota',
+          ]
+          if (freteTransportadora) obsFrete.push('Transportadora: ' + freteTransportadora)
+          recFrete.set('notes', obsFrete.join(' | '))
+
+          txApp.save(recFrete)
+          titulos++
         }
 
         // 5. OS faturada
