@@ -32,6 +32,9 @@ routerAdd('GET', '/backend/v1/nfsediag', (e) => {
       return e.json(404, { ok: false, error: 'registro nao encontrado' })
     }
     const antes = String(alvo.getString('status') || '')
+    // Limpa o erro do ciclo anterior: sem isso a tela continua mostrando a
+    // recusa antiga ao lado de um pedido novo que ainda vai ser transmitido.
+    alvo.set('error_message', '')
     alvo.set('status', 'cancelamento_solicitado')
     $app.save(alvo)
     console.log(
