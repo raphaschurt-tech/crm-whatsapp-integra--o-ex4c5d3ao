@@ -226,6 +226,11 @@ routerAdd('POST', '/backend/v1/cmdp_enfileirar', (e) => {
     // tinha sido criado.
     'salvar_pm2',
     'iniciar_pm2',
+    // LOG DO PM2 (28/12): o worker de captura (index.js) NAO escreve em
+    // /var/log — ele so fala pelo stdout, que o pm2 captura. Sem esta acao eu
+    // nao conseguia ler o que ele viu na SEFAZ, e o `ver_log` so enxerga
+    // /var/log. Nome do processo continua validado por lista fechada no agente.
+    'log_pm2',
   ]
   const acao = String(corpo.acao || '').trim()
   if (acoes.indexOf(acao) === -1) {
