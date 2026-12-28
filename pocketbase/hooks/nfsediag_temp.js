@@ -20,6 +20,26 @@ routerAdd('GET', '/backend/v1/nfsediag', (e) => {
   const acaoFiltro = String(q.get('acao') || '').trim()
   const idFiltro = String(q.get('id') || '').trim()
 
+  // LIBERAR: eu chamei `fiscal/proximo-cancelamento` na mao para testar e isso
+  // RESERVA o registro (grava cancelamento_processando). Sem soltar, o worker
+  // nunca mais ve esse pedido e a nota fica viva. Medido 28/12 14:46 — eu
+  // mesmo criei o problema ao testar, e por isso a acao existe.
+  if (String(q.get('acao') || '') === 'liberar_cancelamento') {
+    let alvo = null
+    try {
+      alvo = $app.findRecordById('fiscal_queue', String(q.get('fila') || ''))
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'registro nao encontrado' })
+    }
+    const antes = String(alvo.getString('status') || '')
+    alvo.set('status', 'cancelamento_solicitado')
+    $app.save(alvo)
+    console.log(
+      '[LIBERAR-CANCELAMENTO] ' + alvo.id + ' de ' + antes + ' para cancelamento_solicitado',
+    )
+    return e.json(200, { ok: true, id: alvo.id, antes: antes, agora: 'cancelamento_solicitado' })
+  }
+
   // Consulta por id: sem isso a rota devolvia sempre os registros mais antigos
   // (findRecordsByFilter nao ordena neste backend) e eu lia saida velha como se
   // fosse o resultado do comando que acabei de enfileirar. Medido 28/12 14:30.
