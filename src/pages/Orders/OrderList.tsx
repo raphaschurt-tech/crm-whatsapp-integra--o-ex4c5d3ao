@@ -18,6 +18,8 @@ import {
   Send,
   BellRing,
   AlertCircle,
+  Printer,
+  Truck,
 } from 'lucide-react'
 import { getOrders, getOrderItems, cancelOrder } from '@/services/ordersService'
 import { mpStatus, mpTerminais } from '@/services/mercadoPago'
@@ -52,6 +54,12 @@ import { MaquininhaDialog } from '@/components/Orders/MaquininhaDialog'
 import { EnviarNotaDialog } from '@/components/Orders/EnviarNotaDialog'
 
 type FiscalDoc = 'romaneio' | 'nfse' | 'nfe' | 'nfse_nfe'
+
+// FRETE NA OS (decisao do dono 28/12: "o frete CIF cobramos e repassamos para
+// transportadora"). CIF = nos cobramos e repassamos, entra no total da nota.
+// FOB = o cliente paga a transportadora, nao entra na nota. 'sem_frete' e o
+// padrao de quem retira no balcao.
+type FreteModo = 'sem_frete' | 'cif' | 'fob'
 
 type PagamentoItem = {
   item_id: string
@@ -185,6 +193,26 @@ export default function OrderList() {
   // Romaneio NÃO se combina com nota.
   const [faturarFiscal, setFaturarFiscal] = useState<FiscalDoc>('romaneio')
 
+  // FRETE (28/12). Vive na OS, nao no faturamento: o valor e combinado antes.
+  const [freteModal, setFreteModal] = useState(false)
+  const [freteOrder, setFreteOrder] = useState<Order | null>(null)
+  const [freteModo, setFreteModo] = useState<FreteModo>('sem_frete')
+  const [freteValor, setFreteValor] = useState('')
+  const [freteTransportadora, setFreteTransportadora] = useState('')
+  const [freteObservacao, setFreteObservacao] = useState('')
+  const [salvandoFrete, setSalvandoFrete] = useState(false)
+  const [freteErro, setFreteErro] = useState('')
+
+  // IMPRIMIR NOTA (pedido do dono 28/12): abre o DANFE/NFS-e que o worker ja
+  // subiu para o CRM. Nao emite nada — o PDF ja existe, aqui so se entrega.
+  const [notaModal, setNotaModal] = useState(false)
+  const [notaOrder, setNotaOrder] = useState<Order | null>(null)
+  const [notasDaOs, setNotasDaOs] = useState<
+    { id: string; parametro: string; tipo: string; chave: string; nome: string }[]
+  >([])
+  const [carregandoNotas, setCarregandoNotas] = useState(false)
+  const [notaErro, setNotaErro] = useState('')
+
   // Cancelar o faturamento (a OS continua; a peça volta para reserva)
   const [cancelarFatModal, setCancelarFatModal] = useState(false)
   const [cancelarFatOrder, setCancelarFatOrder] = useState<Order | null>(null)
@@ -247,58 +275,18 @@ export default function OrderList() {
   // O que ele disse: "senha é para somente quando a maquina que está vinculada
   // der problema e tiver que passar com maquina não vinculada".
   //
-  // Antes: o painel de senha aparecia SEMPRE que o botão não estava liberado,
-  // mesmo com Dinheiro ou Boleto escolhido — formas que não passam por máquina
-  // nenhuma. E TODOS os botões de forma (inclusive Dinheiro) ficavam
-  // desabilitados até alguém digitar a senha. Resultado: o acesso ao faturar
-  // ficava bloqueado sem motivo.
-  //
   // Agora: a senha é pedida SÓ quando a forma depende da maquininha E não há
   // máquina livre e ativa. Dinheiro e Boleto nunca pedem senha.
   const temMaquininhaLivre = maquininhas.some(
     (m) => m.active && !m.in_use && m.operating_mode === 'PDV',
   )
 
-  // A senha é pedida apenas no caso que o dono descreveu: a máquina não está
-  // disponível (falhou, está ocupada ou não há nenhuma vinculada livre). É o
-  // "passar com máquina não vinculada".
-  //
-  // Não depende da forma escolhida de propósito: no primeiro clique nenhuma
-  // forma foi escolhida ainda, e condicionar a isso esconderia o painel justo
-  // no momento em que ele é necessário.
-  //
-  // A senha vale SEMPRE que cartão/Pix está travado — inclusive quando não há
-  // nenhuma máquina vinculada, que é justamente o "passar com máquina não
-  // vinculada". Sem isso, sem máquina cadastrada o botão travava e não havia
-  // como liberar: beco sem saída.
   const pedeSenhaAdmin = !temMaquininhaLivre && !podeForcar
 
-  // Botão que depende da máquina só fica travado quando NÃO há máquina livre e
-  // ninguém liberou. Com máquina livre, cartão e Pix funcionam direto — era o
-  // defeito principal: `disabled={!podeForcar}` travava tudo até digitar senha,
-  // mesmo com a máquina pronta na mesa.
-  //
   // v0.0.1078 (27/12, relato do dono "clico em enviar e não acontece nada"):
   // BOTÃO NUNCA MAIS FICA `disabled`. Travar o botão sem explicar é justamente
-  // o "erro em silêncio": o clique não executa, `confirmarFaturar` não roda e
-  // nenhuma mensagem aparece. Agora o botão fica sempre clicável e a função
-  // RECUSA DIZENDO o motivo, que aparece na faixa vermelha do rodapé.
+  // o "erro em silêncio": o clique não executa e nenhuma mensagem aparece.
   const bloqueadoPorMaquina = !temMaquininhaLivre && !podeForcar
-
-  // ⭐ REGRA DO DONO (16/12): o botao OK, faturar NAO nasce liberado.
-  // Ele so libera em tres casos:
-  //   - BOLETO, quando o cliente esta liberado para boleto;
-  //   - DINHEIRO, que e a venda na hora, sem maquina;
-  //   - quando o administrador confirmou a senha (excecao: a maquina falhou
-  //     e o cliente pagou por fora).
-  // Cartao e Pix NAO faturam por aqui: entram pela maquininha, que fatura
-  // sozinha quando o pagamento aprova.
-  const podeFaturarAgora =
-    faturarItens.length > 0 &&
-    Boolean(pagamentoVenda.method) &&
-    ((pagamentoVenda.method === 'boleto' && clienteAceitaBoleto !== false) ||
-      pagamentoVenda.method === 'dinheiro' ||
-      podeForcar)
 
   const carregarMaquininhas = async () => {
     setCarregandoMaquininhas(true)
@@ -318,8 +306,6 @@ export default function OrderList() {
       )
       const livres = lista.filter((m) => !m.in_use && m.active && m.operating_mode === 'PDV')
       if (livres.length === 1) setTerminalEscolhido(livres[0].id)
-      // Se há UMA máquina em PDV livre, já deixa escolhida: a cobrança fica a
-      // um clique. Com várias, ele escolhe na hora.
     } catch (_) {
       setMaquininhas([])
     } finally {
@@ -349,9 +335,7 @@ export default function OrderList() {
     loadData()
   })
 
-  // PEDIDO DELE (06/12): "qualquer OS, pum, mando a pessoa pelo nome... seu
-  // servico aqui na RPA ficou pronto... manda o horario de funcionamento e o
-  // link de pagamento." A previa aparece primeiro: ele le antes de mandar.
+  // PEDIDO DELE (06/12): aviso de pronto com prévia antes de mandar.
   const abrirAviso = async (order: Order) => {
     setAvisoOrder(order)
     setAvisoPrevia('')
@@ -442,8 +426,7 @@ export default function OrderList() {
     setFaltaEstoque(null)
     setEnviarPixAoFaturar(true)
     // FORMA DE PAGAMENTO JÁ ESCOLHIDA (15/12): o cliente escolhe no link de
-    // aprovação e isso fica gravado no pedido (payment_method). Antes a tela
-    // zerava a escolha e ele tinha que escolher de novo. Agora vem marcada.
+    // aprovação e isso fica gravado no pedido (payment_method).
     const metodoDoPedido = String((order as any).payment_method || '').trim()
     const parcelasDoPedido = Number((order as any).installments || 1)
     if (
@@ -464,7 +447,6 @@ export default function OrderList() {
     setCarregandoItensFaturar(true)
     setFaturarModal(true)
 
-    // já carrega as maquininhas: a escolha acontece junto com a forma de pagamento
     void carregarMaquininhas()
 
     const fd = (order as any).fiscal_document
@@ -486,11 +468,6 @@ export default function OrderList() {
       setClienteAceitaBoleto(false)
     }
 
-    // Uma linha por item. A forma de pagamento já está escolhida LÁ EM CIMA
-    // (uma por venda, regra 14/12); cada linha só carrega a mesma forma, para
-    // o botão Faturar não nascer travado. Antes as linhas nascim com method ''
-    // e o botão exigia forma item a item — ele tinha de clicar de novo em
-    // Débito para liberar (isso já foi reportado pelo Rafael em 15/12).
     const metodoInicial = (order as any).payment_method
     const metodoValido =
       metodoInicial === 'debito' ||
@@ -526,16 +503,12 @@ export default function OrderList() {
   // REGRA DO RAPHAEL (14/12/2026, voz):
   //   "tenho que clicar a forma de pagamento lá em cima e todos os produtos
   //    seguir a mesma forma de pagamento... item por item é na conferência."
-  // Ou seja: UMA forma de pagamento por venda. A tabela item a item continua na
-  // tela só para mostrar a taxa e quanto cai — não se escolhe mais por linha.
-  // A maquininha não sabe o que é item: uma cobrança, um número de parcelas.
   const aplicarEmTodos = (method: string, installments = 1) => {
     setPagamentoVenda({ method, installments })
     setFaturarItens((prev) => prev.map((x) => ({ ...x, method, installments })))
     setFaturarErro(null)
   }
 
-  // Rótulo da forma escolhida para a venda inteira.
   const rotuloForma = (method: string, installments: number) => {
     if (method === 'pix') return 'Pix'
     if (method === 'dinheiro') return 'Dinheiro'
@@ -634,29 +607,14 @@ export default function OrderList() {
       return
     }
 
-    // ── REGRA DE FATURAMENTO (revista 27/12, pedido do dono)
-    //
-    // Antes: esta função recusava QUALQUER forma que não fosse boleto sem a
-    // senha de administrador — inclusive DINHEIRO, que não passa por máquina
-    // nenhuma. Era isso que fazia o teste não andar: escolher Dinheiro e
-    // clicar em faturar caía nesta recusa.
-    //
-    // Agora, o que cada forma precisa:
-    //   - DINHEIRO: nada. É venda na hora, sem máquina nem gateway.
-    //   - BOLETO: cliente liberado para boleto (checado acima).
-    //   - PIX / CARTÃO: a maquininha. Com máquina livre, segue direto (a
-    //     cobrança vai para a máquina depois de faturar). Sem máquina livre,
-    //     exige a senha de administrador — o caso que o dono descreveu.
+    // Dinheiro não pede máquina nem senha. Cartão e Pix precisam de máquina
+    // livre — sem ela, a senha de administrador libera (máquina com problema).
     const ehDinheiro = pagamentoVenda.method === 'dinheiro'
     if (!temBoleto && !ehDinheiro && bloqueadoPorMaquina) {
       setFaturarErro(
         'Cartão e Pix precisam de uma maquininha livre. Não há nenhuma disponível agora: ' +
           'se a máquina deu problema e o cliente pagou por fora, confirme a senha de administrador acima.',
       )
-      return
-    }
-    if (!temBoleto && !ehDinheiro && bloqueadoPorMaquina && !motivoForcar.trim()) {
-      setFaturarErro('Escreva o motivo do faturamento por exceção.')
       return
     }
 
@@ -702,14 +660,11 @@ export default function OrderList() {
       })
       if (res.success) {
         toast({ title: 'Venda efetivada', description: res.message || 'Estoque baixado.' })
-        const temPix = (extra?.payment_split || []).some((x) => x.method === 'pix')
         setDetailModalOpen(false)
         setFaturarModal(false)
         setFaturarOrder(null)
         await loadData()
-        // REGRA 14/12: no cartão, a cobrança segue para a maquininha com a forma
-        // escolhida. Só a parte do cartão vai para a máquina — dinheiro e Pix
-        // não passam por ela.
+        // REGRA 14/12: no cartão, a cobrança segue para a maquininha.
         const metodoVenda =
           (extra?.payment_split || []).length > 0
             ? String((extra as any)?.payment_split[0].method || '')
@@ -754,12 +709,110 @@ export default function OrderList() {
     }
   }
 
+  // ------------------------------------------------------------- FRETE
+  const abrirFrete = (order: Order) => {
+    const modo = String((order as any).frete_modo || 'sem_frete') as FreteModo
+    const valor = Number((order as any).frete_valor || 0)
+    setFreteOrder(order)
+    setFreteModo(modo === 'cif' || modo === 'fob' ? modo : 'sem_frete')
+    setFreteValor(valor > 0 ? String(valor).replace('.', ',') : '')
+    setFreteTransportadora(String((order as any).frete_transportadora || ''))
+    setFreteObservacao(String((order as any).frete_observacao || ''))
+    setFreteErro('')
+    setFreteModal(true)
+  }
+
+  const salvarFrete = async () => {
+    if (!freteOrder) return
+    // Aceita virgula (como ele digita) e converte para numero.
+    const bruto = freteValor.trim().replace(/\./g, '').replace(',', '.')
+    const valor = bruto ? Number(bruto) : 0
+    if (freteModo !== 'sem_frete' && (!valor || valor <= 0)) {
+      setFreteErro('Informe o valor do frete, maior que zero.')
+      return
+    }
+    setSalvandoFrete(true)
+    setFreteErro('')
+    try {
+      const r = await pb.send<any>('/backend/v1/orders/frete', {
+        method: 'POST',
+        body: {
+          order_id: freteOrder.id,
+          modo: freteModo,
+          valor: freteModo === 'sem_frete' ? 0 : valor,
+          transportadora: freteTransportadora,
+          observacao: freteObservacao,
+        },
+      })
+      if (r && r.ok) {
+        toast({
+          title: 'Frete gravado',
+          description: r.explicacao || 'A OS foi atualizada.',
+        })
+        setFreteModal(false)
+        setFreteOrder(null)
+        await loadData()
+      } else {
+        setFreteErro(r?.error || 'Nao consegui gravar o frete.')
+      }
+    } catch (err: any) {
+      setFreteErro(err?.data?.error || err?.message || 'Falha ao gravar o frete.')
+    } finally {
+      setSalvandoFrete(false)
+    }
+  }
+
+  // ------------------------------------------------------- IMPRIMIR NOTA
+  // Lista os PDFs que o worker subiu para ESTA OS. Sem PDF, a tela diz por que.
+  const abrirNota = async (order: Order) => {
+    setNotaOrder(order)
+    setNotasDaOs([])
+    setNotaErro('')
+    setNotaModal(true)
+    setCarregandoNotas(true)
+    try {
+      const codigo = String((order as any).code || '')
+      const r = await pb.send<any>(
+        '/backend/v1/nota_arquivo?op=lista&order_code=' + encodeURIComponent(codigo),
+        { method: 'GET' },
+      )
+      if (r && r.ok && Array.isArray(r.arquivos)) {
+        setNotasDaOs(r.arquivos)
+        if (r.arquivos.length === 0) {
+          setNotaErro(
+            'Nenhum PDF desta OS chegou ao CRM ainda. O worker gera e envia no proximo ciclo; ' +
+              'se a nota ja esta autorizada e o PDF nao aparece, confira o worker.',
+          )
+        }
+      } else {
+        setNotaErro(r?.error || 'Nao consegui listar as notas desta OS.')
+      }
+    } catch (err: any) {
+      setNotaErro(err?.data?.error || err?.message || 'Falha ao consultar as notas.')
+    } finally {
+      setCarregandoNotas(false)
+    }
+  }
+
+  // Abre o PDF numa aba nova (quem imprime e a loja, autenticada).
+  const imprimirNota = (arq: { tipo: string }) => {
+    if (!notaOrder) return
+    const codigo = String((notaOrder as any).code || '')
+    const url =
+      '/backend/v1/nota_arquivo?op=pegar&order_code=' +
+      encodeURIComponent(codigo) +
+      '&tipo=' +
+      encodeURIComponent(arq.tipo || '')
+    // `pb.baseUrl` resolve o host interno da API; um fetch cru cairia no nginx.
+    const base = String((pb as any).baseUrl || (pb as any).baseURL || '')
+    window.open(base.replace(/\/$/, '') + url, '_blank')
+  }
+
   // ------------------------------------------------- CANCELAR FATURAMENTO
   const abrirCancelarFaturamento = (order: Order) => {
     setCancelarFatOrder(order)
     setCancelarFatMotivo('')
     // Padrão SEGURO: a peça volta ao estoque, que é o comportamento antigo.
-    // Quem decide o contrário marca a opção no diálogo — nunca por omissão.
     setCancelarFatDevolverEstoque(true)
     setCancelarFatModal(true)
   }
@@ -773,8 +826,6 @@ export default function OrderList() {
         body: {
           order_id: cancelarFatOrder.id,
           reason: cancelarFatMotivo,
-          // Sem este campo a rota mantém o comportamento antigo (peça volta ao
-          // estoque e fica reservada). Aqui vai SEMPRE a escolha do diálogo.
           devolver_estoque: cancelarFatDevolverEstoque,
         },
       })
@@ -807,8 +858,6 @@ export default function OrderList() {
   }
 
   // ══ VOLTAR PARA ORÇAMENTO (decisão dele 08/12) ══
-  // Cancela a OS e devolve o orçamento ao estado aberto. Serve para o caso
-  // normal de "preciso mudar uma peça": não perde nada, só recomeça a OS.
   const handleConfirmReabrir = async () => {
     if (!orderToReabrir) return
     setReabrindo(true)
@@ -1014,18 +1063,17 @@ export default function OrderList() {
   // NOTA CANCELADA — pedido do dono em 28/12: "não voltar o botão disponível
   // para faturar novamente até que receba retorno que foi cancelado de fato".
   //
-  // O problema real: ao cancelar o faturamento, a OS volta para `aberto` na
-  // hora (estoque e títulos são domésticos), mas a NOTA só morre quando a SEFAZ
-  // homologa o evento — isso leva até um ciclo do worker, ou nunca, se a SEFAZ
-  // recusar. Sem esta trava, ele podia faturar de novo com a nota anterior viva,
-  // e ficariam duas notas para a mesma venda.
+  // A OS volta para `aberto` na hora (estoque e títulos são domésticos), mas a
+  // NOTA só morre quando a SEFAZ homologa o evento — isso leva até um ciclo do
+  // worker, ou nunca, se a SEFAZ recusar. Sem esta trava, ele podia faturar de
+  // novo com a nota anterior viva, e ficariam duas notas para a mesma venda.
   //
-  // Os tres estados de `orders.fiscal_status` que significam "nota indo embora":
-  //   cancelamento_solicitado  -> pedido gravado, worker ainda nao transmitiu
-  //   cancelamento_processando -> worker ja pegou e esta falando com a SEFAZ
-  //   cancelamento_parcial     -> uma das duas notas ja caiu, a outra nao
-  // `cancelado` NAO entra aqui: ai nao ha mais nota viva e faturar de novo e
-  // legitimo (foi o que ele fez antes).
+  // Os três estados de `orders.fiscal_status` que significam "nota indo embora":
+  //   cancelamento_solicitado  -> pedido gravado, worker ainda não transmitiu
+  //   cancelamento_processando -> worker já pegou e está falando com a SEFAZ
+  //   cancelamento_parcial     -> uma das duas notas já caiu, a outra não
+  // `cancelado` NÃO entra aqui: aí não há mais nota viva e faturar de novo é
+  // legítimo (foi o que ele fez antes).
   const cancelamentoEmVoo = (o: Order) => {
     const fs = String((o as any).fiscal_status || '')
     return (
@@ -1207,11 +1255,7 @@ export default function OrderList() {
                         </Button>
                       )}
 
-                    {/* ENVIAR NOTA — só quando já existe nota autorizada.
-                        PEDIDO DO DONO (28/12): "faturei em dinheiro, ficou
-                        faturado mas não veio nenhuma tela para envio da nota
-                        email ou whatsapp". Antes não havia botão nenhum: o
-                        faturamento terminava em silêncio. */}
+                    {/* ENVIAR NOTA — só quando já existe nota autorizada */}
                     {estaFaturada(order) && (
                       <Button
                         variant="ghost"
@@ -1237,6 +1281,52 @@ export default function OrderList() {
                         title="Cancelar só o faturamento (a OS continua e as peças voltam para reserva)"
                       >
                         <Undo2 className="h-3.5 w-3.5 mr-1" /> Cancelar faturamento
+                      </Button>
+                    )}
+
+                    {/* IMPRIMIR NOTA — pedido do dono 28/12: "o botao Imprimir
+                        nota ainda nao existe". Abre o DANFE/NFS-e que o worker
+                        ja subiu. Nao emite nada. */}
+                    {estaFaturada(order) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => abrirNota(order)}
+                        className="text-xs h-8 text-slate-700 hover:text-slate-900 hover:bg-slate-100"
+                        title="Abrir o PDF da nota (DANFE do produto e documento do servico)"
+                      >
+                        <Printer className="h-3.5 w-3.5 mr-1" /> Imprimir nota
+                      </Button>
+                    )}
+
+                    {/* FRETE — antes de faturar, porque nota autorizada nao
+                        aceita frete novo (o XML esta fechado na SEFAZ). */}
+                    {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => abrirFrete(order)}
+                        className={
+                          (order as any).frete_modo === 'cif'
+                            ? 'text-xs h-8 text-fuchsia-700 hover:bg-fuchsia-50'
+                            : 'text-xs h-8 text-slate-600 hover:bg-slate-100'
+                        }
+                        title={
+                          (order as any).frete_modo === 'cif'
+                            ? 'Frete CIF de R$ ' +
+                              Number((order as any).frete_valor || 0)
+                                .toFixed(2)
+                                .replace('.', ',') +
+                              ' — cobrado do cliente, entra no total da nota'
+                            : 'Definir o frete desta OS (CIF, FOB ou sem frete)'
+                        }
+                      >
+                        {(order as any).frete_modo === 'cif'
+                          ? 'Frete R$ ' +
+                            Number((order as any).frete_valor || 0)
+                              .toFixed(2)
+                              .replace('.', ',')
+                          : 'Frete'}
                       </Button>
                     )}
 
@@ -1394,6 +1484,11 @@ export default function OrderList() {
                     {selectedOrder.installments ? ` ${selectedOrder.installments}x` : ''}
                   </Badge>
                 )}
+                {(selectedOrder as any).frete_modo === 'cif' && (
+                  <Badge className="bg-fuchsia-100 text-fuchsia-800 border-fuchsia-300">
+                    Frete CIF {formatCurrency(Number((selectedOrder as any).frete_valor || 0))}
+                  </Badge>
+                )}
                 {(selectedOrder as any).net_amount ? (
                   <Badge className="bg-sky-100 text-sky-800 border-sky-300">
                     Cai na conta: {formatCurrency((selectedOrder as any).net_amount)}
@@ -1447,7 +1542,8 @@ export default function OrderList() {
             </div>
           )}
 
-          {/* ALARME DA MAQUININHA */}
+          {/* ALARME DA MAQUININHA — o motivo escrito, para nunca ficar no
+              "cliquei e não aconteceu nada". */}
           {erroMaquininha && (
             <div className="mx-4 mb-2 rounded-lg border border-rose-300 bg-rose-50 p-3 text-sm text-rose-900 flex items-start gap-2">
               <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
@@ -1478,9 +1574,8 @@ export default function OrderList() {
               </Button>
             )}
 
-            {/* AVISO DE CANCELAMENTO EM VOO — pedido do dono 28/12 */}
             {selectedOrder && cancelamentoEmVoo(selectedOrder) && (
-              <div className="w-full rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
+              <div className="w-full rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 mb-2">
                 <p className="text-[11px] font-semibold text-amber-900 flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5 animate-pulse" />
                   Cancelamento da nota ainda nao confirmado pela SEFAZ
@@ -1534,8 +1629,6 @@ export default function OrderList() {
                   >
                     <CreditCard className="h-3.5 w-3.5 mr-1" /> Cobrar na maquininha
                   </Button>
-
-                  {/* FATURAR — travado se houver cancelamento de nota em voo */}
                   {cancelamentoEmVoo(selectedOrder) ? (
                     <Button
                       type="button"
@@ -1567,6 +1660,44 @@ export default function OrderList() {
                 type="button"
                 size="sm"
                 variant="outline"
+                onClick={() => abrirNota(selectedOrder)}
+                className="text-xs"
+                title="Abrir o PDF da nota autorizada"
+              >
+                <Printer className="h-3.5 w-3.5 mr-1" /> Imprimir nota
+              </Button>
+            )}
+
+            {/* FRETE — so antes de faturar */}
+            {selectedOrder &&
+              selectedOrder.commercial_status !== 'cancelado' &&
+              !estaFaturada(selectedOrder) && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => abrirFrete(selectedOrder)}
+                  className={
+                    (selectedOrder as any).frete_modo === 'cif'
+                      ? 'text-xs text-fuchsia-700 border-fuchsia-300'
+                      : 'text-xs'
+                  }
+                  title="Definir o frete desta OS (CIF, FOB ou sem frete)"
+                >
+                  {(selectedOrder as any).frete_modo === 'cif'
+                    ? 'Frete R$ ' +
+                      Number((selectedOrder as any).frete_valor || 0)
+                        .toFixed(2)
+                        .replace('.', ',')
+                    : 'Frete'}
+                </Button>
+              )}
+
+            {selectedOrder && estaFaturada(selectedOrder) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
                 onClick={() => {
                   setDetailModalOpen(false)
                   abrirCancelarFaturamento(selectedOrder)
@@ -1577,7 +1708,7 @@ export default function OrderList() {
               </Button>
             )}
 
-            {/* VOLTAR PARA ORÇAMENTO */}
+            {/* VOLTAR PARA ORÇAMENTO (decisão dele 08/12) */}
             {selectedOrder &&
               selectedOrder.commercial_status !== 'cancelado' &&
               !estaFaturada(selectedOrder) && (
@@ -1597,7 +1728,7 @@ export default function OrderList() {
                 </Button>
               )}
 
-            {/* CANCELAR TUDO — só admin, depois de faturar */}
+            {/* CANCELAR TUDO — só admin, só depois de faturar */}
             {selectedOrder &&
               selectedOrder.commercial_status !== 'cancelado' &&
               isAdmin &&
@@ -1650,8 +1781,8 @@ export default function OrderList() {
               <Undo2 className="h-5 w-5" /> Cancelar o faturamento de {cancelarFatOrder?.code}?
             </DialogTitle>
             <DialogDescription>
-              A OS <strong>continua</strong>. As peças voltam para reserva, os títulos são
-              cancelados e o botão <strong>Faturar</strong> só volta depois que a SEFAZ confirmar o
+              A OS <strong>continua</strong>. As peças voltam para reserva e os títulos são
+              cancelados. O botão <strong>Faturar</strong> só volta depois que a SEFAZ confirmar o
               cancelamento da nota.
             </DialogDescription>
           </DialogHeader>
@@ -1660,11 +1791,11 @@ export default function OrderList() {
           <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
             Vai pedir o cancelamento da <strong>NF-e (produto)</strong> e da{' '}
             <strong>NFS-e (serviço)</strong> desta OS. Os <strong>títulos a receber</strong> também
-            são cancelados. O cancelamento da nota só vale depois que a SEFAZ homologar — até lá o
-            botão Faturar fica com aviso de "Cancelando nota...".
+            são cancelados. O cancelamento da nota só vale depois que a SEFAZ homologar.
           </div>
 
-          {/* O ESTOQUE: é a pergunta que o dono pediu (28/12) */}
+          {/* O ESTOQUE: é a pergunta que o dono pediu (28/12) — a peça volta ou o
+              cliente levou? A resposta muda o estoque de verdade. */}
           <div className="space-y-2 rounded-md border p-3">
             <Label className="text-sm font-medium">O produto volta para o estoque?</Label>
             <label className="flex items-start gap-2 cursor-pointer text-sm">
@@ -1729,6 +1860,8 @@ export default function OrderList() {
       </Dialog>
 
       {/* ================= ENVIAR NOTA ================= */}
+      {/* zIndex 130: precisa ficar ACIMA do dialogo de faturamento (z-50 do
+          shadcn) e do da maquininha (120). */}
       <EnviarNotaDialog
         open={enviarNotaModal}
         onClose={() => {
@@ -1741,6 +1874,8 @@ export default function OrderList() {
       />
 
       {/* ================= MAQUININHA ================= */}
+      {/* NÃO depende de selectedOrder: o botão "Cobrar na maquininha" também
+          existe dentro do modal de FATURAR, que abre direto da lista. */}
       <MaquininhaDialog
         open={maquininhaModal}
         onClose={() => {
@@ -1760,6 +1895,8 @@ export default function OrderList() {
         method={cobrancaMaquininha?.method}
         installments={cobrancaMaquininha?.installments}
         preselectedTerminal={cobrancaMaquininha?.terminal}
+        // Z-INDEX ALTO (fix 27/12): declarado ANTES do modal de Faturar; sem
+        // z-index maior o diálogo abriria ATRÁS e o clique cairia na tela de baixo.
         zIndex={120}
         onErro={(msg: string) => {
           setErroMaquininha(msg)
@@ -1909,23 +2046,22 @@ export default function OrderList() {
             <li>a OS volta para aberta</li>
           </ol>
           <div className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
-            Se o cliente pagou no <strong>cartão</strong>, o estorno é feito por você na maquininha.
-            O CRM não estorna cartão.
+            Se o cliente pagou no <strong>cartão</strong>, o estorno é feito por você na maquininha
+            do Mercado Pago — o CRM não consegue devolver o dinheiro no cartão.
           </div>
           <div className="space-y-2">
-            <label className="text-xs font-semibold text-slate-600">Motivo (opcional)</label>
+            <label className="text-xs font-semibold text-slate-600">Motivo</label>
             <textarea
               value={cancelTudoMotivo}
               onChange={(e) => setCancelTudoMotivo(e.target.value)}
               rows={2}
+              placeholder="Ex.: cliente desistiu do serviço..."
               className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
             />
             {cancelTudoAvisos.length > 0 && (
-              <div className="rounded-md bg-rose-50 border border-rose-200 px-3 py-2 space-y-1">
+              <div className="rounded-md bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-800 space-y-1">
                 {cancelTudoAvisos.map((a, i) => (
-                  <p key={i} className="text-xs text-rose-800">
-                    {a}
-                  </p>
+                  <p key={i}>• {a}</p>
                 ))}
               </div>
             )}
@@ -1937,13 +2073,13 @@ export default function OrderList() {
               onClick={() => setOrderToCancelarTudo(null)}
               disabled={cancelandoTudo}
             >
-              Não, manter
+              Fechar
             </Button>
             <Button
               type="button"
+              variant="destructive"
               onClick={handleConfirmCancelarTudo}
               disabled={cancelandoTudo}
-              variant="destructive"
             >
               {cancelandoTudo ? 'Cancelando...' : 'Sim, cancelar tudo'}
             </Button>
@@ -1951,22 +2087,16 @@ export default function OrderList() {
         </DialogContent>
       </Dialog>
 
-      {/* ================= CANCELAR A OS ================= */}
-      <Dialog
-        open={!!orderToCancel}
-        onOpenChange={(open) => {
-          if (!open && !canceling) setOrderToCancel(null)
-        }}
-      >
+      <Dialog open={!!orderToCancel} onOpenChange={(open) => !open && setOrderToCancel(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-rose-700">
               <Ban className="h-5 w-5" /> Cancelar a OS {orderToCancel?.code}?
             </DialogTitle>
-            <DialogDescription className="pt-1 text-slate-600 text-sm leading-relaxed">
-              A OS é encerrada e as peças voltam ao estoque <strong>sem reserva</strong>. O
-              orçamento que a gerou volta para aberto, para você editar e aprovar de novo se
-              precisar.
+            <DialogDescription>
+              Cancela a OS inteira: as peças voltam ao estoque <strong>sem reserva</strong> e o
+              orçamento que a gerou <strong>volta a ficar aberto para edição</strong>. Se você quer
+              apenas desfazer a venda e manter a OS, use "Cancelar faturamento".
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">
@@ -1976,7 +2106,7 @@ export default function OrderList() {
               onClick={() => setOrderToCancel(null)}
               disabled={canceling}
             >
-              Não, manter
+              Não, manter a OS
             </Button>
             <Button
               type="button"
@@ -1990,195 +2120,631 @@ export default function OrderList() {
         </DialogContent>
       </Dialog>
 
-      {/* ================= FATURAR ================= */}
-      <Dialog open={faturarModal} onOpenChange={setFaturarModal}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      {/* ================= FRETE ================= */}
+      <Dialog open={freteModal} onOpenChange={(o) => !o && !salvandoFrete && setFreteModal(false)}>
+        <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Faturar {faturarOrder?.code || 'OS'}</DialogTitle>
+            <DialogTitle className="flex items-center gap-2">
+              <Truck className="h-5 w-5 text-fuchsia-600" /> Frete de {freteOrder?.code}
+            </DialogTitle>
             <DialogDescription>
-              {faturarOrder?.client_name} — uma forma de pagamento para a venda toda. Os itens
-              abaixo só mostram taxa e quanto cai.
+              O frete entra nesta OS <strong>antes</strong> de faturar. Depois da nota autorizada
+              nao da para mudar: o XML esta fechado na SEFAZ.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3">
-            <div className="space-y-1">
-              <Label className="text-xs uppercase text-slate-500">Forma de pagamento</Label>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  ['dinheiro', 'pix', 'debito', 'credito', 'credito_parcelado', 'boleto'] as const
-                ).map((m) => (
-                  <Button
-                    key={m}
-                    type="button"
-                    size="sm"
-                    variant={pagamentoVenda.method === m ? 'default' : 'outline'}
-                    onClick={() => aplicarEmTodos(m, m === 'credito_parcelado' ? 2 : 1)}
-                    className="text-xs"
-                  >
-                    {rotuloForma(m, 1)}
-                  </Button>
-                ))}
-              </div>
+            <div className="space-y-2 rounded-md border p-3">
+              <Label className="text-sm font-medium">Quem paga o transporte?</Label>
+
+              <label className="flex items-start gap-2 cursor-pointer text-sm">
+                <input
+                  type="radio"
+                  className="mt-1"
+                  checked={freteModo === 'sem_frete'}
+                  onChange={() => setFreteModo('sem_frete')}
+                />
+                <span>
+                  <strong>Sem frete</strong>
+                  <span className="block text-xs text-muted-foreground">
+                    O cliente retira no balcao. Nada de frete na nota.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2 cursor-pointer text-sm">
+                <input
+                  type="radio"
+                  className="mt-1"
+                  checked={freteModo === 'cif'}
+                  onChange={() => setFreteModo('cif')}
+                />
+                <span>
+                  <strong>CIF — cobramos e repassamos a transportadora</strong>
+                  <span className="block text-xs text-muted-foreground">
+                    Voce contrata a transportadora, cobra do cliente e repassa. O valor soma no
+                    total da nota e entra na base do ICMS (modFrete 0).
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2 cursor-pointer text-sm">
+                <input
+                  type="radio"
+                  className="mt-1"
+                  checked={freteModo === 'fob'}
+                  onChange={() => setFreteModo('fob')}
+                />
+                <span>
+                  <strong>FOB — o cliente paga a transportadora</strong>
+                  <span className="block text-xs text-muted-foreground">
+                    O cliente contrata e paga direto. Na nota o frete e zero e nao entra no total
+                    (modFrete 1).
+                  </span>
+                </span>
+              </label>
             </div>
 
-            {pagamentoVenda.method === 'credito_parcelado' && (
-              <div className="space-y-1">
-                <Label className="text-xs uppercase text-slate-500">Parcelas</Label>
-                <Select
-                  value={String(pagamentoVenda.installments)}
-                  onValueChange={(v) => aplicarEmTodos('credito_parcelado', Number(v))}
-                >
-                  <SelectTrigger className="w-[160px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(opcoes?.cartao || [])
-                      .filter((c) => c.kind === 'credito' && c.installments > 1)
-                      .map((c) => (
-                        <SelectItem key={c.installments} value={String(c.installments)}>
-                          {c.label}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            {pagamentoVenda.method === 'boleto' && (
-              <div className="space-y-1">
-                <Label className="text-xs uppercase text-slate-500">Prazos do boleto (dias)</Label>
-                <div className="flex flex-wrap gap-2">
-                  {(opcoes?.boleto_prazos || [14, 21, 28, 30]).map((d) => (
-                    <Button
-                      key={d}
-                      type="button"
-                      size="sm"
-                      variant={boletoPrazos.indexOf(d) >= 0 ? 'default' : 'outline'}
-                      onClick={() =>
-                        setBoletoPrazos((prev) =>
-                          prev.indexOf(d) >= 0 ? prev.filter((x) => x !== d) : prev.concat([d]),
-                        )
-                      }
-                      className="text-xs"
-                    >
-                      {d}d
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-1">
-              <Label className="text-xs uppercase text-slate-500">Documento fiscal</Label>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    ['romaneio', 'Romaneio (sem nota)'],
-                    ['nfse', 'NFS-e (serviço)'],
-                    ['nfe', 'NF-e (produto)'],
-                    ['nfse_nfe', 'NFS-e + NF-e'],
-                  ] as const
-                ).map(([v, label]) => (
-                  <Button
-                    key={v}
-                    type="button"
-                    size="sm"
-                    variant={faturarFiscal === v ? 'default' : 'outline'}
-                    onClick={() => setFaturarFiscal(v as FiscalDoc)}
-                    className="text-xs"
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            {ehCartaoVenda && (
-              <div className="space-y-1">
-                <Label className="text-xs uppercase text-slate-500">Maquininha</Label>
-                {carregandoMaquininhas ? (
-                  <p className="text-xs text-slate-500">Procurando maquininhas...</p>
-                ) : maquininhas.length === 0 ? (
-                  <p className="text-xs text-amber-700">
-                    Nenhuma maquininha vinculada. Use a senha de administrador abaixo se o cliente
-                    pagou por fora.
-                  </p>
-                ) : (
-                  <Select value={terminalEscolhido} onValueChange={setTerminalEscolhido}>
-                    <SelectTrigger className="w-full max-w-sm">
-                      <SelectValue placeholder="Escolha a maquininha" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {maquininhas.map((m) => (
-                        <SelectItem key={m.id} value={m.id} disabled={m.in_use || !m.active}>
-                          {m.name}
-                          {m.in_use ? ' (em uso)' : !m.active ? ' (inativa)' : ''}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </div>
-            )}
-
-            {pedeSenhaAdmin && (
-              <div className="rounded-md border border-amber-300 bg-amber-50 p-3 space-y-2">
-                <Label className="text-xs font-semibold text-amber-900">
-                  Faturamento por exceção — senha de administrador
-                </Label>
-                <div className="flex gap-2">
+            {freteModo !== 'sem_frete' && (
+              <>
+                <div className="space-y-1">
+                  <Label className="text-sm">
+                    Valor do frete {freteModo === 'fob' ? '(informativo)' : 'cobrado'}
+                  </Label>
                   <Input
-                    type="password"
-                    value={senhaAdmin}
-                    onChange={(e) => setSenhaAdmin(e.target.value)}
-                    placeholder="Senha do administrador"
-                    className="text-xs"
+                    value={freteValor}
+                    onChange={(e) => setFreteValor(e.target.value)}
+                    placeholder="ex.: 150,00"
+                    inputMode="decimal"
                   />
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={conferirSenhaAdmin}
-                    disabled={conferindoSenha}
-                  >
-                    {conferindoSenha ? '...' : 'Confirmar'}
-                  </Button>
                 </div>
-                {senhaErro && <p className="text-[11px] text-rose-700">{senhaErro}</p>}
-                {podeForcar && (
-                  <div className="space-y-1">
-                    <p className="text-[11px] text-emerald-700 font-semibold">
-                      Liberado. Escreva o motivo:
-                    </p>
-                    <Input
-                      value={motivoForcar}
-                      onChange={(e) => setMotivoForcar(e.target.value)}
-                      placeholder="ex.: maquininha nao vinculada, cliente pagou em dinheiro"
-                      className="text-xs"
-                    />
-                  </div>
-                )}
-              </div>
+                <div className="space-y-1">
+                  <Label className="text-sm">Transportadora (opcional)</Label>
+                  <Input
+                    value={freteTransportadora}
+                    onChange={(e) => setFreteTransportadora(e.target.value)}
+                    placeholder="ex.: Transportes Silva"
+                  />
+                </div>
+              </>
             )}
 
-            {faltaEstoque && faltaEstoque.length > 0 && (
-              <div className="rounded-md border border-rose-300 bg-rose-50 p-3">
-                <p className="text-xs font-semibold text-rose-900">Falta estoque:</p>
-                {faltaEstoque.map((f) => (
-                  <p key={f.sku} className="text-[11px] text-rose-800">
-                    {f.sku} — {f.nome}: pedido {f.pedido}, disponível {f.disponivel}
-                  </p>
-                ))}
+            <div className="space-y-1">
+              <Label className="text-sm">Observacao (opcional)</Label>
+              <Input
+                value={freteObservacao}
+                onChange={(e) => setFreteObservacao(e.target.value)}
+                placeholder="ex.: entrega em 2 dias uteis"
+              />
+            </div>
+
+            {freteErro && (
+              <div className="rounded-md bg-rose-50 border border-rose-200 p-2.5">
+                <p className="text-xs text-rose-800">{freteErro}</p>
               </div>
             )}
           </div>
 
           <DialogFooter className="gap-2">
-            {faturarErro && (
-              <div className="w-full rounded-md bg-rose-50 border border-rose-200 p-2.5">
-                <p className="text-[11px] text-rose-800">{faturarErro}</p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setFreteModal(false)}
+              disabled={salvandoFrete}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={salvarFrete}
+              disabled={salvandoFrete}
+              className="bg-fuchsia-600 hover:bg-fuchsia-700 text-white"
+            >
+              {salvandoFrete ? 'Gravando...' : 'Gravar frete'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= IMPRIMIR NOTA ================= */}
+      <Dialog open={notaModal} onOpenChange={(o) => !o && setNotaModal(false)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Printer className="h-5 w-5 text-slate-700" /> Nota de {notaOrder?.code}
+            </DialogTitle>
+            <DialogDescription>
+              O PDF que o worker gerou e enviou ao CRM. Abre em outra aba para imprimir ou salvar.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2">
+            {carregandoNotas && (
+              <p className="text-sm text-muted-foreground">Procurando os PDFs...</p>
+            )}
+
+            {!carregandoNotas &&
+              notasDaOs.map((n) => (
+                <div
+                  key={n.id}
+                  className="flex items-center justify-between rounded-md border p-3 text-sm"
+                >
+                  <div>
+                    <p className="font-medium">
+                      {n.tipo === 'nfse-doc' ? 'NFS-e (servico)' : 'DANFE da NF-e (produto)'}
+                    </p>
+                    {n.nome && <p className="text-xs text-muted-foreground">{n.nome}</p>}
+                    {n.chave && (
+                      <p className="text-[11px] text-muted-foreground break-all">
+                        Chave: {n.chave}
+                      </p>
+                    )}
+                  </div>
+                  <Button type="button" size="sm" onClick={() => imprimirNota(n)}>
+                    <Printer className="h-3.5 w-3.5 mr-1" /> Abrir PDF
+                  </Button>
+                </div>
+              ))}
+
+            {notaErro && (
+              <div className="rounded-md bg-amber-50 border border-amber-200 p-3">
+                <p className="text-xs text-amber-900">{notaErro}</p>
               </div>
             )}
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setNotaModal(false)}>
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= FATURAR (pagamento por item) ================= */}
+      <Dialog open={faturarModal} onOpenChange={setFaturarModal}>
+        <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Faturar {faturarOrder?.code || 'OS'}</DialogTitle>
+            <DialogDescription>
+              {faturarOrder?.client_name} — uma forma de pagamento para a venda toda. Os itens
+              abaixo são para conferência.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-1">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <Label className="text-xs uppercase text-slate-500">Faturar manualmente</Label>
+              {/* 15/12: o normal e cobrar na maquina e o pagamento faturar a OS.
+                  Aqui so boleto; as outras formas so com senha de ADMIN. */}
+              <div className="rounded bg-emerald-50 border border-emerald-200 px-2.5 py-2 text-[11px] text-emerald-900">
+                <strong>Boleto</strong> fatura por aqui. Cartao, Pix e dinheiro entram pelo
+                <strong> Cobrar na maquininha</strong> - o recebimento fatura a OS sozinho.
+              </div>
+              {pedeSenhaAdmin ? (
+                <div className="rounded border border-amber-300 bg-amber-50 p-2.5 space-y-1.5">
+                  <p className="text-[11px] text-amber-900">
+                    <strong>A maquina falhou e o cliente pagou por fora?</strong> Um administrador
+                    confirma a senha e libera.
+                  </p>
+                  <div className="flex gap-1.5">
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      name="rpa-senha-admin"
+                      value={senhaAdmin}
+                      onChange={(e) => setSenhaAdmin(e.target.value)}
+                      placeholder="Senha do administrador"
+                      className="h-8 text-xs"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void conferirSenhaAdmin()
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-8 text-xs bg-amber-600 hover:bg-amber-700"
+                      onClick={() => void conferirSenhaAdmin()}
+                      disabled={conferindoSenha}
+                    >
+                      {conferindoSenha ? 'Conferindo...' : 'Liberar'}
+                    </Button>
+                  </div>
+                  {senhaErro && <p className="text-[11px] text-rose-700">{senhaErro}</p>}
+                </div>
+              ) : (
+                <div className="rounded border border-emerald-400 bg-emerald-50 p-2.5 space-y-1.5">
+                  <p className="text-[11px] text-emerald-900">
+                    <strong>Liberado por senha de administrador.</strong> Escreva o motivo - ele
+                    fica gravado na OS.
+                  </p>
+                  <Input
+                    value={motivoForcar}
+                    onChange={(e) => setMotivoForcar(e.target.value)}
+                    placeholder="Motivo: ex. maquina nao conectou, cliente pagou em dinheiro"
+                    className="h-8 text-xs"
+                  />
+                </div>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'pix' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('pix', 1)}
+                  disabled={bloqueadoPorMaquina}
+                >
+                  Pix
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'dinheiro' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('dinheiro', 1)}
+                >
+                  Dinheiro
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'debito' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('debito', 1)}
+                  disabled={bloqueadoPorMaquina}
+                >
+                  Débito
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'credito' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito', 1)}
+                  disabled={bloqueadoPorMaquina}
+                >
+                  Crédito 1x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={
+                    pagamentoVenda.method === 'credito_parcelado' &&
+                    pagamentoVenda.installments === 2
+                      ? 'default'
+                      : 'outline'
+                  }
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito_parcelado', 2)}
+                  disabled={bloqueadoPorMaquina}
+                >
+                  2x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={
+                    pagamentoVenda.method === 'credito_parcelado' &&
+                    pagamentoVenda.installments === 3
+                      ? 'default'
+                      : 'outline'
+                  }
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito_parcelado', 3)}
+                  disabled={bloqueadoPorMaquina}
+                >
+                  3x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={
+                    pagamentoVenda.method === 'credito_parcelado' &&
+                    pagamentoVenda.installments === 4
+                      ? 'default'
+                      : 'outline'
+                  }
+                  className="text-xs h-7"
+                  onClick={() => aplicarEmTodos('credito_parcelado', 4)}
+                  disabled={bloqueadoPorMaquina}
+                >
+                  4x
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={pagamentoVenda.method === 'boleto' ? 'default' : 'outline'}
+                  className="text-xs h-7"
+                  disabled={clienteAceitaBoleto === false}
+                  onClick={() => aplicarEmTodos('boleto', 1)}
+                >
+                  Boleto
+                </Button>
+              </div>
+              {clienteAceitaBoleto === false && (
+                <p className="text-[11px] text-amber-700">
+                  Boleto só para cliente liberado — libere no cadastro do cliente.
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs uppercase text-slate-500">Maquininhas</Label>
+                <button
+                  type="button"
+                  className="text-[11px] text-blue-600 hover:underline"
+                  onClick={carregarMaquininhas}
+                >
+                  Atualizar
+                </button>
+              </div>
+
+              {maquininhas.length === 0 ? (
+                <p className="text-xs text-slate-600">
+                  {mpConfigurado === false
+                    ? 'Falta o Access Token do Mercado Pago em Configurações.'
+                    : carregandoMaquininhas
+                      ? 'Buscando as maquininhas...'
+                      : 'Nenhuma maquininha importada ainda — clique em Atualizar.'}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {maquininhas.map((m) => {
+                    const emPdv = m.operating_mode === 'PDV'
+                    const livre = !m.in_use && m.active
+                    const disponivel = emPdv && livre
+                    const ativo = terminalEscolhido === m.id
+                    const motivo = !m.active
+                      ? 'desativada no Mercado Pago'
+                      : !emPdv
+                        ? 'está em modo autônomo: ligue o modo PDV para ela receber cobrança do CRM'
+                        : m.in_use
+                          ? 'está em uso' +
+                            (m.in_use_by_name ? ' por ' + m.in_use_by_name : '') +
+                            ' agora'
+                          : ''
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={!disponivel}
+                        title={disponivel ? 'Pode cobrar nesta máquina' : 'Indisponível: ' + motivo}
+                        onClick={() => setTerminalEscolhido(m.id)}
+                        className={
+                          'flex items-center gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition ' +
+                          (ativo
+                            ? 'border-violet-600 bg-violet-600 text-white'
+                            : disponivel
+                              ? 'border-emerald-300 bg-white hover:border-violet-500'
+                              : 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400')
+                        }
+                      >
+                        <span
+                          className={
+                            'h-2 w-2 shrink-0 rounded-full ' +
+                            (ativo ? 'bg-white' : disponivel ? 'bg-emerald-500' : 'bg-slate-300')
+                          }
+                        />
+                        <span>
+                          <span className="block font-medium">{m.name}</span>
+                          <span className={ativo ? 'text-violet-100' : 'text-slate-500'}>
+                            {disponivel ? 'pronta para cobrar' : motivo}
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              {maquininhas.length > 0 &&
+                !terminalEscolhido &&
+                (ehCartaoVenda ? (
+                  <p className="text-[11px] text-amber-700">
+                    Escolha em qual maquininha o cartão vai passar.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    Só é usada quando a forma de pagamento for cartão.
+                  </p>
+                ))}
+            </div>
+
+            {carregandoItensFaturar ? (
+              <p className="text-sm text-slate-500">Carregando os itens...</p>
+            ) : faturarItens.length === 0 ? (
+              <p className="text-sm text-rose-700">Esta OS não tem itens.</p>
+            ) : (
+              <div className="rounded-lg border border-slate-200 overflow-hidden">
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-100 text-[11px] uppercase text-slate-500">
+                    <tr>
+                      <th className="p-2 text-left">Item</th>
+                      <th className="p-2 text-right">Valor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {faturarItens.map((it) => {
+                      const valor = Math.round(it.qty * it.unit_price * 100) / 100
+                      return (
+                        <tr key={it.item_id} className="align-top">
+                          <td className="p-2">
+                            <div className="font-mono text-[11px] text-slate-500">
+                              {it.sku || (it.tipo === 'servico' ? 'SERVIÇO' : '—')}
+                            </div>
+                            <div className="text-slate-800 leading-snug">{it.nome}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {it.qty} × {formatCurrency(it.unit_price)}
+                            </div>
+                          </td>
+                          <td className="p-2 text-right font-medium whitespace-nowrap">
+                            {formatCurrency(valor)}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* O frete CIF aparece no faturamento para ele ver que a nota vai
+                sair com o valor somado — e o total a receber tambem. */}
+            {(faturarOrder as any)?.frete_modo === 'cif' && (
+              <div className="flex items-center justify-between rounded-lg border border-fuchsia-300 bg-fuchsia-50 px-3 py-2 text-sm">
+                <span className="text-fuchsia-900 flex items-center gap-1.5">
+                  <Truck className="h-4 w-4" /> Frete CIF (vai na nota)
+                </span>
+                <span className="font-semibold text-fuchsia-900">
+                  {formatCurrency(Number((faturarOrder as any)?.frete_valor || 0))}
+                </span>
+              </div>
+            )}
+
+            {/* Total, taxa e o que cai na conta. */}
+            {pagamentoVenda.method && (
+              <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 space-y-1">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-600">Total da venda</span>
+                  <span className="font-semibold">{formatCurrency(resumoPagamento().bruto)}</span>
+                </div>
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-slate-600">
+                    Taxa {rotuloForma(pagamentoVenda.method, pagamentoVenda.installments)}
+                  </span>
+                  <span className="text-rose-700">− {formatCurrency(resumoPagamento().taxa)}</span>
+                </div>
+                <div className="flex items-center justify-between border-t border-slate-200 pt-2">
+                  <span className="text-sm font-medium text-slate-700">Cai na conta</span>
+                  <span className="text-lg font-bold text-emerald-700">
+                    {formatCurrency(resumoPagamento().liquido)}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {pagamentoVenda.method === 'boleto' && (
+              <div className="space-y-2">
+                <Label className="text-sm">Vencimento do boleto</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[7, 10, 14, 28].map((d) => {
+                    const ativo = boletoPrazos.length === 1 && boletoPrazos[0] === d
+                    return (
+                      <Button
+                        key={d}
+                        type="button"
+                        size="sm"
+                        variant={ativo ? 'default' : 'outline'}
+                        className="text-xs h-7"
+                        onClick={() => setBoletoPrazos([d])}
+                      >
+                        {d} dias
+                      </Button>
+                    )
+                  })}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={boletoPrazos.length === 2 ? 'default' : 'outline'}
+                    className="text-xs h-7"
+                    onClick={() => setBoletoPrazos([14, 28])}
+                  >
+                    2x — 14 e 28 dias
+                  </Button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {boletoPrazos.length === 2
+                    ? 'Sai em 2 boletos: um vence em 14 dias e o outro em 28, cada um com metade do valor.'
+                    : 'Sai 1 boleto vencendo em ' + boletoPrazos[0] + ' dias.'}
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label className="text-sm font-semibold">Documento</Label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'romaneio' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('romaneio')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5"
+                >
+                  <span className="font-semibold">Romaneio</span>
+                  <span className="text-[10px] opacity-70">sem nota</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'nfse' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('nfse')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5"
+                >
+                  <span className="font-semibold">NFS-e</span>
+                  <span className="text-[10px] opacity-70">só serviço</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'nfe' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('nfe')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5"
+                >
+                  <span className="font-semibold">NF-e</span>
+                  <span className="text-[10px] opacity-70">só produto</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant={faturarFiscal === 'nfse_nfe' ? 'default' : 'outline'}
+                  onClick={() => setFaturarFiscal('nfse_nfe')}
+                  className="text-xs h-auto py-2 flex-col gap-0.5 border-emerald-400"
+                >
+                  <span className="font-semibold">NFS-e + NF-e</span>
+                  <span className="text-[10px] opacity-70">as duas</span>
+                </Button>
+              </div>
+              <p className="text-xs text-slate-500">
+                {faturarFiscal === 'romaneio'
+                  ? 'Romaneio: baixa o estoque e gera o título, mas não emite nota. Não se combina com nota.'
+                  : faturarFiscal === 'nfse_nfe'
+                    ? 'As duas notas: NFS-e para os serviços e NF-e para as peças.'
+                    : 'A nota fica pendente até os dados fiscais existirem. Estoque e título são gerados agora.'}
+              </p>
+            </div>
+
+            {faturarItens.some((x) => x.method === 'pix') && (
+              <label className="flex items-start gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={enviarPixAoFaturar}
+                  onChange={(e) => setEnviarPixAoFaturar(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>Enviar o código Pix no WhatsApp do cliente ao faturar</span>
+              </label>
+            )}
+
+            {faturarErro && (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                {faturarErro}
+              </div>
+            )}
+
+            {faltaEstoque && faltaEstoque.length > 0 && (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900">
+                <p className="font-semibold mb-1">Falta estoque para faturar:</p>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {faltaEstoque.map((f, i) => (
+                    <li key={i}>
+                      {f.sku ? <strong>{f.sku}</strong> : null} {f.nome}: precisa {f.pedido}, tem{' '}
+                      {f.disponivel}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2">
             <Button
               type="button"
               variant="outline"
@@ -2187,6 +2753,7 @@ export default function OrderList() {
             >
               Cancelar
             </Button>
+            {/* COBRAR NA MAQUININHA direto do FATURAR (pedido dele 15/12) */}
             {ehCartaoVenda && (
               <Button
                 type="button"
@@ -2212,6 +2779,8 @@ export default function OrderList() {
             <Button
               type="button"
               onClick={confirmarFaturar}
+              // Só desabilita enquanto está enviando. Travar por regra era o
+              // "erro em silêncio" reclamado em 27/12.
               disabled={faturando}
               className="bg-emerald-600 hover:bg-emerald-700"
             >

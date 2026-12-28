@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T19:11:20.214Z",
+  "generatedAt": "2026-12-28T19:26:40.115Z",
   "collections": [
     {
       "name": "users",
@@ -2865,6 +2865,35 @@
         },
         {
           "name": "fiscal_hook_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "frete_modo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "sem_frete",
+            "cif",
+            "fob"
+          ]
+        },
+        {
+          "name": "frete_valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "frete_transportadora",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "frete_observacao",
           "type": "text",
           "required": false,
           "system": false
