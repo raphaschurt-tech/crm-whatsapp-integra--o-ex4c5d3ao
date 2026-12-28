@@ -1084,7 +1084,7 @@ export default function OrderList() {
   }
 
   return (
-    <div className="p-6 max-w-[1600px] mx-auto space-y-4">
+    <div className="p-6 space-y-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Ordens de Serviço</h1>
@@ -1157,7 +1157,8 @@ export default function OrderList() {
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[900px] text-sm">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
                 <th className="p-3.5 font-semibold">Código</th>

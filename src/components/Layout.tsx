@@ -675,7 +675,7 @@ export default function Layout() {
           <TabsBar />
         </div>
 
-        <main className="flex-1 p-4 md:p-8 max-w-[1400px] w-full mx-auto relative">
+        <main className="flex-1 p-4 md:p-8 w-full relative">
           {/* Keep-Alive para WhatsApp Atendimento enquanto a aba existir */}
           {hasWhatsAppTab && (
             <div className={cn('w-full h-full', isAtendimentoRoute ? 'block' : 'hidden')}>
