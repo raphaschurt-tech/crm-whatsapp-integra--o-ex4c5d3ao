@@ -82,6 +82,98 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'pedido') {
+    // Inspeciona uma OS pelo codigo (PED-0013) antes de faturar: itens,
+    // produto x servico, dados fiscais de cada item e o cliente.
+    const cod = String(q.get('codigo') || q.get('code') || '').trim()
+    if (!cod) return e.json(400, { ok: false, error: 'codigo obrigatorio' })
+    let os = null
+    try {
+      const l = $app.findRecordsByFilter('orders', 'code = {:c}', '', 1, 0, { c: cod })
+      os = l && l.length ? l[0] : null
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    if (!os) return e.json(404, { ok: false, error: 'OS nao encontrada: ' + cod })
+
+    const soDig = (s) => String(s == null ? '' : s).replace(/[^0-9]/g, '')
+    const txt = (r, c) => {
+      try {
+        return String(r.getString(c) || '').trim()
+      } catch (_) {
+        return ''
+      }
+    }
+
+    let cli = null
+    const cid = txt(os, 'customer_id')
+    if (cid) {
+      try {
+        cli = $app.findRecordById('customers', cid)
+      } catch (_) {}
+    }
+
+    let itens = []
+    try {
+      itens = $app.findRecordsByFilter('order_items', 'order_id = {:o}', 'created', 200, 0, {
+        o: os.id,
+      })
+    } catch (_) {}
+
+    const lista = []
+    for (let i = 0; i < itens.length; i++) {
+      const it = itens[i]
+      const tipo = txt(it, 'item_type') || 'produto'
+      const pid = txt(it, 'product_id')
+      let prod = null
+      if (pid) {
+        try {
+          prod = $app.findRecordById('products', pid)
+        } catch (_) {}
+      }
+      const listItem = {
+        tipo: tipo,
+        nome: txt(it, 'name'),
+        sku: prod ? txt(prod, 'sku') : '',
+        qtd: Number(it.get('quantity_ordered') || 0),
+        preco: Number(it.get('unit_price') || 0),
+        cortesia: it.getBool('is_courtesy'),
+        ncm: prod ? soDig(txt(prod, 'ncm')) : '',
+        csosn: prod ? txt(prod, 'tax_code') : '',
+        has_st: prod ? prod.getBool('has_st') : null,
+        tem_produto_vinculado: !!prod,
+        service_id: txt(it, 'service'),
+      }
+      lista.push(listItem)
+    }
+
+    return e.json(200, {
+      ok: true,
+      os: {
+        id: os.id,
+        code: txt(os, 'code'),
+        status: txt(os, 'status'),
+        total: Number(os.get('total') || 0),
+        fiscal_document: txt(os, 'fiscal_document'),
+        fiscal_status: txt(os, 'fiscal_status'),
+        fiscal_missing: txt(os, 'fiscal_missing'),
+        fiscal_number: os.get('fiscal_number'),
+        fiscal_series: txt(os, 'fiscal_series'),
+      },
+      cliente: cli
+        ? {
+            nome: txt(cli, 'name'),
+            cpf: txt(cli, 'cpf'),
+            cnpj: txt(cli, 'cnpj'),
+            ie: txt(cli, 'souis_ie'),
+            cidade: txt(cli, 'address_city'),
+            uf: txt(cli, 'address_state'),
+          }
+        : null,
+      itens: lista,
+    })
+  }
+
   if (op === 'prontos') {
     // Produtos que REALMENTE podem ir numa NF-e hoje: NCM de 8 digitos,
     // CSOSN preenchido e preco maior que zero. Sem preco eu listo tambem,
