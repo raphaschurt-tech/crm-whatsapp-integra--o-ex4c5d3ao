@@ -258,11 +258,11 @@ export default function OrderList() {
   // forma foi escolhida ainda, e condicionar a isso esconderia o painel justo
   // no momento em que ele é necessário.
   //
-  // Só entra em cena quando existe máquina VINCULADA e nenhuma livre (deu
-  // problema ou está ocupada). Com a lista ainda carregando, ou sem nenhuma
-  // máquina configurada, não se pede senha: não é o caso que ele descreveu.
-  const pedeSenhaAdmin =
-    mpConfigurado === true && maquininhas.length > 0 && !temMaquininhaLivre && !podeForcar
+  // A senha vale SEMPRE que cartão/Pix está travado — inclusive quando não há
+  // nenhuma máquina vinculada, que é justamente o "passar com máquina não
+  // vinculada". Sem isso, sem máquina cadastrada o botão travava e não havia
+  // como liberar: beco sem saída.
+  const pedeSenhaAdmin = !temMaquininhaLivre && !podeForcar
 
   // Botão que depende da máquina só fica travado quando NÃO há máquina livre e
   // ninguém liberou. Com máquina livre, cartão e Pix funcionam direto — era o
