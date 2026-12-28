@@ -470,17 +470,28 @@ routerAdd(
           msg.to = [{ address: emailCliente }]
           msg.subject = assunto
           msg.text = texto.replace(/\*+/g, '')
-          let htmlTexto = texto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-          // O link precisa ser CLICAVEL. Ele foi escapado junto com o texto,
-          // entao vira ancora depois do escape (o escape nao altera a URL).
+          // DEFEITO QUE O DONO VIU (28/12): o link NAO era clicavel — tinha que
+          // copiar e colar no navegador. Causa: a URL contem `&` e o escape de
+          // HTML trocava `&` por `&amp;` ANTES da comparacao, entao
+          // `replace(pdfLink, ...)` nunca encontrava o endereco e a ancora nunca
+          // era criada. O texto saia com a URL crua, sem <a href>.
+          //
+          // Correcao: guardar a URL atras de um MARCADOR antes de escapar e
+          // trocar o marcador pela ancora DEPOIS do escape.
+          const MARCA_PDF = '@@LINK_PDF@@'
+          let htmlTexto = texto
+          if (pdfLink) htmlTexto = htmlTexto.split(pdfLink).join(MARCA_PDF)
+          htmlTexto = htmlTexto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
           if (pdfLink) {
-            htmlTexto = htmlTexto.replace(
-              pdfLink,
-              '<a href="' +
-                pdfLink +
-                '" style="color:#1d4ed8;font-weight:bold">' +
-                'Clique aqui para abrir o PDF da nota</a>',
-            )
+            htmlTexto = htmlTexto
+              .split(MARCA_PDF)
+              .join(
+                '<a href="' +
+                  pdfLink +
+                  '" style="display:inline-block;padding:10px 18px;background:#1d4ed8;' +
+                  'color:#ffffff;border-radius:6px;text-decoration:none;font-weight:bold">' +
+                  'Abrir o PDF da nota</a>',
+              )
           }
           msg.html =
             '<div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6;">' +
