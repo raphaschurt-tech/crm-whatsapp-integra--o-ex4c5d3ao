@@ -639,6 +639,37 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, removidos: removidos })
   }
 
+  if (op === 'smtp_grava_teste') {
+    // O JSVM tem permissao para GRAVAR a config de SMTP?
+    // Se sim, o dono digita a senha numa tela do CRM e ela vai direto para o
+    // backend — nunca pelo chat. Se nao, preciso de outro caminho.
+    //
+    // Este teste NAO muda nada de verdade: grava os MESMOS valores que ja estao
+    // la. Se voltar erro de permissao, eu sei que nao posso por aqui.
+    try {
+      const s = $app.settings()
+      const antes = {
+        host: s.smtp.host,
+        port: s.smtp.port,
+        username: String(s.smtp.username || ''),
+        tls: s.smtp.tls,
+      }
+      $app.save(s)
+      return e.json(200, {
+        ok: true,
+        gravou: true,
+        antes: antes,
+        msg: 'settings aceita save() — o dono pode digitar a senha numa tela do CRM',
+      })
+    } catch (err) {
+      return e.json(200, {
+        ok: false,
+        gravou: false,
+        erro: String(err && err.message ? err.message : err).slice(0, 300),
+      })
+    }
+  }
+
   if (op === 'smtp_caps') {
     // O JSVM consegue LER e GRAVAR a config de SMTP do PocketBase?
     // Se sim, o dono digita a senha numa TELA do CRM e ela vai direto para as
