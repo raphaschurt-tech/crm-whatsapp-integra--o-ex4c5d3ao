@@ -252,6 +252,9 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
           }
         : null,
       itens: lista,
+      bloqueios: bloqueios,
+      avisos: avisos,
+      itens_detalhe: itensDetalhe,
     })
   }
 
