@@ -189,6 +189,10 @@ export default function OrderList() {
   const [cancelarFatModal, setCancelarFatModal] = useState(false)
   const [cancelarFatOrder, setCancelarFatOrder] = useState<Order | null>(null)
   const [cancelarFatMotivo, setCancelarFatMotivo] = useState('')
+  // PEDIDO DO DONO (28/12): ao cancelar o faturamento, o estoque tem que
+  // PERGUNTAR se a peça volta. Sem essa escolha a peça voltava sempre — e se o
+  // cliente já tinha levado, o estoque ficava mentindo para mais.
+  const [cancelarFatDevolverEstoque, setCancelarFatDevolverEstoque] = useState(true)
   const [cancelandoFat, setCancelandoFat] = useState(false)
 
   // Pix
@@ -754,6 +758,9 @@ export default function OrderList() {
   const abrirCancelarFaturamento = (order: Order) => {
     setCancelarFatOrder(order)
     setCancelarFatMotivo('')
+    // Padrão SEGURO: a peça volta ao estoque, que é o comportamento antigo.
+    // Quem decide o contrário marca a opção no diálogo — nunca por omissão.
+    setCancelarFatDevolverEstoque(true)
     setCancelarFatModal(true)
   }
 
@@ -763,7 +770,13 @@ export default function OrderList() {
     try {
       const res = await pb.send<any>('/backend/v1/orders/cancelar-faturamento', {
         method: 'POST',
-        body: { order_id: cancelarFatOrder.id, reason: cancelarFatMotivo },
+        body: {
+          order_id: cancelarFatOrder.id,
+          reason: cancelarFatMotivo,
+          // Sem este campo a rota mantém o comportamento antigo (peça volta ao
+          // estoque e fica reservada). Aqui vai SEMPRE a escolha do diálogo.
+          devolver_estoque: cancelarFatDevolverEstoque,
+        },
       })
       if (res.success) {
         toast({
@@ -1589,6 +1602,59 @@ export default function OrderList() {
               placeholder="ex.: cliente trocou a forma de pagamento"
             />
           </div>
+
+          {/* A NOTA: o que vai acontecer com cada documento fiscal. */}
+          <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            Vai pedir o cancelamento da <strong>NF-e (produto)</strong> e da{' '}
+            <strong>NFS-e (serviço)</strong> desta OS. Os <strong>títulos a receber</strong> também
+            são cancelados. O cancelamento da nota só vale depois que a SEFAZ homologar.
+          </div>
+
+          {/* O ESTOQUE: é a pergunta que o dono pediu (28/12) — a peça volta ou o
+              cliente levou? A resposta muda o estoque de verdade, então nunca
+              fica implícita. */}
+          <div className="space-y-2 rounded-md border p-3">
+            <Label className="text-sm font-medium">O produto volta para o estoque?</Label>
+            <label className="flex items-start gap-2 cursor-pointer text-sm">
+              <input
+                type="radio"
+                className="mt-1"
+                checked={cancelarFatDevolverEstoque}
+                onChange={() => setCancelarFatDevolverEstoque(true)}
+              />
+              <span>
+                <strong>Sim, volta para o estoque</strong>
+                <span className="block text-xs text-muted-foreground">
+                  A baixa é estornada e a peça fica reservada de novo para esta OS.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer text-sm">
+              <input
+                type="radio"
+                className="mt-1"
+                checked={!cancelarFatDevolverEstoque}
+                onChange={() => setCancelarFatDevolverEstoque(false)}
+              />
+              <span>
+                <strong>Não, o cliente levou</strong>
+                <span className="block text-xs text-muted-foreground">
+                  A peça não volta ao estoque nem a reserva. Use quando o produto já saiu com o
+                  cliente.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          <div className="space-y-1.5 py-1">
+            <Label className="text-sm">Motivo (opcional)</Label>
+            <Input
+              value={cancelarFatMotivo}
+              onChange={(e) => setCancelarFatMotivo(e.target.value)}
+              placeholder="ex.: cliente trocou a forma de pagamento"
+            />
+          </div>
+
           <DialogFooter className="gap-2">
             <Button
               type="button"
