@@ -407,6 +407,21 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     } catch (_) {
       out.os_writeFile = false
     }
+    // TESTE REAL: grava um PDF minimo e le de volta. Só dizer que a função
+    // existe não prova que o anexo funciona.
+    try {
+      const pdfMin = '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'
+      $os.writeFile('/tmp/_teste_anexo.pdf', pdfMin)
+      const voltou = $filesystem.fileFromPath('/tmp/_teste_anexo.pdf').size()
+      out.gravou_bytes = voltou
+      const m2 = new MailerMessage()
+      m2.attachments = [
+        { filename: 'teste.pdf', path: '/tmp/_teste_anexo.pdf', contentType: 'application/pdf' },
+      ]
+      out.anexo_atribuido = m2.attachments.length
+    } catch (eReal) {
+      out.teste_real_erro = String(eReal && eReal.message ? eReal.message : eReal)
+    }
     try {
       out.filesystem = typeof $filesystem !== 'undefined'
     } catch (_) {
