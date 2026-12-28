@@ -583,6 +583,62 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, ...out })
   }
 
+  if (op === 'link_pdf') {
+    // Monta o link publico assinado do PDF (o que vai no WhatsApp/e-mail) e
+    // mostra. Serve para eu conferir que o token bate sem precisar enviar nada.
+    const os = String(q.get('codigo') || 'PED-0013')
+    let st = null
+    try {
+      st = $app.findFirstRecordByFilter('settings', "id != ''")
+    } catch (_) {
+      st = null
+    }
+    if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+    const segredo = String(st.getString('dfe_worker_token') || '').trim()
+    let rec = null
+    try {
+      const a = $app.findRecordsByFilter(
+        'server_commands',
+        "solicitante = 'sistemas-nota' && parametro ~ {:o}",
+        '',
+        1,
+        0,
+        { o: os },
+      )
+      if (a && a.length > 0) rec = a[0]
+    } catch (_) {}
+    if (!rec) return e.json(404, { ok: false, error: 'sem pdf para ' + os })
+    const parametro = String(rec.getString('parametro') || '')
+    const tk = $security.sha256(os + '|' + parametro + '|' + segredo).slice(0, 32)
+    const url =
+      'https://crm-whatsapp-integracao-aee3e.goskip.app/backend/v1/nota_pdf?os=' +
+      encodeURIComponent(os) +
+      '&t=' +
+      tk
+    return e.json(200, { ok: true, os: os, parametro: parametro, link: url })
+  }
+
+  if (op === 'limpa_teste') {
+    // Apaga registros de teste do PDF. So os do proprio teste (parametro TESTE).
+    let removidos = 0
+    try {
+      const a = $app.findRecordsByFilter(
+        'server_commands',
+        "solicitante = 'sistemas-nota' && parametro ~ 'TESTE'",
+        '',
+        10,
+        0,
+      )
+      for (let i = 0; i < a.length; i++) {
+        $app.delete(a[i])
+        removidos++
+      }
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    return e.json(200, { ok: true, removidos: removidos })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
