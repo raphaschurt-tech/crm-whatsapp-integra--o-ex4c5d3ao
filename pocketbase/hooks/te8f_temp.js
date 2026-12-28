@@ -82,6 +82,77 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'setcest') {
+    // Preenche o CEST dos produtos a partir do NCM, com tabela oficial.
+    // Base: Convenio ICMS 142/2018, Anexo II (autopecas). O CEST vai na nota
+    // AINDA QUE a operacao nao esteja sujeita a ST (clausula vigesima).
+    // Sem CEST em item com ST, a SEFAZ rejeita com 806 — foi o que travou o
+    // PED-0013 em 27/12.
+    // simular=1 (padrao) apenas MEDE; so grava com simular=0.
+    const simular = String(q.get('simular') || '1') !== '0'
+    const skuFiltro = String(q.get('sku') || '').trim()
+
+    // mapa NCM -> CEST (so o que eu conferi e tenho fonte)
+    const MAPA = {
+      87088000: '0107500', // 01.075.00 partes/acessorios veiculos 8701-8705 (suspensao)
+      87089990: '0107500', // mesma posicao 8708
+      87082999: '0107500',
+      87083090: '0107500',
+    }
+
+    let prods = []
+    try {
+      prods = $app.findRecordsByFilter('products', 'is_active = true', '', 7000, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+
+    const alvos = []
+    const pulados = []
+    for (let i = 0; i < prods.length; i++) {
+      const p = prods[i]
+      const sku = String(p.getString('sku') || '')
+      if (skuFiltro && sku !== skuFiltro) continue
+      const ncm = String(p.getString('ncm') || '').replace(/\D/g, '')
+      const cestAtual = String(p.getString('cest') || '').replace(/\D/g, '')
+      const temSt = p.getBool('has_st') === true
+      const novo = MAPA[ncm]
+      if (!novo) {
+        if (temSt && !cestAtual && skuFiltro)
+          pulados.push(sku + ': NCM ' + ncm + ' sem CEST no meu mapa')
+        continue
+      }
+      if (cestAtual.length === 7) {
+        pulados.push(sku + ': ja tem CEST ' + cestAtual)
+        continue
+      }
+      alvos.push({ id: p.id, sku: sku, ncm: ncm, cest: novo, tem_st: temSt, cest_atual: cestAtual })
+    }
+
+    let gravados = 0
+    if (!simular) {
+      for (let i = 0; i < alvos.length; i++) {
+        try {
+          const p = $app.findRecordById('products', alvos[i].id)
+          p.set('cest', alvos[i].cest)
+          $app.save(p)
+          gravados++
+        } catch (err) {
+          pulados.push(alvos[i].sku + ': erro ao gravar')
+        }
+      }
+    }
+
+    return e.json(200, {
+      ok: true,
+      simulacao: simular,
+      alvos: alvos.length,
+      gravados: gravados,
+      detalhe: alvos.slice(0, 40),
+      pulados: pulados.slice(0, 20),
+    })
+  }
+
   if (op === 'pedido') {
     // Inspeciona uma OS pelo codigo (PED-0013) antes de faturar: itens,
     // produto x servico, dados fiscais de cada item e o cliente.
