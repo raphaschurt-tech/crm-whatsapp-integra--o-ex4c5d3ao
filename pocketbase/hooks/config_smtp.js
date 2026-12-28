@@ -7,8 +7,7 @@
 // pratico: a nota ia por e-mail sem o documento, que e' justamente o que o dono
 // cobrou ("tem que ser o pdf que vem todas informacao").
 //
-// A saida e' o SMTP proprio da Hostinger (smtp.hostinger.com:465 SSL, limite 5
-// e-mails/minuto). Com SMTP de verdade, o anexo funciona.
+// A saida e' o SMTP proprio da Hostinger (smtp.hostinger.com:465 SSL).
 //
 // A SENHA NUNCA PASSA PELO CHAT. O dono digita na tela do CRM; esta rota grava
 // direto na configuração do backend e devolve apenas `tem_senha: true/false`.
@@ -17,13 +16,19 @@
 // QUEM PODE: só admin. E' configuração de servidor de e-mail — se qualquer
 // usuário logado pudesse trocar, ele desviaria os e-mails da empresa.
 //
+// REGRAS DA HOSTINGER QUE A ROTA PASSOU A EXIGIR (medido na documentacao deles):
+//   1) a porta NAO e' 25. E' 465 (SSL) ou 587 (STARTTLS). Porta 25 nao autentica.
+//   2) o login e o ENDERECO COMPLETO, nao so o nome antes do @.
+//   3) o REMETENTE tem que ser a MESMA caixa do login. Se nao for, a Hostinger
+//      recusa com "553 Sender address rejected: not owned by user".
+//      Isso barra tambem usar um Gmail como remetente por um SMTP Hostinger.
+//
 // JSVM: tudo inline.
 
 routerAdd(
   'GET',
   '/backend/v1/config/smtp',
   (e) => {
-    // Trava de papel: requireAuth deixa qualquer logado passar; aqui exige admin.
     let papel = ''
     try {
       papel = String(e.auth.getString('role') || '')
@@ -49,7 +54,6 @@ routerAdd(
 
     const smtp = s.smtp || {}
     const host = String(smtp.host || '')
-    // Detecta o relay do Skip: se for o postfix interno, NAO e' SMTP proprio.
     const ehRelaySkip = host.indexOf('postfix-relay') >= 0 || host === ''
 
     return e.json(200, {
@@ -62,12 +66,11 @@ routerAdd(
       tem_senha: !!String(smtp.password || ''),
       remetente: String((s.meta && s.meta.senderAddress) || ''),
       nome_remetente: String((s.meta && s.meta.senderName) || ''),
-      // O que a tela mostra como sugestao: a config documentada da Hostinger.
       sugestao: {
         host: 'smtp.hostinger.com',
         port: 465,
         tls: true,
-        limite: '5 e-mails por minuto',
+        limite: '5 e-mails por minuto na VPS; 100/dia em plano free',
       },
       aviso: ehRelaySkip
         ? 'Hoje o e-mail sai pelo relay do Skip (noreply@mail.goskip.dev) e NAO consegue anexar arquivo. ' +
@@ -109,22 +112,50 @@ routerAdd(
     const port = Number(req.port || 0)
     const username = String(req.username || '').trim()
     const password = String(req.password || '')
-    const remetente = String(req.remetente || '').trim()
+    let remetente = String(req.remetente || '').trim()
     const nomeRemetente = String(req.nome_remetente || '').trim()
 
     if (!host) return e.json(400, { ok: false, error: 'host e obrigatorio' })
-    if (!port || port < 1 || port > 65535)
+    if (!port || port < 1 || port > 65535) {
       return e.json(400, { ok: false, error: 'porta invalida' })
-    // A Hostinger exige o endereco COMPLETO como usuario; sem isso da
-    // "Authentication failed" (documentado por eles).
+    }
+
+    // (1) PORTA 25 NAO FUNCIONA PARA ENVIO AUTENTICADO.
+    // O dono digitou 25 na tela em 28/12 — o campo veio com o valor do relay
+    // interno do Skip e ele nao trocou. Com 25 o servidor nem tenta TLS e a
+    // autenticacao falha. Barra aqui, com a explicacao.
+    if (port === 25) {
+      return e.json(400, {
+        ok: false,
+        error:
+          'Porta 25 nao serve para enviar com login. Use 465 (SSL) ou 587 (STARTTLS). ' +
+          'Porta 25 e a do relay interno do Skip, que e justamente o que NAO anexa arquivo.',
+      })
+    }
+
+    // (2) LOGIN E O ENDERECO COMPLETO.
     if (!username || username.indexOf('@') === -1) {
       return e.json(400, {
         ok: false,
         error: 'o usuario do SMTP e o e-mail COMPLETO (nome@dominio) — sem isso a Hostinger recusa',
       })
     }
-    if (remetente && remetente.indexOf('@') === -1) {
-      return e.json(400, { ok: false, error: 'remetente invalido' })
+
+    // (3) REMETENTE = MESMA CAIXA DO LOGIN.
+    // A Hostinger recusa com "553 Sender address rejected: not owned by user"
+    // quando o From nao e' a caixa autenticada. Nao adianta usar um Gmail como
+    // remetente por um SMTP da Hostinger.
+    if (!remetente) remetente = username
+    if (remetente.toLowerCase() !== username.toLowerCase()) {
+      return e.json(400, {
+        ok: false,
+        error:
+          'O remetente tem que ser a MESMA caixa de e-mail do login (' +
+          username +
+          '). A Hostinger recusa enviar de outro endereco por essa conexao. ' +
+          'Se quiser que o cliente veja outro remetente, crie essa caixa na Hostinger.',
+        remetente_sugerido: username,
+      })
     }
 
     let s = null
@@ -145,16 +176,13 @@ routerAdd(
     s.smtp.host = host
     s.smtp.port = port
     s.smtp.username = username
-    // 465 = SSL direto; 587 = STARTTLS. A Hostinger aceita os dois.
-    s.smtp.tls = port === 465 || req.tls === true
+    // 465 = SSL direto; 587 = STARTTLS.
+    s.smtp.tls = port === 465 || port === 587 || req.tls === true
     s.smtp.authMethod = 'PLAIN'
-    // Omitir a senha mantem a guardada (permite trocar so o host).
     if (password) s.smtp.password = password
 
-    if (remetente) {
-      s.meta.senderAddress = remetente
-      if (nomeRemetente) s.meta.senderName = nomeRemetente
-    }
+    s.meta.senderAddress = remetente
+    if (nomeRemetente) s.meta.senderName = nomeRemetente
 
     try {
       $app.save(s)
@@ -168,6 +196,7 @@ routerAdd(
         host: host,
         port: port,
         username: username,
+        remetente: remetente,
         senha_trocada: !!password,
       }),
     )
@@ -183,16 +212,15 @@ routerAdd(
         tem_senha: !!String(s.smtp.password || ''),
         remetente: String((s.meta && s.meta.senderAddress) || ''),
       },
-      // NUNCA devolve a senha. So diz se ha uma guardada.
-      msg: 'Configuracao salva. Use "Testar" para enviar um e-mail de verdade.',
+      msg: 'Configuracao salva. Use "Enviar teste" para provar que funciona.',
     })
   },
   $apis.requireAuth(),
 )
 
 // ------------------------------------------------------------- TESTE REAL
-// Dispara um e-mail de verdade para o endereco pedido, com um anexo pequeno,
-// para provar que o SMTP aceita ANEXO. Sem isso eu so poderia supor.
+// Dispara um e-mail de verdade para o endereco pedido. Sem isso eu so poderia
+// supor que funciona — e supor nao serve.
 routerAdd(
   'POST',
   '/backend/v1/config/smtp/testar',
@@ -241,13 +269,15 @@ routerAdd(
         name: String((s.meta && s.meta.senderName) || 'RPA Auto Parts'),
       }
       msg.to = [{ address: para }]
-      msg.subject = 'Teste de e-mail do CRM — RPA Auto Parts'
+      msg.subject = 'Teste de e-mail do CRM - RPA Auto Parts'
       msg.text =
         'Este e um teste real do envio de e-mail do CRM.\n\n' +
         'Servidor: ' +
         (ehRelaySkip
           ? 'relay do Skip (nao anexa arquivo)'
           : host + ':' + String(s.smtp.port || '')) +
+        '\nRemetente: ' +
+        String((s.meta && s.meta.senderAddress) || '') +
         '\n\nSe voce recebeu isto, o envio funciona.'
       msg.html =
         '<div style="font-family:Arial,sans-serif;font-size:14px">' +
@@ -256,6 +286,8 @@ routerAdd(
         (ehRelaySkip
           ? 'relay do Skip (nao anexa arquivo)'
           : host + ':' + String(s.smtp.port || '')) +
+        '<br><b>Remetente:</b> ' +
+        String((s.meta && s.meta.senderAddress) || '') +
         '</p><p>Se voce recebeu isto, o envio funciona.</p></div>'
       mailer.send(msg)
       return e.json(200, {
