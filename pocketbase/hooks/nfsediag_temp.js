@@ -5,8 +5,8 @@
 // antes de o dono clicar em "cancelar faturamento". Sem isso eu so saberia
 // depois — e cancelamento de nota nao e lugar para supor.
 //
-// Devolve: os ultimos comandos da fila com a saida que o AGENTE da VPS gravou
-// (que inclui a versao instalada), e o estado da fila fiscal da OS.
+// Devolve os comandos recentes da fila COM A SAIDA que o agente gravou (que
+// inclui a versao instalada) e o estado da fila fiscal da OS.
 //
 // Vira stub 404 quando o ciclo fechar.
 
@@ -17,28 +17,38 @@ routerAdd('GET', '/backend/v1/nfsediag', (e) => {
   }
 
   const codigo = String(q.get('os') || 'PED-0013').trim()
+  const acaoFiltro = String(q.get('acao') || '').trim()
 
-  // ultimos comandos: a saida do `status` diz a versao instalada na VPS
+  // Comandos recentes. Filtro por solicitante default ja vem do agente; aqui
+  // varro as ultimas acoes sem depender de ordenacao (server_commands nao
+  // ordena por created neste backend).
   let cmds = []
   try {
-    const rs = $app.findRecordsByFilter('server_commands', "solicitante = 'sistemas'", '', 30, 0)
+    const filtro = acaoFiltro
+      ? 'acao = {:a} && status != "pendente" && status != "executando"'
+      : 'status != "pendente" && status != "executando"'
+    const params = acaoFiltro ? { a: acaoFiltro } : {}
+    const rs = $app.findRecordsByFilter('server_commands', filtro, '', 60, 0, params)
     for (let i = 0; i < rs.length; i++) {
       const r = rs[i]
-      const st = String(r.getString('status') || '')
-      if (st === 'pendente' || st === 'executando') continue
+      const sol = String(r.getString('solicitante') || '')
+      if (sol === 'sistemas-file' || sol === 'sistemas-nota') continue
+      const saida = String(r.getString('saida') || '')
+      if (!saida) continue
       cmds.push({
         id: r.id,
         acao: r.getString('acao'),
-        status: st,
-        saida: String(r.getString('saida') || '').slice(0, 1500),
+        status: r.getString('status'),
+        parametro: r.getString('parametro'),
+        tamanho: saida.length,
+        saida: saida.slice(-1800),
       })
-      if (cmds.length >= 3) break
+      if (cmds.length >= 5) break
     }
   } catch (_) {
     cmds = []
   }
 
-  // estado da fila fiscal da OS
   let notas = []
   try {
     const order = $app.findFirstRecordByFilter('orders', 'code = {:c}', { c: codigo })
