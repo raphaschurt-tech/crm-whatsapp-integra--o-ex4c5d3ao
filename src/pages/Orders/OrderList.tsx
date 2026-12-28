@@ -49,6 +49,7 @@ import {
 } from '@/components/ui/dialog'
 import { toast } from '@/hooks/use-toast'
 import { MaquininhaDialog } from '@/components/Orders/MaquininhaDialog'
+import { EnviarNotaDialog } from '@/components/Orders/EnviarNotaDialog'
 
 type FiscalDoc = 'romaneio' | 'nfse' | 'nfe' | 'nfse_nfe'
 
@@ -193,6 +194,10 @@ export default function OrderList() {
   // Pix
   const [pixModal, setPixModal] = useState(false)
   const [maquininhaModal, setMaquininhaModal] = useState(false)
+  // ENVIO DA NOTA (28/12): o dono faturou e "nao veio nenhuma tela para envio
+  // da nota". Guarda a OS escolhida para o dialogo saber o que consultar.
+  const [enviarNotaModal, setEnviarNotaModal] = useState(false)
+  const [enviarNotaOrder, setEnviarNotaOrder] = useState<Order | null>(null)
   // ALARME DA MAQUININHA (15/12): "tem que mostrar um alarme, o que aconteceu,
   // qual o problema que deu, em vez de ficar parado". Guarda o motivo da falha
   // e mostra escrito na tela da OS, mesmo depois de fechar o diálogo.
@@ -1148,6 +1153,26 @@ export default function OrderList() {
                       </Button>
                     )}
 
+                    {/* ENVIAR NOTA — só quando já existe nota autorizada.
+                        PEDIDO DO DONO (28/12): "faturei em dinheiro, ficou
+                        faturado mas não veio nenhuma tela para envio da nota
+                        email ou whatsapp". Antes não havia botão nenhum: o
+                        faturamento terminava em silêncio. */}
+                    {estaFaturada(order) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setEnviarNotaOrder(order)
+                          setEnviarNotaModal(true)
+                        }}
+                        className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
+                        title="Enviar a nota autorizada por WhatsApp, e-mail ou boleto"
+                      >
+                        <Send className="h-3.5 w-3.5 mr-1" /> Enviar nota
+                      </Button>
+                    )}
+
                     {/* CANCELAR FATURAMENTO — a OS continua, volta para reserva */}
                     {estaFaturada(order) && (
                       <Button
@@ -1584,6 +1609,21 @@ export default function OrderList() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ================= ENVIAR NOTA ================= */}
+      {/* zIndex 130: precisa ficar ACIMA do dialogo de faturamento (z-50 do
+          shadcn) e do da maquininha (120), pelos mesmos motivos que o dono
+          relatou em 27/12 — declarado antes, abre atras sem z-index maior. */}
+      <EnviarNotaDialog
+        open={enviarNotaModal}
+        onClose={() => {
+          setEnviarNotaModal(false)
+          setEnviarNotaOrder(null)
+        }}
+        orderId={enviarNotaOrder?.id || ''}
+        orderCode={String((enviarNotaOrder as any)?.code || '')}
+        zIndex={130}
+      />
 
       {/* ================= MAQUININHA ================= */}
       {/* NÃO depende de selectedOrder: o botão "Cobrar na maquininha" também
