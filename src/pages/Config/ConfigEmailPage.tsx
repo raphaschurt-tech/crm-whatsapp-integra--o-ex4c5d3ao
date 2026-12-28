@@ -9,17 +9,22 @@ import pb from '@/lib/pocketbase/client'
 //
 // POR QUE ESTA TELA EXISTE (28/12):
 // o CRM enviava e-mail pelo relay do Skip e NÃO conseguia anexar o PDF do DANFE:
-// as três formas de anexo do mailer do Proveitoso dão "Go struct conversion error
-// ... io.Reader" (medido, não suposto). Então a nota ia sem o documento — que é
-// justamente o que o dono cobrou.
+// as três formas de anexo do mailer dão "Go struct conversion error ... io.Reader"
+// (medido, não suposto). Então a nota ia sem o documento — que é justamente o que
+// o dono cobrou.
 //
-// Com o SMTP da Hostinger, o anexo funciona. Esta tela é onde a senha é digitada:
-// ela vai DIRETO para a configuração do backend e NUNCA volta (a rota devolve só
-// `tem_senha: true/false`). O dono nunca escreve a senha no chat.
+// Com SMTP próprio (Gmail ou Hostinger), o anexo funciona. Esta tela é onde a
+// senha é digitada: ela vai DIRETO para a configuração do backend e NUNCA volta
+// (a rota devolve só `tem_senha: true/false`). O dono nunca escreve a senha no chat.
 //
-// SEGURANÇA: a rota exige admin. Senha e token de servidor de e-mail não pode
-// ficar ao alcance de qualquer usuário logado — quem tem isso desvia os e-mails
-// da empresa.
+// A DIFERENÇA QUE JÁ CUSTOU UM ERRO (28/12):
+// no GMAIL, com verificação em duas etapas, a senha do SMTP NÃO é a senha da
+// conta — são 16 letras geradas em myaccount.google.com/apppasswords. O dono
+// digitou a senha normal e o servidor respondeu "535 Authentication failed".
+// A tela agora avisa isso antes, e o backend recusa senha de tamanho errado.
+//
+// SEGURANÇA: a rota exige admin. Quem tem a senha do SMTP desvia os e-mails da
+// empresa, então isso não pode ficar ao alcance de qualquer usuário logado.
 
 type Estado = {
   usa_smtp_proprio: boolean
@@ -30,6 +35,7 @@ type Estado = {
   tem_senha: boolean
   remetente: string
   nome_remetente: string
+  provedor: string
   sugestao: { host: string; port: number; tls: boolean; limite: string }
   aviso: string
 }
@@ -41,13 +47,17 @@ export function ConfigEmailPage() {
   const [erro, setErro] = useState('')
   const [estado, setEstado] = useState<Estado | null>(null)
 
-  const [host, setHost] = useState('smtp.hostinger.com')
+  const [host, setHost] = useState('smtp.gmail.com')
   const [port, setPort] = useState('465')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [remetente, setRemetente] = useState('')
   const [nomeRemetente, setNomeRemetente] = useState('RPA Auto Parts')
   const [paraTeste, setParaTeste] = useState('')
+
+  // O provedor decide a dica da senha: Gmail usa senha de aplicativo,
+  // Hostinger usa a senha da caixa. Errar isso é o que dá "535 failed".
+  const ehGmail = host.toLowerCase().indexOf('gmail') >= 0
 
   async function carregar() {
     setCarregando(true)
@@ -136,8 +146,8 @@ export function ConfigEmailPage() {
       <div>
         <h1 className="text-2xl font-semibold">E-mail da empresa</h1>
         <p className="text-sm text-muted-foreground">
-          Servidor usado para enviar a nota ao cliente. Com o servidor da Hostinger, o PDF do DANFE
-          vai anexado.
+          Servidor usado para enviar a nota ao cliente. Com SMTP próprio (Gmail ou Hostinger), o PDF
+          do DANFE vai anexado.
         </p>
       </div>
 
@@ -166,6 +176,9 @@ export function ConfigEmailPage() {
               <div className="space-y-1">
                 <Label>Servidor (SMTP)</Label>
                 <Input value={host} onChange={(e) => setHost(e.target.value)} />
+                <p className="text-xs text-muted-foreground">
+                  Gmail: smtp.gmail.com · Hostinger: smtp.hostinger.com
+                </p>
               </div>
               <div className="space-y-1">
                 <Label>Porta</Label>
@@ -179,15 +192,17 @@ export function ConfigEmailPage() {
               <Input
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="financeiro@rpaautoparts.com.br"
+                placeholder={
+                  ehGmail ? 'financeirorpa159@gmail.com' : 'financeiro@rpaautoparts.com.br'
+                }
               />
               <p className="text-xs text-muted-foreground">
-                A Hostinger exige o endereço inteiro como usuário, não só o nome antes do @.
+                O endereço inteiro, não só o nome antes do @. É o mesmo endereço do remetente.
               </p>
             </div>
 
             <div className="space-y-1">
-              <Label>Senha do e-mail</Label>
+              <Label>{ehGmail ? 'Senha de aplicativo do Google' : 'Senha do e-mail'}</Label>
               <Input
                 type="password"
                 value={password}
@@ -195,10 +210,23 @@ export function ConfigEmailPage() {
                 placeholder={
                   estado.tem_senha
                     ? '•••••••• (já guardada — deixe vazio para manter)'
-                    : 'senha da caixa'
+                    : ehGmail
+                      ? '16 letras, sem espaço'
+                      : 'senha da caixa'
                 }
                 autoComplete="new-password"
               />
+              {ehGmail ? (
+                <p className="text-xs text-amber-800">
+                  No Gmail com verificação em duas etapas, <b>não é a senha da conta</b>. São 16
+                  letras geradas em myaccount.google.com/apppasswords. Cole as 16 — os espaços são
+                  removidos.
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  A senha da própria caixa de e-mail (não a do painel da Hostinger).
+                </p>
+              )}
               <p className="text-xs text-muted-foreground">
                 Ela vai direto para o servidor e não volta para a tela. Nunca é escrita no WhatsApp
                 nem no chat.
@@ -211,8 +239,13 @@ export function ConfigEmailPage() {
                 <Input
                   value={remetente}
                   onChange={(e) => setRemetente(e.target.value)}
-                  placeholder="financeiro@rpaautoparts.com.br"
+                  placeholder={
+                    ehGmail ? 'financeirorpa159@gmail.com' : 'financeiro@rpaautoparts.com.br'
+                  }
                 />
+                <p className="text-xs text-muted-foreground">
+                  Tem que ser igual ao login. O provedor recusa enviar de outro endereço.
+                </p>
               </div>
               <div className="space-y-1">
                 <Label>Nome do remetente</Label>

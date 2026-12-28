@@ -3,25 +3,26 @@
 // POR QUE ESTA ROTA EXISTE:
 // o CRM enviava e-mail pelo relay compartilhado do Skip (noreply@mail.goskip.dev,
 // 50/hora) e NAO conseguia ANEXAR PDF — medido em 28/12: as tres formas de
-// `mailer.attachments` dão "Go struct conversion error ... io.Reader". Resultado
+// `mailer.attachments` dao "Go struct conversion error ... io.Reader". Resultado
 // pratico: a nota ia por e-mail sem o documento, que e' justamente o que o dono
 // cobrou ("tem que ser o pdf que vem todas informacao").
 //
-// A saida e' o SMTP proprio da Hostinger (smtp.hostinger.com:465 SSL).
+// COM SMTP PROPRIO O ANEXO FUNCIONA. Dois provedores aceitos:
+//   - Gmail  : smtp.gmail.com:465, senha de APLICATIVO (16 letras, exige 2FA)
+//   - Hostinger: smtp.hostinger.com:465, senha da caixa
 //
 // A SENHA NUNCA PASSA PELO CHAT. O dono digita na tela do CRM; esta rota grava
-// direto na configuração do backend e devolve apenas `tem_senha: true/false`.
-// Ela nunca devolve a senha em texto.
+// direto na configuracao do backend e devolve apenas `tem_senha: true/false`.
 //
-// QUEM PODE: só admin. E' configuração de servidor de e-mail — se qualquer
-// usuário logado pudesse trocar, ele desviaria os e-mails da empresa.
+// QUEM PODE: so admin. E' configuracao de servidor de e-mail.
 //
-// REGRAS DA HOSTINGER QUE A ROTA PASSOU A EXIGIR (medido na documentacao deles):
-//   1) a porta NAO e' 25. E' 465 (SSL) ou 587 (STARTTLS). Porta 25 nao autentica.
+// REGRAS QUE A ROTA EXIGE (medido na documentacao de cada provedor):
+//   1) porta NAO e' 25. E' 465 (SSL) ou 587 (STARTTLS).
 //   2) o login e o ENDERECO COMPLETO, nao so o nome antes do @.
-//   3) o REMETENTE tem que ser a MESMA caixa do login. Se nao for, a Hostinger
-//      recusa com "553 Sender address rejected: not owned by user".
-//      Isso barra tambem usar um Gmail como remetente por um SMTP Hostinger.
+//   3) o REMETENTE tem que ser a MESMA caixa do login:
+//      - Hostinger: recusa com "553 Sender address rejected: not owned by user".
+//      - Gmail: tambem recusa From diferente da conta autenticada.
+//   4) Gmail com 2FA NAO aceita a senha normal — so a senha de aplicativo.
 //
 // JSVM: tudo inline.
 
@@ -56,6 +57,11 @@ routerAdd(
     const host = String(smtp.host || '')
     const ehRelaySkip = host.indexOf('postfix-relay') >= 0 || host === ''
 
+    // O provedor sai do host configurado: a tela usa isso para pedir a senha
+    // certa (senha de aplicativo no Gmail, senha da caixa na Hostinger).
+    const provedor =
+      host.indexOf('gmail') >= 0 ? 'gmail' : host.indexOf('hostinger') >= 0 ? 'hostinger' : 'outro'
+
     return e.json(200, {
       ok: true,
       usa_smtp_proprio: !ehRelaySkip,
@@ -66,16 +72,25 @@ routerAdd(
       tem_senha: !!String(smtp.password || ''),
       remetente: String((s.meta && s.meta.senderAddress) || ''),
       nome_remetente: String((s.meta && s.meta.senderName) || ''),
-      sugestao: {
-        host: 'smtp.hostinger.com',
-        port: 465,
-        tls: true,
-        limite: '5 e-mails por minuto na VPS; 100/dia em plano free',
-      },
+      provedor: provedor,
+      sugestao:
+        provedor === 'hostinger'
+          ? {
+              host: 'smtp.hostinger.com',
+              port: 465,
+              tls: true,
+              limite: '5 e-mails por minuto na VPS',
+            }
+          : {
+              host: 'smtp.gmail.com',
+              port: 465,
+              tls: true,
+              limite: 'cerca de 500 e-mails por dia',
+            },
       aviso: ehRelaySkip
         ? 'Hoje o e-mail sai pelo relay do Skip (noreply@mail.goskip.dev) e NAO consegue anexar arquivo. ' +
-          'Com o SMTP da Hostinger o PDF vai anexado.'
-        : 'SMTP proprio configurado. O e-mail leva o PDF anexado.',
+          'Com SMTP proprio o PDF vai anexado.'
+        : 'SMTP proprio configurado (' + provedor + '). O e-mail leva o PDF anexado.',
     })
   },
   $apis.requireAuth(),
@@ -108,12 +123,22 @@ routerAdd(
       req = {}
     }
 
-    const host = String(req.host || '').trim()
+    const host = String(req.host || '')
+      .trim()
+      .toLowerCase()
     const port = Number(req.port || 0)
-    const username = String(req.username || '').trim()
-    const password = String(req.password || '')
-    let remetente = String(req.remetente || '').trim()
+    const username = String(req.username || '')
+      .trim()
+      .toLowerCase()
+    // A senha de aplicativo do Google aparece na tela em 4 grupos de 4 letras
+    // ("abcd efgh ijkl mnop"). Ela e' valida SEM os espacos — entao limpo.
+    const password = String(req.password || '').replace(/\s+/g, '')
+    let remetente = String(req.remetente || '')
+      .trim()
+      .toLowerCase()
     const nomeRemetente = String(req.nome_remetente || '').trim()
+
+    const ehGmail = host.indexOf('gmail') >= 0
 
     if (!host) return e.json(400, { ok: false, error: 'host e obrigatorio' })
     if (!port || port < 1 || port > 65535) {
@@ -121,9 +146,6 @@ routerAdd(
     }
 
     // (1) PORTA 25 NAO FUNCIONA PARA ENVIO AUTENTICADO.
-    // O dono digitou 25 na tela em 28/12 — o campo veio com o valor do relay
-    // interno do Skip e ele nao trocou. Com 25 o servidor nem tenta TLS e a
-    // autenticacao falha. Barra aqui, com a explicacao.
     if (port === 25) {
       return e.json(400, {
         ok: false,
@@ -137,24 +159,41 @@ routerAdd(
     if (!username || username.indexOf('@') === -1) {
       return e.json(400, {
         ok: false,
-        error: 'o usuario do SMTP e o e-mail COMPLETO (nome@dominio) — sem isso a Hostinger recusa',
+        error: 'o usuario do SMTP e o e-mail COMPLETO (nome@dominio)',
       })
     }
 
-    // (3) REMETENTE = MESMA CAIXA DO LOGIN.
-    // A Hostinger recusa com "553 Sender address rejected: not owned by user"
-    // quando o From nao e' a caixa autenticada. Nao adianta usar um Gmail como
-    // remetente por um SMTP da Hostinger.
+    // (3) REMETENTE = MESMA CAIXA DO LOGIN. Vale para Gmail e Hostinger.
     if (!remetente) remetente = username
-    if (remetente.toLowerCase() !== username.toLowerCase()) {
+    if (remetente !== username) {
       return e.json(400, {
         ok: false,
         error:
           'O remetente tem que ser a MESMA caixa de e-mail do login (' +
           username +
-          '). A Hostinger recusa enviar de outro endereco por essa conexao. ' +
-          'Se quiser que o cliente veja outro remetente, crie essa caixa na Hostinger.',
+          '). ' +
+          (ehGmail
+            ? 'O Gmail recusa enviar de outro endereco por essa conexao.'
+            : 'A Hostinger recusa com "553 Sender address rejected".') +
+          ' Para o cliente ver outro endereco, ele entra como "Responder a".',
         remetente_sugerido: username,
+      })
+    }
+
+    // (4) A SENHA DE APLICATIVO DO GOOGLE TEM 16 LETRAS.
+    // Se o dono colar a senha normal da conta Google (com 2FA ligado), o envio
+    // falha com "535 Username and Password not accepted". Barra aqui e explica,
+    // em vez de deixar ele descobrir pelo erro.
+    if (ehGmail && password && password.length !== 16) {
+      return e.json(400, {
+        ok: false,
+        error:
+          'A senha do Gmail com verificacao em duas etapas NAO e a senha normal da conta: ' +
+          'sao 16 letras geradas em myaccount.google.com/apppasswords. ' +
+          'A senha que veio tem ' +
+          password.length +
+          ' caracteres.',
+        dica: 'Gere em https://myaccount.google.com/apppasswords e cole aqui.',
       })
     }
 
