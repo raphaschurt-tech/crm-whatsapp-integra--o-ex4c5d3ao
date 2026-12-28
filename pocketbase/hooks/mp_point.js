@@ -1123,6 +1123,88 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
     let baixados = 0
     let totalBaixado = 0
     let restantes = 0
+
+    // ────────────────────────────────────────────────────────────────────
+    // FATURAR ANTES DE BAIXAR (correção 28/12, defeito relatado pelo dono)
+    //
+    // RELATO: "registrou o pagamento mas não faturou a venda, continuou sem
+    // emitir nota".
+    //
+    // CAUSA — a ordem das operações estava invertida. O webhook buscava títulos
+    // PENDENTES para baixar e só faturava a OS se tivesse baixado algum
+    // (condição `restantes === 0 && baixados > 0`, mais abaixo). Mas título só
+    // existe DEPOIS de faturar. Numa OS que nunca foi faturada à mão, o cliente
+    // pagava na maquininha e o CRM não fazia NADA: nem título, nem baixa de
+    // estoque, nem nota na fila.
+    //
+    // A prova está no log de 28/12 20:09:
+    //   [MP-PAGO] {"os":"PED-0013","valor":2,"titulos_baixados":0,...}
+    // Zero títulos porque nenhum existia — e sem título baixado o bloco de
+    // faturamento nunca executava. Um ciclo fechado em si mesmo.
+    //
+    // AGORA: pagamento aprovado -> fatura a OS PRIMEIRO (cria os títulos, baixa
+    // o estoque e enfileira a nota) -> só então baixa os títulos. Uso a MESMA
+    // rota do botão, /orders/faturar, para não existirem duas regras.
+    // ────────────────────────────────────────────────────────────────────
+    try {
+      const osAntes = $app.findRecordById('orders', orderId)
+      const csAntes = String(osAntes.getString('commercial_status') || '')
+      const jaFaturadaAntes =
+        csAntes === 'faturado' || csAntes === 'entregue' || csAntes === 'parcial'
+
+      if (!jaFaturadaAntes) {
+        const chaveInterna =
+          String($secrets.get('MP_INTERNO_SECRET') || '').trim() || 'rpa-interno-15-12'
+
+        let base = ''
+        try {
+          base = String($app.settings().meta.appURL || '').replace(/\/$/, '')
+        } catch (_) {
+          base = ''
+        }
+        if (!base) {
+          try {
+            base = String(e.request.host || '')
+            if (base && base.indexOf('http') !== 0) base = 'https://' + base
+            base = base.replace(/\/$/, '')
+          } catch (_) {
+            base = ''
+          }
+        }
+
+        // A forma de pagamento vem do registro da cobrança. Sem isso a rota
+        // recusa com "escolha a forma de pagamento" — e era mais um motivo
+        // para o faturamento automático nunca acontecer.
+        const metodoMp = String(rec.getString('method') || 'credito')
+        const parcelasMp = Math.max(1, Number(rec.get('installments') || 1))
+
+        const rFat = $http.send({
+          url: base + '/backend/v1/orders/faturar',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Internal-Key': chaveInterna },
+          body: JSON.stringify({
+            order_id: orderId,
+            fiscal_document: String(osAntes.getString('fiscal_document') || '') || 'nfse_nfe',
+            payment_method: metodoMp,
+            installments: parcelasMp,
+          }),
+          timeout: 40,
+        })
+
+        console.log(
+          '[MP-WEBHOOK-FATURA-ANTES]',
+          JSON.stringify({
+            os: osAntes.getString('code'),
+            status: rFat ? rFat.statusCode : 'sem_resposta',
+            metodo: metodoMp,
+            corpo: rFat ? String(rFat.body || '').slice(0, 300) : '',
+          }),
+        )
+      }
+    } catch (eFatAntes) {
+      console.log('[MP-WEBHOOK-FATURA-ANTES-ERR]', String(eFatAntes).slice(0, 200))
+    }
+
     try {
       const titulos = $app.findRecordsByFilter(
         'accounts_receivable',
