@@ -375,7 +375,59 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
         fiscal_missing: txt(os, 'fiscal_missing'),
         fiscal_number: os.get('fiscal_number'),
         fiscal_series: txt(os, 'fiscal_series'),
+        // campos REAIS de estado (v0.0.1081): antes eu lia `status`, que nao
+        // existe em orders — por isso tudo saia vazio e eu nao sabia dizer se
+        // o pagamento do cartao tinha entrado.
+        commercial_status: txt(os, 'commercial_status'),
+        financial_status: txt(os, 'financial_status'),
       },
+      pagamento_maquininha: (function () {
+        try {
+          const l = $app.findRecordsByFilter('mp_orders', 'order = {:o}', '-created', 3, 0, {
+            o: os.id,
+          })
+          return l.map(function (r) {
+            return {
+              mp_order_id: r.getString('mp_order_id'),
+              status: r.getString('status'),
+              mp_payment_id: r.getString('mp_payment_id'),
+              amount: r.get('amount'),
+              last_four: r.getString('last_four'),
+              card_brand: r.getString('card_brand'),
+              paid_at: r.getString('paid_at'),
+            }
+          })
+        } catch (err) {
+          return 'erro: ' + String(err).slice(0, 120)
+        }
+      })(),
+      titulos_pendentes: (function () {
+        try {
+          const l = $app.findRecordsByFilter(
+            'accounts_receivable',
+            'order = {:o} && status = "pendente"',
+            '',
+            20,
+            0,
+            { o: os.id },
+          )
+          return l.length
+        } catch (_) {
+          return -1
+        }
+      })(),
+      na_fila_fiscal: (function () {
+        try {
+          const l = $app.findRecordsByFilter('fiscal_queue', 'order = {:o}', '', 20, 0, {
+            o: os.id,
+          })
+          return l.map(function (r) {
+            return r.getString('document_type') + ':' + r.getString('status')
+          })
+        } catch (_) {
+          return []
+        }
+      })(),
       cliente: cli
         ? {
             nome: txt(cli, 'name'),
