@@ -104,6 +104,7 @@ routerAdd('GET', '/backend/v1/nfsediag', (e) => {
     for (let i = 0; i < fila.length; i++) {
       const f = fila[i]
       notas.push({
+        id_fila: f.id,
         tipo: f.getString('document_type'),
         numero: Number(f.get('number') || 0),
         serie: f.getString('series'),
