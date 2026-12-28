@@ -13,11 +13,14 @@
 //     fila fiscal, pega o PDF ja guardado e entrega pelo canal escolhido.
 //
 // O QUE EU APRENDI AQUI (28/12, medido e nao suposto):
-//   1) ANEXAR PDF NO E-MAIL NAO E POSSIVEL no JSVM do Skip. As tres formas de
-//      `mailer.attachments` dão "Go struct conversion error ... io.Reader",
-//      mesmo com o arquivo gravado em /tmp. Por isso o e-mail leva o resumo com
-//      a chave, e o PDF completo vai pelo WhatsApp. A resposta diz
-//      `anexou_pdf: false` em vez de fingir.
+//   1) ANEXAR PDF NO E-MAIL NAO E POSSIVEL neste ambiente. Medi de novo em
+//      28/12 DEPOIS de configurar SMTP proprio (para saber se era o relay ou o
+//      binding): as tres formas de `attachments` recusam igual, com
+//      "Go struct conversion error ... could not convert ... to io.Reader". O
+//      problema e o binding do JSVM, nao o servidor de e-mail.
+//      POR ISSO o e-mail leva o LINK assinado do PDF (abre no celular sem
+//      login) e o PDF completo vai ANEXADO no WhatsApp, onde funciona.
+//      A resposta diz `anexou_pdf: false` em vez de fingir.
 //   2) A Z-API SO aceita Base64 com data URI ("data:application/pdf;base64,").
 //      Base64 puro devolve 200 e o WhatsApp NAO entrega — foi assim que a nota
 //      da Natalia chegou "da mesma forma" na primeira tentativa.
@@ -152,10 +155,10 @@ routerAdd(
         email: !!cliente.email,
         boleto: boletos.length > 0,
       },
-      // Aviso honesto sobre o e-mail: o anexo nao funciona neste ambiente.
       aviso_email: temPdf
-        ? 'O PDF vai pelo WhatsApp como documento. O e-mail do CRM nao consegue anexar arquivo ' +
-          '(limitacao do provedor), entao por e-mail vao os dados e a chave da nota.'
+        ? 'O PDF vai ANEXADO no WhatsApp. Por e-mail ele vai como LINK que abre o PDF no ' +
+          'celular, porque anexar arquivo no e-mail nao funciona neste ambiente ' +
+          '(medido: as tres formas de anexo recusam).'
         : 'O PDF ainda nao chegou ao CRM. O worker sobe sozinho no proximo ciclo.',
     })
   },
@@ -261,6 +264,39 @@ routerAdd(
       }
     } catch (_) {}
 
+    // ---- link assinado para o PDF ----
+    // O e-mail NAO anexa arquivo neste ambiente (medido de novo em 28/12 com
+    // SMTP proprio: o defeito e o binding do JSVM, nao o servidor). Entao o
+    // e-mail leva este LINK, que abre o PDF no celular sem login. O token e
+    // sha256(os|parametro|segredo) e a rota /nota_pdf confere — mesmo esquema
+    // ja usado e testado. A assinatura e feita aqui, no servidor: o segredo
+    // nunca sai daqui.
+    let pdfLink = ''
+    if (pdfB64) {
+      try {
+        const st = $app.findFirstRecordByFilter('settings', "id != ''")
+        const segredo = String(st.getString('dfe_worker_token') || '').trim()
+        const arqs = $app.findRecordsByFilter(
+          'server_commands',
+          "solicitante = 'sistemas-nota' && parametro ~ {:o}",
+          '',
+          1,
+          0,
+          { o: osCodigo },
+        )
+        if (segredo && arqs && arqs.length > 0) {
+          const parametro = String(arqs[0].getString('parametro') || '')
+          const tk = $security.sha256(osCodigo + '|' + parametro + '|' + segredo).slice(0, 32)
+          pdfLink =
+            'https://crm-whatsapp-integracao-aee3e.shrd00.internal.goskip.dev' +
+            '/backend/v1/nota_pdf?os=' +
+            encodeURIComponent(osCodigo) +
+            '&t=' +
+            tk
+        }
+      } catch (_) {}
+    }
+
     // ---- texto da mensagem ----
     const linhas = []
     linhas.push('*' + (nomeCliente || 'Cliente') + '*, segue a nota da OS ' + osCodigo + '.')
@@ -313,6 +349,12 @@ routerAdd(
     }
     if (textoBoleto) linhas.push(textoBoleto)
 
+    if (pdfLink) {
+      linhas.push('')
+      linhas.push('*Baixe o PDF da nota aqui:*')
+      linhas.push(pdfLink)
+    }
+
     linhas.push('')
     linhas.push('Qualquer duvida e so chamar.')
 
@@ -337,74 +379,77 @@ routerAdd(
     if (querWhats) {
       resultado.whatsapp.tentado = true
       if (!telefone) {
-        resultado.whatsapp.erro = 'Este cliente nao tem telefone/WhatsApp cadastrado.'
+        resultado.whatsapp.erro = 'Este cliente nao tem telefone cadastrado.'
       } else {
-        if (telefone.length === 10 || telefone.length === 11) telefone = '55' + telefone
-        let inst = ''
-        let tk = ''
-        let ct = ''
+        let st = null
         try {
-          const cfgs = $app.findRecordsByFilter(
-            'settings',
-            "zapi_instance_id != '' && zapi_token != '' && zapi_client_token != ''",
-            '-created',
-            1,
-            0,
-          )
-          if (cfgs && cfgs.length > 0) {
-            inst = String(cfgs[0].getString('zapi_instance_id') || '')
-            tk = String(cfgs[0].getString('zapi_token') || '')
-            ct = String(cfgs[0].getString('zapi_client_token') || '')
-          }
-        } catch (_) {}
+          st = $app.findFirstRecordByFilter('settings', "id != ''")
+        } catch (_) {
+          st = null
+        }
+        const inst = st ? String(st.getString('zapi_instance') || '').trim() : ''
+        const tok = st ? String(st.getString('zapi_token') || '').trim() : ''
+        const cli = st ? String(st.getString('zapi_client_token') || '').trim() : ''
 
-        if (!inst || !tk) {
-          resultado.whatsapp.erro = 'WhatsApp (Z-API) nao esta configurado.'
-        } else if (pdfB64) {
-          // O PDF VAI COMO DOCUMENTO. O prefifo data URI e OBRIGATORIO: a Z-API
-          // aceita e responde 200 com base64 puro, mas o WhatsApp NAO entrega.
-          // (foi o defeito do primeiro envio da Natalia, 28/12)
-          try {
-            const resDoc = $http.send({
-              url: 'https://api.z-api.io/instances/' + inst + '/token/' + tk + '/send-document/pdf',
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Client-Token': ct },
-              body: JSON.stringify({
-                phone: telefone,
-                document: 'data:application/pdf;base64,' + pdfB64,
-                fileName: pdfNome || 'nota-' + osCodigo + '.pdf',
-                caption: texto,
-              }),
-              timeout: 60,
-            })
-            let respTxt = ''
-            try {
-              respTxt = String(resDoc.body || '').slice(0, 200)
-            } catch (_) {}
-            resultado.whatsapp.enviado = resDoc.statusCode >= 200 && resDoc.statusCode < 300
-            resultado.whatsapp.como = 'documento PDF'
-            if (!resultado.whatsapp.enviado) {
-              resultado.whatsapp.erro = 'Z-API respondeu ' + resDoc.statusCode + ' ' + respTxt
-            }
-          } catch (err) {
-            resultado.whatsapp.erro = 'Falha ao enviar o PDF: ' + String(err)
-          }
+        if (!inst || !tok) {
+          resultado.whatsapp.erro = 'Z-API nao configurada em settings.'
         } else {
+          const base = 'https://api.z-api.io/instances/' + inst + '/token/' + tok
+          const cab = { 'Content-Type': 'application/json' }
+          if (cli) cab['Client-Token'] = cli
+
+          const legenda =
+            (nomeCliente || 'Ola') +
+            ', segue a nota fiscal da OS ' +
+            osCodigo +
+            '. Qualquer duvida e so chamar.'
+
           try {
-            const res = $http.send({
-              url: 'https://api.z-api.io/instances/' + inst + '/token/' + tk + '/send-text',
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Client-Token': ct },
-              body: JSON.stringify({ phone: telefone, message: texto }),
-              timeout: 25,
-            })
-            resultado.whatsapp.enviado = res.statusCode >= 200 && res.statusCode < 300
-            resultado.whatsapp.como = 'texto (sem PDF)'
-            if (!resultado.whatsapp.enviado) {
-              resultado.whatsapp.erro = 'Z-API respondeu ' + res.statusCode
+            if (pdfB64) {
+              // Documento com o PDF. A Z-API exige DATA URI, nao base64 puro.
+              const resp = $http.send({
+                url: base + '/send-document/pdf',
+                method: 'POST',
+                headers: cab,
+                body: JSON.stringify({
+                  phone: telefone,
+                  document: 'data:application/pdf;base64,' + pdfB64,
+                  fileName: pdfNome || 'nota-' + osCodigo + '.pdf',
+                  caption: legenda,
+                }),
+                timeout: 60,
+              })
+              if (resp.statusCode >= 200 && resp.statusCode < 300) {
+                resultado.whatsapp.enviado = true
+                resultado.whatsapp.como = 'documento'
+              } else {
+                resultado.whatsapp.erro =
+                  'Z-API respondeu ' +
+                  resp.statusCode +
+                  ': ' +
+                  String(resp.body || '').slice(0, 200)
+              }
+            } else {
+              const resp = $http.send({
+                url: base + '/send-text',
+                method: 'POST',
+                headers: cab,
+                body: JSON.stringify({ phone: telefone, message: texto }),
+                timeout: 60,
+              })
+              if (resp.statusCode >= 200 && resp.statusCode < 300) {
+                resultado.whatsapp.enviado = true
+                resultado.whatsapp.como = 'texto'
+              } else {
+                resultado.whatsapp.erro =
+                  'Z-API respondeu ' +
+                  resp.statusCode +
+                  ': ' +
+                  String(resp.body || '').slice(0, 200)
+              }
             }
-          } catch (err) {
-            resultado.whatsapp.erro = 'Falha ao enviar: ' + String(err)
+          } catch (wErr) {
+            resultado.whatsapp.erro = String(wErr && wErr.message ? wErr.message : wErr)
           }
         }
       }
@@ -426,21 +471,28 @@ routerAdd(
           msg.to = [{ address: emailCliente }]
           msg.subject = assunto
           msg.text = texto.replace(/\*+/g, '')
+          let htmlTexto = texto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          // O link precisa ser CLICAVEL. Ele foi escapado junto com o texto,
+          // entao vira ancora depois do escape (o escape nao altera a URL).
+          if (pdfLink) {
+            htmlTexto = htmlTexto.replace(
+              pdfLink,
+              '<a href="' +
+                pdfLink +
+                '" style="color:#1d4ed8;font-weight:bold">' +
+                'Clique aqui para abrir o PDF da nota</a>',
+            )
+          }
           msg.html =
             '<div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6;">' +
-            texto
-              .replace(/&/g, '&amp;')
-              .replace(/</g, '&lt;')
-              .replace(/>/g, '&gt;')
-              .replace(/\*(.+?)\*/g, '<b>$1</b>')
-              .replace(/\n/g, '<br>') +
+            htmlTexto.replace(/\*(.+?)\*/g, '<b>$1</b>').replace(/\n/g, '<br>') +
             '</div>'
           mailer.send(msg)
-          // O Skip NAO permite anexar arquivo no mailer (medido: as tres formas
-          // de `attachments` dao Go struct conversion error). Fica registrado na
-          // resposta para a tela poder avisar, em vez de o usuario achar que o
-          // PDF foi por e-mail.
+          // O anexo nao e possivel neste ambiente (medido). Fica registrado na
+          // resposta para a tela avisar, em vez de o usuario achar que o PDF
+          // foi por e-mail.
           resultado.email.anexou_pdf = false
+          resultado.email.link_pdf = pdfLink
           resultado.email.enviado = true
         } catch (mailErr) {
           resultado.email.erro = String(mailErr && mailErr.message ? mailErr.message : mailErr)
@@ -455,7 +507,7 @@ routerAdd(
       if (resultado.whatsapp.enviado) {
         marcas.push('WhatsApp (' + (resultado.whatsapp.como || 'texto') + ')')
       }
-      if (resultado.email.enviado) marcas.push('e-mail (sem anexo)')
+      if (resultado.email.enviado) marcas.push('e-mail (com link do PDF)')
       if (marcas.length > 0 && autorizadas.length > 0) {
         const alvo = autorizadas[0]
         const quando = new Date().toISOString()
@@ -473,6 +525,7 @@ routerAdd(
         como: resultado.whatsapp.como || '',
         email: resultado.email.enviado,
         tem_pdf: !!pdfB64,
+        link: !!pdfLink,
         erro_w: resultado.whatsapp.erro || null,
         erro_e: resultado.email.erro || null,
       }),
