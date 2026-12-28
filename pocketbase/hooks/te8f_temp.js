@@ -175,6 +175,43 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'reenfila_nfe') {
+    // Devolve a fila da NF-e para 'pendente' depois de uma rejeicao, para o
+    // worker tentar de novo com o modulo corrigido. Nao mexe em numero/serie.
+    // Existe porque a NF-e do PED-0013 foi processada ANTES do nfeModule
+    // corrigido entrar na VPS (medido 28/12 05:20).
+    const cod = String(q.get('codigo') || 'PED-0013')
+    let fila = []
+    try {
+      fila = $app.findRecordsByFilter(
+        'fiscal_queue',
+        "order_code = {:c} && document_type = 'nfe'",
+        '',
+        10,
+        0,
+        { c: cod },
+      )
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    if (!fila || fila.length === 0) return e.json(404, { ok: false, error: 'sem nfe na fila' })
+    const out = []
+    for (let i = 0; i < fila.length; i++) {
+      const r = fila[i]
+      const antes = r.getString('status')
+      try {
+        r.set('status', 'pendente')
+        r.set('error_message', '')
+        $app.save(r)
+      } catch (err) {
+        out.push({ id: r.id, erro: String(err) })
+        continue
+      }
+      out.push({ id: r.id, de: antes, para: 'pendente', numero: r.get('number') })
+    }
+    return e.json(200, { ok: true, os: cod, registros: out })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
