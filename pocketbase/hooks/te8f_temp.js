@@ -147,6 +147,87 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
       lista.push(listItem)
     }
 
+    // ---- CHECAGEM DE PRONTIDAO (nao fatura nada, so mede)
+    // O que o hook faturar_enfileira_fiscal.js exige para enfileirar.
+    let st = null
+    try {
+      st = $app.findFirstRecordByFilter('settings', "id != ''")
+    } catch (_) {}
+    const bloqueios = []
+    const avisos = []
+
+    // emitente obrigatorio na NFS-e
+    if (st) {
+      if (!txt(st, 'inscricao_municipal')) bloqueios.push('NFS-e: inscricao municipal ausente')
+      if (!txt(st, 'municipio_codigo')) bloqueios.push('NFS-e: codigo do municipio ausente')
+      if (!soDig(txt(st, 'company_cnpj'))) bloqueios.push('emitente: CNPJ ausente')
+      if (!txt(st, 'fiscal_ctrib_nac') && !txt(st, 'fiscal_nbs')) {
+        avisos.push('codigo de tributacao nacional pode faltar (settings.fiscal_ctrib_nac vazio)')
+      }
+    } else {
+      bloqueios.push('settings vazio')
+    }
+
+    // por item: o que a NF-e e a NFS-e exigem
+    const itensDetalhe = []
+    for (let i = 0; i < itens.length; i++) {
+      const it = itens[i]
+      if (it.getBool('is_courtesy')) continue
+      const tipo = txt(it, 'item_type') || 'produto'
+      const pid = txt(it, 'product_id')
+      const sid = txt(it, 'service')
+      let prod = null
+      let serv = null
+      if (pid) {
+        try {
+          prod = $app.findRecordById('products', pid)
+        } catch (_) {}
+      }
+      if (sid) {
+        try {
+          serv = $app.findRecordById('services', sid)
+        } catch (_) {}
+      }
+      const d = { tipo: tipo, nome: txt(it, 'name') }
+      if (tipo === 'servico') {
+        d.ctrib_nac = serv ? txt(serv, 'ctrib_nac') : ''
+        d.service_encontrado = !!serv
+        if (!serv) bloqueios.push('servico sem registro vinculado: ' + txt(it, 'name'))
+        else if (!d.ctrib_nac && !(st && txt(st, 'fiscal_ctrib_nac'))) {
+          bloqueios.push('servico sem codigo de tributacao: ' + txt(it, 'name'))
+        }
+      } else {
+        d.sku = prod ? txt(prod, 'sku') : ''
+        d.ncm = prod ? soDig(txt(prod, 'ncm')) : ''
+        d.csosn = prod ? txt(prod, 'tax_code') : ''
+        d.cest = prod ? soDig(txt(prod, 'cest')) : ''
+        d.has_st = prod ? prod.getBool('has_st') : null
+        d.cfop = prod ? txt(prod, 'cfop_venda') : ''
+        if (!prod) bloqueios.push('item sem produto vinculado: ' + txt(it, 'name'))
+        else {
+          if (d.ncm.length !== 8) bloqueios.push('SKU ' + d.sku + ' sem NCM valido')
+          if (!d.csosn) bloqueios.push('SKU ' + d.sku + ' sem CSOSN')
+          if (d.has_st && d.cest.length !== 7) {
+            bloqueios.push('SKU ' + d.sku + ' tem ST mas CEST de 7 digitos ausente (rejeicao 806)')
+          }
+        }
+      }
+      itensDetalhe.push(d)
+    }
+
+    // destinatario da NF-e precisa de endereco completo
+    if (cli) {
+      const faltaEnd = []
+      if (!txt(cli, 'address_street')) faltaEnd.push('logradouro')
+      if (!txt(cli, 'address_number')) faltaEnd.push('numero')
+      if (!txt(cli, 'address_neighborhood')) faltaEnd.push('bairro')
+      if (!soDig(txt(cli, 'address_zip'))) faltaEnd.push('CEP')
+      if (!txt(cli, 'address_city')) faltaEnd.push('cidade')
+      if (faltaEnd.length) {
+        bloqueios.push('cliente sem endereco completo para NF-e: ' + faltaEnd.join(', '))
+      }
+    }
+
     return e.json(200, {
       ok: true,
       os: {
