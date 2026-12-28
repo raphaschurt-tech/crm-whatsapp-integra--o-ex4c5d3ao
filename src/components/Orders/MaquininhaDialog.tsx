@@ -385,9 +385,24 @@ export function MaquininhaDialog({
           : ''
 
   return (
+    // ─────────────────────────────────────────────────────────────────────
+    // POR QUE O CLIQUE NAO FUNCIONAVA (defeito real, 28/12)
+    //
+    // O dono relatou: "a tela fica por cima mas clico na de baixo". Exato:
+    // quando o modal de FATURAR (Radix/shadcn) esta aberto, o Radix liga
+    // `pointer-events: none` no <body> para isolar o modal dele. Este dialogo
+    // NAO usa Radix — e um <div> solto (sem DialogPortal), renderizado dentro
+    // do <body>. Resultado: ele aparece por cima por causa do zIndex, mas TODO
+    // clique nele e ignorado pelo navegador, porque o `pointer-events: none` do
+    // body vence. O clique atravessa e cai no modal de baixo — foi o que ele viu.
+    //
+    // CORRECAO: `pointerEvents: 'auto'` explicito. Reativa os eventos so nesta
+    // subtree, mesmo com o body desativado pelo Radix. Vale tambem para o botao
+    // "Enviar", que so funcionava depois de fechar o faturamento.
+    // ─────────────────────────────────────────────────────────────────────
     <div
       className="fixed inset-0 flex items-center justify-center bg-black/60 p-4"
-      style={{ zIndex }}
+      style={{ zIndex, pointerEvents: 'auto' }}
     >
       <div className="w-full max-w-lg rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900">
         <div className="mb-1 flex items-center justify-between">
