@@ -407,20 +407,30 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     } catch (_) {
       out.os_writeFile = false
     }
-    // TESTE REAL: grava um PDF minimo e le de volta. Só dizer que a função
-    // existe não prova que o anexo funciona.
+    // TESTE REAL — passo por passo, para saber QUAL chamada falha.
+    // Dizer só que a função existe não prova que o anexo funciona.
+    const pdfMin =
+      '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'
     try {
-      const pdfMin = '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'
       $os.writeFile('/tmp/_teste_anexo.pdf', pdfMin)
-      const voltou = $filesystem.fileFromPath('/tmp/_teste_anexo.pdf').size()
-      out.gravou_bytes = voltou
+      out.passo1_gravou = true
+    } catch (eA) {
+      out.passo1_gravou = String(eA && eA.message ? eA.message : eA)
+    }
+    try {
+      const f = $filesystem.fileFromPath('/tmp/_teste_anexo.pdf')
+      out.passo2_size = typeof f.size === 'function' ? f.size() : f.size
+    } catch (eB) {
+      out.passo2_erro = String(eB && eB.message ? eB.message : eB)
+    }
+    try {
       const m2 = new MailerMessage()
       m2.attachments = [
         { filename: 'teste.pdf', path: '/tmp/_teste_anexo.pdf', contentType: 'application/pdf' },
       ]
-      out.anexo_atribuido = m2.attachments.length
-    } catch (eReal) {
-      out.teste_real_erro = String(eReal && eReal.message ? eReal.message : eReal)
+      out.passo3_anexos = m2.attachments.length
+    } catch (eC) {
+      out.passo3_erro = String(eC && eC.message ? eC.message : eC)
     }
     try {
       out.filesystem = typeof $filesystem !== 'undefined'
