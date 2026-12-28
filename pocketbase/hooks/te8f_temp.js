@@ -446,6 +446,46 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, ...out })
   }
 
+  if (op === 'anexo_formas') {
+    // Mede QUAL FORMA de anexo o JSVM aceita. Motivo (28/12): array de objeto
+    // recusa com "could not convert map value [object Object] to
+    // map[string]io.Reader" — o Go espera map[string]io.Reader, chave = nome.
+    const out = {}
+    const pdf =
+      '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF'
+    try {
+      $os.writeFile('/tmp/_t.pdf', pdf)
+      out.gravou = true
+    } catch (e0) {
+      out.gravou = String(e0)
+    }
+    // A) array de objeto
+    try {
+      const m = new MailerMessage()
+      m.attachments = [{ filename: 't.pdf', path: '/tmp/_t.pdf' }]
+      out.A_array_objeto = 'ok'
+    } catch (eA) {
+      out.A_array_objeto = String(eA && eA.message ? eA.message : eA).slice(0, 90)
+    }
+    // B) objeto nome -> leitor
+    try {
+      const m = new MailerMessage()
+      m.attachments = { 't.pdf': $filesystem.fileFromPath('/tmp/_t.pdf') }
+      out.B_objeto_leitor = 'ok'
+    } catch (eB) {
+      out.B_objeto_leitor = String(eB && eB.message ? eB.message : eB).slice(0, 90)
+    }
+    // C) objeto nome -> string
+    try {
+      const m = new MailerMessage()
+      m.attachments = { 't.pdf': pdf }
+      out.C_objeto_string = 'ok'
+    } catch (eC) {
+      out.C_objeto_string = String(eC && eC.message ? eC.message : eC).slice(0, 90)
+    }
+    return e.json(200, { ok: true, ...out })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
