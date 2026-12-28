@@ -392,6 +392,34 @@ routerAdd(
 
         if (!inst || !tk) {
           resultado.whatsapp.erro = 'WhatsApp (Z-API) nao esta configurado.'
+        } else if (pdfB64) {
+          // O PDF VAI COMO DOCUMENTO no WhatsApp — e isso que o cliente precisa
+          // (dono, 28/12: "tem que ser o pdf que vem todas informacao, o que
+          // enviou e codigo").
+          //
+          // A Z-API aceita o arquivo em base64 no proprio JSON (/send-document),
+          // entao NAO precisamos de link publico nem de servidor de arquivo.
+          try {
+            const resDoc = $http.send({
+              url: 'https://api.z-api.io/instances/' + inst + '/token/' + tk + '/send-document/pdf',
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Client-Token': ct },
+              body: JSON.stringify({
+                phone: telefone,
+                document: pdfB64,
+                fileName: pdfNome || 'nota-' + osCodigo + '.pdf',
+                caption: texto,
+              }),
+              timeout: 40,
+            })
+            resultado.whatsapp.enviado = resDoc.statusCode >= 200 && resDoc.statusCode < 300
+            resultado.whatsapp.como = 'documento PDF'
+            if (!resultado.whatsapp.enviado) {
+              resultado.whatsapp.erro = 'Z-API respondeu ' + resDoc.statusCode
+            }
+          } catch (err) {
+            resultado.whatsapp.erro = 'Falha ao enviar o PDF: ' + String(err)
+          }
         } else {
           try {
             const res = $http.send({
@@ -402,6 +430,7 @@ routerAdd(
               timeout: 25,
             })
             resultado.whatsapp.enviado = res.statusCode >= 200 && res.statusCode < 300
+            resultado.whatsapp.como = 'texto (sem PDF)'
             if (!resultado.whatsapp.enviado) {
               resultado.whatsapp.erro = 'Z-API respondeu ' + res.statusCode
             }
