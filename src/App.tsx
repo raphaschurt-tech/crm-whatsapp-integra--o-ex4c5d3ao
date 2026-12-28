@@ -28,6 +28,7 @@ import RHDocumentosPage from './pages/RH/RHDocumentosPage'
 import RHRecibosPage from './pages/RH/RHRecibosPage'
 import UserList from './pages/Users/UserList'
 import SettingsPage from './pages/Settings/SettingsPage'
+import { ConfigEmailPage } from './pages/Config/ConfigEmailPage'
 import OrcamentoPublicoPage from './pages/Public/OrcamentoPublicoPage'
 import ProductionOrderList from './pages/Stock/ProductionOrderList'
 import StockAuditPage from './pages/Stock/StockAuditPage'
@@ -271,6 +272,14 @@ export function App() {
                 />
                 <Route path="usuarios" element={<UserList />} />
                 <Route path="configuracoes" element={<SettingsPage />} />
+                <Route
+                  path="configuracoes/email"
+                  element={
+                    <ProtectedRoute adminOnly>
+                      <ConfigEmailPage />
+                    </ProtectedRoute>
+                  }
+                />
               </Route>
 
               <Route path="*" element={<NotFound />} />
