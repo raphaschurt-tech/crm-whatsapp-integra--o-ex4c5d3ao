@@ -1,5 +1,7 @@
 // 0283 — `fiscal_queue.status` precisa aceitar `cancelamento_processando`
 //
+// AUTOR: Sistemas (28/12/2026), autorizado pelo dono no mesmo dia.
+//
 // DEFEITO QUE ISTO CORRIGE (medido 28/12/2026 14:42, com o dono esperando):
 // a rota `/backend/v1/fiscal/proximo-cancelamento` (fiscal_cancelamento.js)
 // grava `cancelamento_processando` no status para travar o registro enquanto o
