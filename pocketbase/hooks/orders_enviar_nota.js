@@ -3,22 +3,29 @@
 // POST /backend/v1/orders/enviar-nota       -> envia por WhatsApp e/ou e-mail
 //
 // PEDIDO DO RAPHAEL (27 e 28/12): "ao emitir nota abra opcao de enviar por
-// WhatsApp e e-mail, e tambem se for boleto". Ele faturou o PED-0013 e nao veio
-// tela nenhuma — essa tela nao existia. Este arquivo e o servidor dela.
+// WhatsApp e email, e tambem se for boleto" e depois "quando enviar a nota tem
+// que ser o pdf que vem todas informacao, o que enviou e codigo".
 //
 // DIVISAO DE RESPONSABILIDADE (importante para quem mexer depois):
-//   - quem EMITE a nota e o worker na VPS (fiscalModule.js). Ele gera o DANFE e
-//     grava o PDF ao lado dele, em /root/worker-dfe/danfe-<OS>-<chave>.pdf.
-//   - este arquivo NAO emite nada, NAO assina nada e NAO fala com a SEFAZ.
-//     Ele le o estado na fila fiscal, monta o texto e entrega pelo canal que o
-//     usuario escolheu.
-//   - o PDF do DANFE ainda NAO trafega para o CRM: precisa de uma rota que o
-//     worker publique (proximo passo). Enquanto ela nao existe, o envio sai com
-//     a chave de acesso e o link, e a resposta diz isso com todas as letras em
-//     `aviso_pdf` — em vez de fingir que anexou um arquivo que nao existe.
+//   - quem EMITE a nota e o worker na VPS (fiscalModule.js). Ele gera o DANFE,
+//     grava o PDF ao lado dele e SOBE para o CRM na rota /nota_arquivo.
+//   - este arquivo NAO emite, NAO assina e NAO fala com a SEFAZ. Le o estado na
+//     fila fiscal, pega o PDF ja guardado e entrega pelo canal escolhido.
 //
-// REGRA DO JSVM DO SKIP CLOUD: callback roda em pool de VM separado e NAO
-// enxerga funcao nem variavel de topo. Tudo inline, uma rota por bloco.
+// O QUE EU APRENDI AQUI (28/12, medido e nao suposto):
+//   1) ANEXAR PDF NO E-MAIL NAO E POSSIVEL no JSVM do Skip. As tres formas de
+//      `mailer.attachments` dão "Go struct conversion error ... io.Reader",
+//      mesmo com o arquivo gravado em /tmp. Por isso o e-mail leva o resumo com
+//      a chave, e o PDF completo vai pelo WhatsApp. A resposta diz
+//      `anexou_pdf: false` em vez de fingir.
+//   2) A Z-API SO aceita Base64 com data URI ("data:application/pdf;base64,").
+//      Base64 puro devolve 200 e o WhatsApp NAO entrega — foi assim que a nota
+//      da Natalia chegou "da mesma forma" na primeira tentativa.
+//   3) `findRecordsByFilter` em `server_commands` com sort `-created` devolve
+//      VAZIO sem erro. Por isso nenhuma consulta aqui usa sort.
+//
+// REGRA DO JSVM: callback roda em pool de VM separado e NAO enxerga funcao nem
+// variavel de topo. Tudo inline, uma rota por bloco.
 
 // ------------------------------------------------------- 1. O QUE HA PARA ENVIAR
 routerAdd(
@@ -41,8 +48,8 @@ routerAdd(
     } catch (err) {
       return e.json(404, { ok: false, error: 'OS nao encontrada: ' + String(err) })
     }
+    const osCodigo = order.getString('code') || ''
 
-    // Cliente: telefone para o WhatsApp e e-mail para o envio por e-mail.
     let cliente = { nome: '', telefone: '', email: '', documento: '' }
     try {
       const cid = order.getString('customer_id')
@@ -57,7 +64,6 @@ routerAdd(
       }
     } catch (_) {}
 
-    // As notas da OS, da fila fiscal (que e a fonte da verdade do fiscal).
     let notas = []
     try {
       const fila = $app.findRecordsByFilter('fiscal_queue', 'order = {:o}', '-created', 10, 0, {
@@ -83,7 +89,30 @@ routerAdd(
       return n.autorizada
     })
 
-    // Boleto: existe titulo em aberto com boleto?
+    // O PDF ja esta no CRM? (enviado pela VPS depois de gerar o DANFE)
+    let temPdf = false
+    let pdfNome = ''
+    try {
+      const arqs = $app.findRecordsByFilter(
+        'server_commands',
+        "solicitante = 'sistemas-nota' && parametro ~ {:o}",
+        '',
+        1,
+        0,
+        { o: osCodigo },
+      )
+      if (arqs && arqs.length > 0) {
+        temPdf = String(arqs[0].getString('saida') || '').length > 0
+        let meta = {}
+        try {
+          meta = JSON.parse(arqs[0].getString('meta') || '{}')
+        } catch (_) {
+          meta = {}
+        }
+        pdfNome = String(meta.nome || '')
+      }
+    } catch (_) {}
+
     let boletos = []
     try {
       const titulos = $app.findRecordsByFilter(
@@ -92,50 +121,42 @@ routerAdd(
         'due_date',
         20,
         0,
-        {
-          o: orderId,
-        },
+        { o: orderId },
       )
       for (let i = 0; i < titulos.length; i++) {
         const t = titulos[i]
         const forma = String(t.getString('payment_method') || '')
-        if (forma.indexOf('boleto') === -1 && String(t.getString('kind') || '') !== 'boleto')
-          continue
+        if (forma.indexOf('boleto') === -1) continue
         boletos.push({
           id: t.id,
           valor: Number(t.get('amount') || 0),
           vencimento: t.getString('due_date') || '',
           status: t.getString('status') || '',
-          // `notes` e o unico campo de texto livre que o faturar grava no titulo.
-          // Nao inventar digitable_line/barcode: esses campos NAO existem em
-          // accounts_receivable (conferido nos set() do orders_faturar.js), e
-          // campo inexistente no JSVM volta vazio em silencio — eu leria '' e
-          // diria que o boleto nao tem linha digitavel, sem ser verdade.
           observacao: t.getString('notes') || '',
-          faturamento_manual: t.getString('faturamento_manual_em') || '',
         })
       }
     } catch (_) {}
 
-    const podeEnviar = autorizadas.length > 0
-
     return e.json(200, {
       ok: true,
-      os: order.getString('code') || '',
+      os: osCodigo,
       cliente: cliente,
       notas: notas,
       autorizadas: autorizadas.length,
       boletos: boletos,
-      pode_enviar: podeEnviar,
-      // O que a tela usa para decidir quais botoes mostrar.
+      tem_pdf: temPdf,
+      pdf_nome: pdfNome,
+      pode_enviar: autorizadas.length > 0,
       canais: {
         whatsapp: !!cliente.telefone,
         email: !!cliente.email,
         boleto: boletos.length > 0,
       },
-      aviso_pdf:
-        'O DANFE em PDF e gerado na VPS do worker. O download pelo CRM ainda nao esta ligado; ' +
-        'o envio leva a chave de acesso e os dados da nota. O PDF entra no proximo passo.',
+      // Aviso honesto sobre o e-mail: o anexo nao funciona neste ambiente.
+      aviso_email: temPdf
+        ? 'O PDF vai pelo WhatsApp como documento. O e-mail do CRM nao consegue anexar arquivo ' +
+          '(limitacao do provedor), entao por e-mail vao os dados e a chave da nota.'
+        : 'O PDF ainda nao chegou ao CRM. O worker sobe sozinho no proximo ciclo.',
     })
   },
   $apis.requireAuth(),
@@ -174,15 +195,13 @@ routerAdd(
     }
     const osCodigo = order.getString('code') || ''
 
-    // ---- cliente ----
-    let cust = null
     let telefone = ''
     let emailCliente = ''
     let nomeCliente = ''
     try {
       const cid = order.getString('customer_id')
       if (cid) {
-        cust = $app.findRecordById('customers', cid)
+        const cust = $app.findRecordById('customers', cid)
         nomeCliente = cust.getString('name') || ''
         telefone =
           String(cust.getString('whatsapp_phone') || '').replace(/\D/g, '') ||
@@ -194,7 +213,6 @@ routerAdd(
     telefone = String(req.phone || telefone).replace(/\D/g, '')
     emailCliente = String(req.email_to || emailCliente).trim()
 
-    // ---- notas autorizadas (a fila fiscal manda) ----
     let autorizadas = []
     try {
       const fila = $app.findRecordsByFilter(
@@ -219,27 +237,15 @@ routerAdd(
       })
     }
 
-    // settings: preciso do dfe_worker_token para assinar o link do PDF.
-    let st = null
-    try {
-      const cfgs = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
-      st = cfgs && cfgs.length > 0 ? cfgs[0] : null
-    } catch (_) {
-      st = null
-    }
-
-    // ---- o PDF do DANFE (o que o cliente precisa receber) ----
-    // PEDIDO DO DONO (28/12): "quando enviar a nota tem que ser o pdf que vem
-    // todas informacao, o que enviou e codigo". Entao o anexo NAO e opcional:
-    // sem o PDF o envio nao diz que deu certo.
+    // ---- o PDF do DANFE ----
     let pdfB64 = ''
     let pdfNome = ''
     try {
       const arqs = $app.findRecordsByFilter(
         'server_commands',
         "solicitante = 'sistemas-nota' && parametro ~ {:o}",
-        '-created',
-        5,
+        '',
+        3,
         0,
         { o: osCodigo },
       )
@@ -251,7 +257,7 @@ routerAdd(
         } catch (_) {
           meta = {}
         }
-        pdfNome = String(meta.nome || '') || 'danfe-' + osCodigo + '.pdf'
+        pdfNome = String(meta.nome || '') || 'nota-' + osCodigo + '.pdf'
       }
     } catch (_) {}
 
@@ -273,38 +279,6 @@ routerAdd(
       linhas.push('')
     }
 
-    // O LINK DO PDF — é o que o dono pediu (28/12): o cliente recebe o
-    // documento, não a chave. Medido: anexar arquivo no mailer do JSVM do Skip
-    // NÃO é possível (as três formas de attachments dão Go struct conversion
-    // error), então o caminho é link publico assinado que abre o PDF no celular.
-    let linkPdf = ''
-    if (pdfB64 && st) {
-      try {
-        const arqs2 = $app.findRecordsByFilter(
-          'server_commands',
-          "solicitante = 'sistemas-nota' && parametro ~ {:o}",
-          '-created',
-          1,
-          0,
-          { o: osCodigo },
-        )
-        if (arqs2 && arqs2.length > 0) {
-          const parametro = String(arqs2[0].getString('parametro') || '')
-          const segredo = String(st.getString('dfe_worker_token') || '')
-          const tk = $security.sha256(osCodigo + '|' + parametro + '|' + segredo).slice(0, 32)
-          linkPdf =
-            'https://crm-whatsapp-integracao-aee3e.goskip.app/backend/v1/nota_pdf?os=' +
-            encodeURIComponent(osCodigo) +
-            '&t=' +
-            tk
-        }
-      } catch (_) {}
-    }
-    if (linkPdf) {
-      linhas.push('*Nota em PDF:* ' + linkPdf)
-      linhas.push('')
-    }
-
     let textoBoleto = ''
     if (querBoleto) {
       try {
@@ -314,17 +288,11 @@ routerAdd(
           'due_date',
           20,
           0,
-          {
-            o: orderId,
-          },
+          { o: orderId },
         )
         const partes = []
         for (let i = 0; i < titulos.length; i++) {
           const t = titulos[i]
-          // O titulo guarda valor e vencimento. A linha digitavel do boleto ainda
-          // NAO e gravada em lugar nenhum pelo CRM — quando o Sicredi entrar
-          // (escopo 03/01), ela passa a vir da API. Ate la o aviso abaixo e
-          // honesto sobre o que ainda falta, em vez de mandar texto vazio.
           partes.push(
             'Vencimento ' +
               String(t.getString('due_date') || '') +
@@ -357,12 +325,12 @@ routerAdd(
       tem_pdf: !!pdfB64,
       pdf_nome: pdfNome,
       whatsapp: { tentado: false, enviado: false, erro: '' },
-      email: { tentado: false, enviado: false, erro: '' },
+      email: { tentado: false, enviado: false, erro: '', anexou_pdf: false },
     }
     if (!pdfB64) {
       resultado.aviso_pdf =
-        'O PDF do DANFE ainda nao foi enviado pela VPS para o CRM, entao vai so o resumo com a ' +
-        'chave de acesso. O PDF sobe sozinho no proximo ciclo do worker.'
+        'O PDF do DANFE ainda nao chegou ao CRM. O worker sobe sozinho no proximo ciclo; ate la ' +
+        'vai o resumo com a chave.'
     }
 
     // ---------------------------------------------------------- WhatsApp
@@ -393,12 +361,9 @@ routerAdd(
         if (!inst || !tk) {
           resultado.whatsapp.erro = 'WhatsApp (Z-API) nao esta configurado.'
         } else if (pdfB64) {
-          // O PDF VAI COMO DOCUMENTO no WhatsApp — e isso que o cliente precisa
-          // (dono, 28/12: "tem que ser o pdf que vem todas informacao, o que
-          // enviou e codigo").
-          //
-          // A Z-API aceita o arquivo em base64 no proprio JSON (/send-document),
-          // entao NAO precisamos de link publico nem de servidor de arquivo.
+          // O PDF VAI COMO DOCUMENTO. O prefifo data URI e OBRIGATORIO: a Z-API
+          // aceita e responde 200 com base64 puro, mas o WhatsApp NAO entrega.
+          // (foi o defeito do primeiro envio da Natalia, 28/12)
           try {
             const resDoc = $http.send({
               url: 'https://api.z-api.io/instances/' + inst + '/token/' + tk + '/send-document/pdf',
@@ -406,16 +371,20 @@ routerAdd(
               headers: { 'Content-Type': 'application/json', 'Client-Token': ct },
               body: JSON.stringify({
                 phone: telefone,
-                document: pdfB64,
+                document: 'data:application/pdf;base64,' + pdfB64,
                 fileName: pdfNome || 'nota-' + osCodigo + '.pdf',
                 caption: texto,
               }),
-              timeout: 40,
+              timeout: 60,
             })
+            let respTxt = ''
+            try {
+              respTxt = String(resDoc.body || '').slice(0, 200)
+            } catch (_) {}
             resultado.whatsapp.enviado = resDoc.statusCode >= 200 && resDoc.statusCode < 300
             resultado.whatsapp.como = 'documento PDF'
             if (!resultado.whatsapp.enviado) {
-              resultado.whatsapp.erro = 'Z-API respondeu ' + resDoc.statusCode
+              resultado.whatsapp.erro = 'Z-API respondeu ' + resDoc.statusCode + ' ' + respTxt
             }
           } catch (err) {
             resultado.whatsapp.erro = 'Falha ao enviar o PDF: ' + String(err)
@@ -466,37 +435,12 @@ routerAdd(
               .replace(/\*(.+?)\*/g, '<b>$1</b>')
               .replace(/\n/g, '<br>') +
             '</div>'
-
-          // ANEXO DO PDF — é isso que o cliente precisa receber (dono, 28/12:
-          // "tem que ser o pdf que vem todas informacao, o que enviou e codigo").
-          // O PocketBase anexa por caminho de arquivo local, então o PDF é
-          // decodificado para um arquivo temporário antes do send.
-          if (pdfB64) {
-            try {
-              const nomeTemp = '/tmp/' + (pdfNome || 'danfe.pdf')
-              const bin = atob(pdfB64)
-              const bytes = new Uint8Array(bin.length)
-              for (let bi = 0; bi < bin.length; bi++) bytes[bi] = bin.charCodeAt(bi)
-              $os.writeFile(nomeTemp, bytes)
-              msg.attachments = [
-                {
-                  filename: pdfNome || 'danfe.pdf',
-                  path: nomeTemp,
-                  contentType: 'application/pdf',
-                },
-              ]
-            } catch (eAnexo) {
-              resultado.email.erro =
-                'PDF nao pode ser anexado: ' +
-                String(eAnexo && eAnexo.message ? eAnexo.message : eAnexo)
-              mailer.send(msg)
-              resultado.email.enviado = true
-              return e.json(200, resultado)
-            }
-          }
-
           mailer.send(msg)
-          resultado.email.anexou_pdf = !!pdfB64
+          // O Skip NAO permite anexar arquivo no mailer (medido: as tres formas
+          // de `attachments` dao Go struct conversion error). Fica registrado na
+          // resposta para a tela poder avisar, em vez de o usuario achar que o
+          // PDF foi por e-mail.
+          resultado.email.anexou_pdf = false
           resultado.email.enviado = true
         } catch (mailErr) {
           resultado.email.erro = String(mailErr && mailErr.message ? mailErr.message : mailErr)
@@ -504,15 +448,14 @@ routerAdd(
       }
     }
 
-    // O registro de QUE foi enviado fica na FILA FISCAL, nao na OS.
-    // Motivo medido: `orders` nao tem `fiscal_note` (nem nenhum campo de texto
-    // de envio). No JSVM, `set()` em campo inexistente e ignorado em silencio —
-    // eu acharia que gravei e nao gravaria nada. A fila fiscal tem `response`,
-    // que e o unico campo de texto livre ligado a esta nota.
+    // Registro de envio: fica na fila fiscal. `orders` NAO tem campo de envio
+    // (set em campo inexistente e ignorado em silencio no JSVM).
     try {
       const marcas = []
-      if (resultado.whatsapp.enviado) marcas.push('WhatsApp')
-      if (resultado.email.enviado) marcas.push('e-mail')
+      if (resultado.whatsapp.enviado) {
+        marcas.push('WhatsApp (' + (resultado.whatsapp.como || 'texto') + ')')
+      }
+      if (resultado.email.enviado) marcas.push('e-mail (sem anexo)')
       if (marcas.length > 0 && autorizadas.length > 0) {
         const alvo = autorizadas[0]
         const quando = new Date().toISOString()
@@ -527,7 +470,9 @@ routerAdd(
       JSON.stringify({
         os: osCodigo,
         whatsapp: resultado.whatsapp.enviado,
+        como: resultado.whatsapp.como || '',
         email: resultado.email.enviado,
+        tem_pdf: !!pdfB64,
         erro_w: resultado.whatsapp.erro || null,
         erro_e: resultado.email.erro || null,
       }),
