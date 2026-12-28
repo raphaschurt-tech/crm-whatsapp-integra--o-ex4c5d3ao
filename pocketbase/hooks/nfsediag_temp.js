@@ -18,6 +18,32 @@ routerAdd('GET', '/backend/v1/nfsediag', (e) => {
 
   const codigo = String(q.get('os') || 'PED-0013').trim()
   const acaoFiltro = String(q.get('acao') || '').trim()
+  const idFiltro = String(q.get('id') || '').trim()
+
+  // Consulta por id: sem isso a rota devolvia sempre os registros mais antigos
+  // (findRecordsByFilter nao ordena neste backend) e eu lia saida velha como se
+  // fosse o resultado do comando que acabei de enfileirar. Medido 28/12 14:30.
+  if (idFiltro) {
+    if (!/^[a-z0-9]{15}$/.test(idFiltro)) {
+      return e.json(400, { ok: false, error: 'id invalido' })
+    }
+    let um = null
+    try {
+      um = $app.findRecordById('server_commands', idFiltro)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'comando nao encontrado' })
+    }
+    const s = String(um.getString('saida') || '')
+    return e.json(200, {
+      ok: true,
+      id: um.id,
+      acao: um.getString('acao'),
+      status: um.getString('status'),
+      parametro: um.getString('parametro'),
+      tamanho: s.length,
+      saida: s,
+    })
+  }
 
   // Comandos recentes. Filtro por solicitante default ja vem do agente; aqui
   // varro as ultimas acoes sem depender de ordenacao (server_commands nao
