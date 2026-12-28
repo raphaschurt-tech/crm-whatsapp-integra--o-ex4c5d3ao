@@ -82,6 +82,114 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'prontos') {
+    // Produtos que REALMENTE podem ir numa NF-e hoje: NCM de 8 digitos,
+    // CSOSN preenchido e preco maior que zero. Sem preco eu listo tambem,
+    // porque o dono disse que insere o valor na hora.
+    let prods = []
+    try {
+      prods = $app.findRecordsByFilter('products', 'is_active = true', '', 7000, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const comNcmCsosn = []
+    const soFaltaPreco = []
+    for (let i = 0; i < prods.length; i++) {
+      const p = prods[i]
+      const ncm = String(p.getString('ncm') || '').replace(/\D/g, '')
+      const csosn = String(p.getString('tax_code') || '').trim()
+      const preco = Number(p.get('price') || 0)
+      if (ncm.length !== 8 || !csosn) continue
+      const item = {
+        id: p.id,
+        sku: p.getString('sku'),
+        nome: String(p.getString('name') || '').slice(0, 70),
+        ncm: ncm,
+        csosn: csosn,
+        preco: preco,
+        unidade: p.getString('unit') || '',
+        estoque: Number(p.get('stock_quantity') || 0),
+      }
+      if (preco > 0) comNcmCsosn.push(item)
+      else soFaltaPreco.push(item)
+    }
+    return e.json(200, {
+      ok: true,
+      total_ativos: prods.length,
+      prontos_com_preco: comNcmCsosn.length,
+      prontos_falta_preco: soFaltaPreco.length,
+      com_preco: comNcmCsosn.slice(0, 50),
+      falta_preco: soFaltaPreco.slice(0, 30),
+    })
+  }
+
+  if (op === 'empresa') {
+    // Os dados do emitente que o CRM tem guardados. O dono reclamou (27/12)
+    // que o DANFE saiu com endereco/CNPJ errados. Aqui eu mostro o que existe
+    // de verdade em settings e o que a fila fiscal manda no payload.
+    let st = null
+    try {
+      st = $app.findFirstRecordByFilter('settings', "id != ''")
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+
+    const c = [
+      'company_name',
+      'company_trade_name',
+      'company_cnpj',
+      'company_ie',
+      'inscricao_municipal',
+      'company_street',
+      'company_number',
+      'company_complement',
+      'company_neighborhood',
+      'company_city',
+      'company_state',
+      'company_zip',
+      'company_phone',
+      'company_crt',
+      'regime_tributario',
+      'municipio_codigo',
+      'fiscal_nfe_serie',
+      'fiscal_nfse_serie',
+    ]
+    const dados = {}
+    for (let i = 0; i < c.length; i++) {
+      try {
+        dados[c[i]] = st.getString(c[i]) || ''
+      } catch (_) {
+        dados[c[i]] = '(erro)'
+      }
+    }
+
+    // o que a ultima nota da fila levou no payload
+    let ultimoPayload = null
+    try {
+      const fila = $app.findRecordsByFilter('fiscal_queue', "id != ''", '', 1, 0)
+      if (fila && fila.length) {
+        const p = String(fila[0].getString('payload') || '')
+        let obj = null
+        try {
+          obj = JSON.parse(p)
+        } catch (_) {}
+        ultimoPayload = {
+          tem_emitente: !!(obj && obj.emitente),
+          emitente: obj && obj.emitente ? obj.emitente : null,
+          tem_destinatario: !!(obj && obj.destinatario),
+          destinatario: obj && obj.destinatario ? obj.destinatario : null,
+          chaves: obj ? Object.keys(obj) : [],
+          bytes: p.length,
+        }
+      }
+    } catch (err) {
+      ultimoPayload = { erro: String(err) }
+    }
+
+    return e.json(200, { ok: true, settings: dados, ultimo_payload: ultimoPayload })
+  }
+
   if (op === 'veagent') {
     // MEDE exatamente o que o AGENTE ve ao chamar arq_worker?op=atual.
     // Faz a chamada HTTP com o token do worker, aqui de dentro do servidor.
