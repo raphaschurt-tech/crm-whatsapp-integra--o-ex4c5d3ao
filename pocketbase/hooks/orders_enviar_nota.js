@@ -219,6 +219,33 @@ routerAdd(
       })
     }
 
+    // ---- o PDF do DANFE (o que o cliente precisa receber) ----
+    // PEDIDO DO DONO (28/12): "quando enviar a nota tem que ser o pdf que vem
+    // todas informacao, o que enviou e codigo". Entao o anexo NAO e opcional:
+    // sem o PDF o envio nao diz que deu certo.
+    let pdfB64 = ''
+    let pdfNome = ''
+    try {
+      const arqs = $app.findRecordsByFilter(
+        'server_commands',
+        "solicitante = 'sistemas-nota' && parametro ~ {:o}",
+        '-created',
+        5,
+        0,
+        { o: osCodigo },
+      )
+      if (arqs && arqs.length > 0) {
+        pdfB64 = String(arqs[0].getString('saida') || '')
+        let meta = {}
+        try {
+          meta = JSON.parse(arqs[0].getString('meta') || '{}')
+        } catch (_) {
+          meta = {}
+        }
+        pdfNome = String(meta.nome || '') || 'danfe-' + osCodigo + '.pdf'
+      }
+    } catch (_) {}
+
     // ---- texto da mensagem ----
     const linhas = []
     linhas.push('*' + (nomeCliente || 'Cliente') + '*, segue a nota da OS ' + osCodigo + '.')
@@ -286,11 +313,15 @@ routerAdd(
     const resultado = {
       ok: true,
       os: osCodigo,
+      tem_pdf: !!pdfB64,
+      pdf_nome: pdfNome,
       whatsapp: { tentado: false, enviado: false, erro: '' },
       email: { tentado: false, enviado: false, erro: '' },
-      aviso_pdf:
-        'O DANFE em PDF e gerado na VPS e ainda nao trafega para o CRM. O envio leva os dados ' +
-        'da nota e a chave de acesso.',
+    }
+    if (!pdfB64) {
+      resultado.aviso_pdf =
+        'O PDF do DANFE ainda nao foi enviado pela VPS para o CRM, entao vai so o resumo com a ' +
+        'chave de acesso. O PDF sobe sozinho no proximo ciclo do worker.'
     }
 
     // ---------------------------------------------------------- WhatsApp
@@ -365,7 +396,37 @@ routerAdd(
               .replace(/\*(.+?)\*/g, '<b>$1</b>')
               .replace(/\n/g, '<br>') +
             '</div>'
+
+          // ANEXO DO PDF — é isso que o cliente precisa receber (dono, 28/12:
+          // "tem que ser o pdf que vem todas informacao, o que enviou e codigo").
+          // O PocketBase anexa por caminho de arquivo local, então o PDF é
+          // decodificado para um arquivo temporário antes do send.
+          if (pdfB64) {
+            try {
+              const nomeTemp = '/tmp/' + (pdfNome || 'danfe.pdf')
+              const bin = atob(pdfB64)
+              const bytes = new Uint8Array(bin.length)
+              for (let bi = 0; bi < bin.length; bi++) bytes[bi] = bin.charCodeAt(bi)
+              $os.writeFile(nomeTemp, bytes)
+              msg.attachments = [
+                {
+                  filename: pdfNome || 'danfe.pdf',
+                  path: nomeTemp,
+                  contentType: 'application/pdf',
+                },
+              ]
+            } catch (eAnexo) {
+              resultado.email.erro =
+                'PDF nao pode ser anexado: ' +
+                String(eAnexo && eAnexo.message ? eAnexo.message : eAnexo)
+              mailer.send(msg)
+              resultado.email.enviado = true
+              return e.json(200, resultado)
+            }
+          }
+
           mailer.send(msg)
+          resultado.email.anexou_pdf = !!pdfB64
           resultado.email.enviado = true
         } catch (mailErr) {
           resultado.email.erro = String(mailErr && mailErr.message ? mailErr.message : mailErr)

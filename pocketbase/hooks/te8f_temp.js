@@ -386,6 +386,41 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'arq_worker') {
+    return e.json(200, { ok: false, error: 'use a rota /backend/v1/arq_worker' })
+  }
+
+  if (op === 'testa_anexo') {
+    // Testa se o JSVM consegue gravar um arquivo temporario e se o mailer
+    // aceita anexo por caminho. Sem isso o PDF nao pode ir no e-mail.
+    const out = {}
+    try {
+      const g = require('fs')
+      out.fs_require = true
+      out.fs_keys = Object.keys(g).slice(0, 10)
+    } catch (e1) {
+      out.fs_require = false
+      out.fs_erro = String(e1 && e1.message ? e1.message : e1)
+    }
+    try {
+      out.os_writeFile = typeof $os !== 'undefined' && typeof $os.writeFile === 'function'
+    } catch (_) {
+      out.os_writeFile = false
+    }
+    try {
+      out.filesystem = typeof $filesystem !== 'undefined'
+    } catch (_) {
+      out.filesystem = false
+    }
+    try {
+      const m = new MailerMessage()
+      out.mailer_attachments_field = 'attachments' in m
+    } catch (e3) {
+      out.mailer_erro = String(e3 && e3.message ? e3.message : e3)
+    }
+    return e.json(200, { ok: true, ...out })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
