@@ -82,6 +82,42 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'fila_nfe') {
+    // Mostra o payload REAL que esta na fila fiscal, para eu ver por que a
+    // NFeWizard recusou o documento do emitente ("Documento do emitente
+    // ausente ou invalido", medido 28/12 01:43).
+    const cod = String(q.get('codigo') || 'PED-0013')
+    let fila = []
+    try {
+      fila = $app.findRecordsByFilter('fiscal_queue', 'order_code = {:c}', '', 10, 0, { c: cod })
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const out = []
+    for (let i = 0; i < fila.length; i++) {
+      const r = fila[i]
+      let p = null
+      try {
+        p = JSON.parse(String(r.getString('payload') || '{}'))
+      } catch (_) {
+        p = null
+      }
+      out.push({
+        tipo: r.getString('document_type'),
+        status: r.getString('status'),
+        numero: r.get('number'),
+        serie: r.getString('series'),
+        error_message: String(r.getString('error_message') || '').slice(0, 400),
+        tem_emitente: !!(p && p.emitente),
+        emitente: p && p.emitente ? p.emitente : null,
+        destinatario: p && p.destinatario ? p.destinatario : null,
+        itens: p && p.itens ? p.itens.length : 0,
+        chaves_payload: p ? Object.keys(p) : [],
+      })
+    }
+    return e.json(200, { ok: true, os: cod, registros: out })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
