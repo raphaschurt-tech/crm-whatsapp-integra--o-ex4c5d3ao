@@ -212,6 +212,94 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, os: cod, registros: out })
   }
 
+  if (op === 'nota_pronta') {
+    // Testa no DEV a rota nova de envio da nota, sem mandar nada a ninguem:
+    // devolve exatamente o que a tela vai receber. Chamar antes de publicar
+    // (regra do dono: testar a rota no dev e so entao publicar).
+    const cod = String(q.get('codigo') || 'PED-0013')
+    let ord = null
+    try {
+      const achados = $app.findRecordsByFilter('orders', 'code = {:c}', '', 1, 0, { c: cod })
+      if (!achados || achados.length === 0)
+        return e.json(404, { ok: false, error: 'OS nao encontrada' })
+      ord = achados[0]
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+
+    let cliente = { nome: '', telefone: '', email: '' }
+    try {
+      const cid = ord.getString('customer_id')
+      if (cid) {
+        const c = $app.findRecordById('customers', cid)
+        cliente.nome = c.getString('name') || ''
+        cliente.telefone =
+          String(c.getString('whatsapp_phone') || '').replace(/\D/g, '') ||
+          String(c.getString('phone') || '').replace(/\D/g, '')
+        cliente.email = c.getString('email') || ''
+      }
+    } catch (_) {}
+
+    let notas = []
+    try {
+      const fila = $app.findRecordsByFilter('fiscal_queue', 'order = {:o}', '-created', 10, 0, {
+        o: ord.id,
+      })
+      for (let i = 0; i < fila.length; i++) {
+        const r = fila[i]
+        notas.push({
+          tipo: r.getString('document_type'),
+          numero: Number(r.get('number') || 0),
+          serie: r.getString('series'),
+          status: r.getString('status'),
+          chave: r.getString('access_key') || '',
+          autorizada: r.getString('status') === 'autorizada',
+        })
+      }
+    } catch (_) {}
+
+    let boletos = 0
+    try {
+      const tit = $app.findRecordsByFilter(
+        'accounts_receivable',
+        'order = {:o}',
+        'due_date',
+        20,
+        0,
+        { o: ord.id },
+      )
+      for (let i = 0; i < tit.length; i++) {
+        const f = String(tit[i].getString('payment_method') || '')
+        if (f.indexOf('boleto') >= 0) boletos++
+      }
+    } catch (_) {}
+
+    const autorizadas = notas.filter(function (n) {
+      return n.autorizada
+    })
+    return e.json(200, {
+      ok: true,
+      os: cod,
+      cliente: cliente,
+      notas: notas,
+      autorizadas: autorizadas.length,
+      boletos: boletos,
+      pode_enviar: autorizadas.length > 0,
+      canais: {
+        whatsapp: !!cliente.telefone,
+        email: !!cliente.email,
+        boleto: boletos > 0,
+      },
+      os_campos_fiscais: {
+        fiscal_status: ord.getString('fiscal_status'),
+        fiscal_number: ord.getString('fiscal_number'),
+        fiscal_series: ord.getString('fiscal_series'),
+        fiscal_document: ord.getString('fiscal_document'),
+        fiscal_key: String(ord.getString('fiscal_key') || '').slice(0, 12),
+      },
+    })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
