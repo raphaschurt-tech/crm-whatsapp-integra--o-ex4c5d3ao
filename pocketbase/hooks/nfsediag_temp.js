@@ -109,8 +109,10 @@ routerAdd('GET', '/backend/v1/nfsediag', (e) => {
         serie: f.getString('series'),
         status: f.getString('status'),
         chave: String(f.getString('access_key') || '').slice(-12),
+        tamanho_chave: String(f.getString('access_key') || '').length,
         protocolo: f.getString('protocol'),
         erro: String(f.getString('error_message') || '').slice(0, 300),
+        resposta: String(f.getString('response') || '').slice(-600),
       })
     }
   } catch (_) {
