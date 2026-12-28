@@ -118,6 +118,63 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, os: cod, registros: out })
   }
 
+  if (op === 'linha_agente') {
+    // Monta a LINHA PRONTA para o dono instalar o agente v3 na VPS, com os
+    // valores REAIS resolvidos (id do registro publicado + dfe_worker_token).
+    // Existe porque em 27/12 e de novo em 28/12 ele colou o marcador literal
+    // ('id=ID', 'id=SEU_ID'): o curl baixou uma mensagem de erro e gravou por
+    // cima do agente-crm.js. Nunca mais mando linha com marcador.
+    let st = null
+    try {
+      st = $app.findFirstRecordByFilter('settings', "id != ''")
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const tok = String(st.getString('dfe_worker_token') || '').trim()
+    if (!tok) return e.json(500, { ok: false, error: 'dfe_worker_token vazio' })
+
+    // Qual arquivo e o agente: o mais recente publicado com nome agente-crm-*.js
+    let ms = []
+    try {
+      ms = $app.findRecordsByFilter('server_commands', "solicitante = 'sistemas-file'", '', 80, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    let melhor = null
+    let maior = -1
+    for (let i = 0; i < ms.length; i++) {
+      const r = ms[i]
+      const nome = String(r.getString('parametro') || '')
+      if (!/^agente-crm/.test(nome)) continue
+      const seq = parseInt(String(r.get('versao_seq') || '0'), 10) || 0
+      if (seq > maior) {
+        maior = seq
+        melhor = r
+      }
+    }
+    if (!melhor) return e.json(404, { ok: false, error: 'nenhum agente-crm publicado' })
+
+    const conteudo = String(melhor.getString('saida') || '')
+    const base = 'https://crm-whatsapp-integracao-aee3e.shrd03.internal.goskip.dev/backend/v1'
+    const url =
+      base + '/arq_worker?op=get&id=' + melhor.id + '&dfe_token=' + encodeURIComponent(tok)
+
+    return e.json(200, {
+      ok: true,
+      id: melhor.id,
+      arquivo: melhor.getString('parametro'),
+      seq: maior,
+      bytes: conteudo.length,
+      tem_versao_marca: /VERSAO_WORKER\s*=/.test(conteudo),
+      url: url,
+      // A linha exata a colar. Backup antes, download, node --check, restart.
+      linha:
+        'cd /root/worker-dfe && cp agente-crm.js agente-crm.antes.js && curl -fsS "' +
+        url +
+        '" -o agente-crm.novo.js && node --check agente-crm.novo.js && mv agente-crm.novo.js agente-crm.js && pm2 restart agente-crm && pm2 list',
+    })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
