@@ -1159,195 +1159,196 @@ export default function OrderList() {
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-sm">
-            <thead className="bg-slate-50 border-b border-slate-200">
-              <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="p-3.5 font-semibold">Código</th>
-                <th className="p-3.5 font-semibold">Cliente</th>
-                <th className="p-3.5 font-semibold">Prazo</th>
-                <th className="p-3.5 font-semibold">Total</th>
-                <th className="p-3.5 font-semibold">Financeiro</th>
-                <th className="p-3.5 font-semibold">Comercial</th>
-                <th className="p-3.5 font-semibold text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredOrders.map((order) => (
-                <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
-                  <td className="p-3.5 font-bold font-mono text-blue-700">{order.code}</td>
-                  <td className="p-3.5 font-semibold text-slate-800">{order.client_name}</td>
-                  <td className="p-3.5 text-xs text-slate-600">
-                    {order.promised_delivery_date ? (
-                      <span className="inline-flex items-center gap-1">
-                        <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                        {new Date(order.promised_delivery_date).toLocaleDateString('pt-BR')}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400 italic">—</span>
-                    )}
-                  </td>
-                  <td className="p-3.5 font-bold text-slate-900">
-                    {formatCurrency(order.total || 0)}
-                  </td>
-                  <td className="p-3.5">{getFinancialBadge(order.financial_status)}</td>
-                  <td className="p-3.5">{getCommercialBadge(order.commercial_status)}</td>
-                  <td className="p-3.5 text-right space-x-1 whitespace-nowrap">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => openOrderDetail(order)}
-                      className="text-xs h-8"
-                    >
-                      <Eye className="h-3.5 w-3.5 mr-1" /> Detalhes
-                    </Button>
-
-                    {/* AVISAR QUE ESTA PRONTO - sem abrir a OS */}
-                    {order.commercial_status !== 'cancelado' && (
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+                  <th className="p-3.5 font-semibold">Código</th>
+                  <th className="p-3.5 font-semibold">Cliente</th>
+                  <th className="p-3.5 font-semibold">Prazo</th>
+                  <th className="p-3.5 font-semibold">Total</th>
+                  <th className="p-3.5 font-semibold">Financeiro</th>
+                  <th className="p-3.5 font-semibold">Comercial</th>
+                  <th className="p-3.5 font-semibold text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredOrders.map((order) => (
+                  <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
+                    <td className="p-3.5 font-bold font-mono text-blue-700">{order.code}</td>
+                    <td className="p-3.5 font-semibold text-slate-800">{order.client_name}</td>
+                    <td className="p-3.5 text-xs text-slate-600">
+                      {order.promised_delivery_date ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                          {new Date(order.promised_delivery_date).toLocaleDateString('pt-BR')}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 italic">—</span>
+                      )}
+                    </td>
+                    <td className="p-3.5 font-bold text-slate-900">
+                      {formatCurrency(order.total || 0)}
+                    </td>
+                    <td className="p-3.5">{getFinancialBadge(order.financial_status)}</td>
+                    <td className="p-3.5">{getCommercialBadge(order.commercial_status)}</td>
+                    <td className="p-3.5 text-right space-x-1 whitespace-nowrap">
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => abrirAviso(order)}
-                        className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
-                        title="Avisar o cliente no WhatsApp que o servico esta pronto"
+                        onClick={() => openOrderDetail(order)}
+                        className="text-xs h-8"
                       >
-                        <BellRing className="h-3.5 w-3.5 mr-1" /> Avisar
+                        <Eye className="h-3.5 w-3.5 mr-1" /> Detalhes
                       </Button>
-                    )}
 
-                    {/* PIX — botão pequeno para mandar o código ao cliente */}
-                    {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => gerarPix(order, true)}
-                        className="text-xs h-8 text-sky-700 hover:text-sky-800 hover:bg-sky-50"
-                        title="Enviar o código Pix ao cliente"
-                      >
-                        <QrCode className="h-3.5 w-3.5 mr-1" /> Pix
-                      </Button>
-                    )}
-
-                    {/* FATURAR — travado enquanto houver cancelamento de nota em voo */}
-                    {order.commercial_status !== 'cancelado' &&
-                      !estaFaturada(order) &&
-                      !cancelamentoEmVoo(order) && (
+                      {/* AVISAR QUE ESTA PRONTO - sem abrir a OS */}
+                      {order.commercial_status !== 'cancelado' && (
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => abrirFaturar(order)}
-                          className="text-xs h-8 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 font-semibold"
-                          title="Faturar esta OS agora"
+                          onClick={() => abrirAviso(order)}
+                          className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
+                          title="Avisar o cliente no WhatsApp que o servico esta pronto"
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Faturar
+                          <BellRing className="h-3.5 w-3.5 mr-1" /> Avisar
                         </Button>
                       )}
 
-                    {/* CANCELAMENTO EM VOO — botao travado ate a SEFAZ confirmar */}
-                    {order.commercial_status !== 'cancelado' &&
-                      !estaFaturada(order) &&
-                      cancelamentoEmVoo(order) && (
+                      {/* PIX — botão pequeno para mandar o código ao cliente */}
+                      {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled
-                          className="text-xs h-8 text-amber-800 bg-amber-50 cursor-not-allowed opacity-100 border border-amber-300"
-                          title="A nota anterior ainda esta sendo cancelada na SEFAZ. Faturar agora criaria uma segunda nota para a mesma venda."
+                          onClick={() => gerarPix(order, true)}
+                          className="text-xs h-8 text-sky-700 hover:text-sky-800 hover:bg-sky-50"
+                          title="Enviar o código Pix ao cliente"
                         >
-                          <Clock className="h-3.5 w-3.5 mr-1 animate-pulse" /> Cancelando nota...
+                          <QrCode className="h-3.5 w-3.5 mr-1" /> Pix
                         </Button>
                       )}
 
-                    {/* ENVIAR NOTA — só quando já existe nota autorizada */}
-                    {estaFaturada(order) && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setEnviarNotaOrder(order)
-                          setEnviarNotaModal(true)
-                        }}
-                        className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
-                        title="Enviar a nota autorizada por WhatsApp, e-mail ou boleto"
-                      >
-                        <Send className="h-3.5 w-3.5 mr-1" /> Enviar nota
-                      </Button>
-                    )}
+                      {/* FATURAR — travado enquanto houver cancelamento de nota em voo */}
+                      {order.commercial_status !== 'cancelado' &&
+                        !estaFaturada(order) &&
+                        !cancelamentoEmVoo(order) && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => abrirFaturar(order)}
+                            className="text-xs h-8 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 font-semibold"
+                            title="Faturar esta OS agora"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Faturar
+                          </Button>
+                        )}
 
-                    {/* CANCELAR FATURAMENTO — a OS continua, volta para reserva */}
-                    {estaFaturada(order) && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => abrirCancelarFaturamento(order)}
-                        className="text-xs h-8 text-amber-700 hover:text-amber-800 hover:bg-amber-50"
-                        title="Cancelar só o faturamento (a OS continua e as peças voltam para reserva)"
-                      >
-                        <Undo2 className="h-3.5 w-3.5 mr-1" /> Cancelar faturamento
-                      </Button>
-                    )}
+                      {/* CANCELAMENTO EM VOO — botao travado ate a SEFAZ confirmar */}
+                      {order.commercial_status !== 'cancelado' &&
+                        !estaFaturada(order) &&
+                        cancelamentoEmVoo(order) && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled
+                            className="text-xs h-8 text-amber-800 bg-amber-50 cursor-not-allowed opacity-100 border border-amber-300"
+                            title="A nota anterior ainda esta sendo cancelada na SEFAZ. Faturar agora criaria uma segunda nota para a mesma venda."
+                          >
+                            <Clock className="h-3.5 w-3.5 mr-1 animate-pulse" /> Cancelando nota...
+                          </Button>
+                        )}
 
-                    {/* IMPRIMIR NOTA — pedido do dono 28/12: "o botao Imprimir
+                      {/* ENVIAR NOTA — só quando já existe nota autorizada */}
+                      {estaFaturada(order) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEnviarNotaOrder(order)
+                            setEnviarNotaModal(true)
+                          }}
+                          className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
+                          title="Enviar a nota autorizada por WhatsApp, e-mail ou boleto"
+                        >
+                          <Send className="h-3.5 w-3.5 mr-1" /> Enviar nota
+                        </Button>
+                      )}
+
+                      {/* CANCELAR FATURAMENTO — a OS continua, volta para reserva */}
+                      {estaFaturada(order) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => abrirCancelarFaturamento(order)}
+                          className="text-xs h-8 text-amber-700 hover:text-amber-800 hover:bg-amber-50"
+                          title="Cancelar só o faturamento (a OS continua e as peças voltam para reserva)"
+                        >
+                          <Undo2 className="h-3.5 w-3.5 mr-1" /> Cancelar faturamento
+                        </Button>
+                      )}
+
+                      {/* IMPRIMIR NOTA — pedido do dono 28/12: "o botao Imprimir
                         nota ainda nao existe". Abre o DANFE/NFS-e que o worker
                         ja subiu. Nao emite nada. */}
-                    {estaFaturada(order) && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => abrirNota(order)}
-                        className="text-xs h-8 text-slate-700 hover:text-slate-900 hover:bg-slate-100"
-                        title="Abrir o PDF da nota (DANFE do produto e documento do servico)"
-                      >
-                        <Printer className="h-3.5 w-3.5 mr-1" /> Imprimir nota
-                      </Button>
-                    )}
+                      {estaFaturada(order) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => abrirNota(order)}
+                          className="text-xs h-8 text-slate-700 hover:text-slate-900 hover:bg-slate-100"
+                          title="Abrir o PDF da nota (DANFE do produto e documento do servico)"
+                        >
+                          <Printer className="h-3.5 w-3.5 mr-1" /> Imprimir nota
+                        </Button>
+                      )}
 
-                    {/* FRETE — antes de faturar, porque nota autorizada nao
+                      {/* FRETE — antes de faturar, porque nota autorizada nao
                         aceita frete novo (o XML esta fechado na SEFAZ). */}
-                    {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => abrirFrete(order)}
-                        className={
-                          (order as any).frete_modo === 'cif'
-                            ? 'text-xs h-8 text-fuchsia-700 hover:bg-fuchsia-50'
-                            : 'text-xs h-8 text-slate-600 hover:bg-slate-100'
-                        }
-                        title={
-                          (order as any).frete_modo === 'cif'
-                            ? 'Frete CIF de R$ ' +
+                      {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => abrirFrete(order)}
+                          className={
+                            (order as any).frete_modo === 'cif'
+                              ? 'text-xs h-8 text-fuchsia-700 hover:bg-fuchsia-50'
+                              : 'text-xs h-8 text-slate-600 hover:bg-slate-100'
+                          }
+                          title={
+                            (order as any).frete_modo === 'cif'
+                              ? 'Frete CIF de R$ ' +
+                                Number((order as any).frete_valor || 0)
+                                  .toFixed(2)
+                                  .replace('.', ',') +
+                                ' — cobrado do cliente, entra no total da nota'
+                              : 'Definir o frete desta OS (CIF, FOB ou sem frete)'
+                          }
+                        >
+                          {(order as any).frete_modo === 'cif'
+                            ? 'Frete R$ ' +
                               Number((order as any).frete_valor || 0)
                                 .toFixed(2)
-                                .replace('.', ',') +
-                              ' — cobrado do cliente, entra no total da nota'
-                            : 'Definir o frete desta OS (CIF, FOB ou sem frete)'
-                        }
-                      >
-                        {(order as any).frete_modo === 'cif'
-                          ? 'Frete R$ ' +
-                            Number((order as any).frete_valor || 0)
-                              .toFixed(2)
-                              .replace('.', ',')
-                          : 'Frete'}
-                      </Button>
-                    )}
+                                .replace('.', ',')
+                            : 'Frete'}
+                        </Button>
+                      )}
 
-                    {/* CANCELAR A OS — devolve ao estoque sem reserva */}
-                    {order.commercial_status !== 'cancelado' && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setOrderToCancel(order)}
-                        className="text-xs h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
-                        title="Cancelar a OS inteira e devolver as peças ao estoque"
-                      >
-                        <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar OS
-                      </Button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                      {/* CANCELAR A OS — devolve ao estoque sem reserva */}
+                      {order.commercial_status !== 'cancelado' && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setOrderToCancel(order)}
+                          className="text-xs h-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                          title="Cancelar a OS inteira e devolver as peças ao estoque"
+                        >
+                          <Ban className="h-3.5 w-3.5 mr-1" /> Cancelar OS
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
