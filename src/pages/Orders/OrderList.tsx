@@ -1609,6 +1609,12 @@ export default function OrderList() {
         method={cobrancaMaquininha?.method}
         installments={cobrancaMaquininha?.installments}
         preselectedTerminal={cobrancaMaquininha?.terminal}
+        // Z-INDEX ALTO (fix 27/12): o `<MaquininhaDialog>` é declarado ANTES do
+        // modal de Faturar neste arquivo. Como os dois são `fixed inset-0`, sem
+        // um z-index maior o diálogo novo abre ATRÁS do painel de faturar — o
+        // dono via a tela de baixo na frente e o clique caía nela, parecendo
+        // "botão indisponível". O valor bate com o dialog do shadcn (z-50).
+        zIndex={120}
         onErro={(msg: string) => {
           // O diálogo avisa aqui quando a cobrança falha, para o motivo ficar
           // escrito na OS e não sumir quando o diálogo fechar.

@@ -50,6 +50,13 @@ interface Props {
   /** Chamado quando a cobrança falha, para a tela da OS mostrar o motivo. */
   onErro?: (mensagem: string) => void
   onPago?: () => void
+  /**
+   * Camada do diálogo. Precisa ser MAIOR que o z-index do modal de Faturar
+   * (shadcn usa z-50), porque no OrderList este componente é declarado antes
+   * dele. Sem isso o diálogo abre atrás e o clique cai na tela de baixo —
+   * relatado pelo dono em 27/12: "parece que a tela de baixo está na frente".
+   */
+  zIndex?: number
 }
 
 type CobrancaAtiva = {
@@ -71,6 +78,7 @@ export function MaquininhaDialog({
   preselectedTerminal,
   onErro,
   onPago,
+  zIndex = 70,
 }: Props) {
   const [terminais, setTerminais] = useState<MpTerminal[]>([])
   const [carregando, setCarregando] = useState(false)
@@ -377,7 +385,10 @@ export function MaquininhaDialog({
           : ''
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4">
+    <div
+      className="fixed inset-0 flex items-center justify-center bg-black/60 p-4"
+      style={{ zIndex }}
+    >
       <div className="w-full max-w-lg rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900">
         <div className="mb-1 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Cobrar na maquininha</h2>

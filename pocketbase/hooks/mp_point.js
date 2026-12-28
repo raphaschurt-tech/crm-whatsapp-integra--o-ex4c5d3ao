@@ -1160,13 +1160,105 @@ routerAdd('POST', '/backend/v1/webhooks/mercadopago', (e) => {
           $app.save(rec)
         } catch (_) {}
       }
+      // ══════════════════════════════════════════════════════════════════
+      // FATURAR A OS (fix 27/12 — defeito real relatado pelo dono)
+      //
+      // Antes: o webhook dava baixa nos títulos e marcava `financial_status =
+      // pago`. NADA MAIS. A OS continuava "não faturada": estoque não baixava
+      // e nenhuma nota entrava na fila. Ele passou o cartão, o pagamento
+      // aprovou, e o CRM ficou parado — exatamente o que ele descreveu.
+      //
+      // Agora, quando o pagamento fecha e ZERA os títulos, a OS é faturada pelo
+      // MESMO caminho do botão (handler de /orders/faturar), para não existirem
+      // duas regras de faturamento. O documento fiscal vem da própria OS
+      // (`fiscal_document`), que é o que o operador escolheu no painel.
+      //
+      // Travas: só fatura OS que ainda não foi faturada, e nunca derruba o
+      // webhook se falhar (o Mercado Pago reenviaria e o crédito já entrou).
       if (restantes === 0 && baixados > 0) {
         try {
           const os = $app.findRecordById('orders', orderId)
           os.set('financial_status', 'pago')
-          $app.save(os)
+
+          // Campo REAL de orders: `commercial_status`. Faturado = 'faturado'
+          // ou 'entregue'. (`status` e `faturada_em` NAO existem nesta coleção:
+          // escrever neles seria ignorado em silêncio.)
+          const jaFaturada = String(os.getString('commercial_status') || '')
+          if (jaFaturada === 'faturado' || jaFaturada === 'entregue') {
+            $app.save(os)
+            console.log('[MP-WEBHOOK-JA-FATURADA]', os.getString('code'))
+          } else {
+            // O faturamento é feito pela ROTA /backend/v1/orders/faturar —
+            // a mesma que o botão usa. Não replico a regra aqui: estoque,
+            // títulos e fila fiscal vivem num lugar só. A rota já aceita a
+            // chave interna (X-Internal-Key) para o webhook.
+            //
+            // Antes (defeito de 27/12): o webhook marcava pago e parava.
+            // A OS ficava "não faturada", o estoque não baixava e nenhuma
+            // nota entrava na fila. O dono passou o cartão, aprovou, e nada.
+            $app.save(os)
+            try {
+              const chaveInterna =
+                String($secrets.get('MP_INTERNO_SECRET') || '').trim() || 'rpa-interno-15-12'
+
+              let base = ''
+              try {
+                base = String($app.settings().meta.appURL || '').replace(/\/$/, '')
+              } catch (_) {
+                base = ''
+              }
+              if (!base) {
+                try {
+                  base = String(e.request.host || '')
+                  if (base && base.indexOf('http') !== 0) base = 'https://' + base
+                  base = base.replace(/\/$/, '')
+                } catch (_) {
+                  base = ''
+                }
+              }
+
+              let r = null
+              try {
+                r = $http.send({
+                  url: base + '/backend/v1/orders/faturar',
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-Internal-Key': chaveInterna,
+                  },
+                  body: JSON.stringify({
+                    order_id: orderId,
+                    fiscal_document: String(os.getString('fiscal_document') || '') || 'nfse_nfe',
+                    payment_split: [],
+                  }),
+                  timeout: 40,
+                })
+              } catch (eHttp) {
+                console.log('[MP-WEBHOOK-FATURAR-HTTP-ERR]', String(eHttp).slice(0, 160))
+                r = null
+              }
+
+              if (r && r.statusCode >= 200 && r.statusCode < 300) {
+                console.log(
+                  '[MP-WEBHOOK-FATUROU]',
+                  JSON.stringify({ os: os.getString('code'), status: r.statusCode }),
+                )
+              } else {
+                console.log(
+                  '[MP-WEBHOOK-FATURAR-FALHOU]',
+                  JSON.stringify({
+                    os: os.getString('code'),
+                    status: r ? r.statusCode : 'sem_resposta',
+                    corpo: r ? String(r.body || '').slice(0, 300) : '',
+                  }),
+                )
+              }
+            } catch (eFat) {
+              console.log('[MP-WEBHOOK-FATURAR-ERR]', String(eFat).slice(0, 200))
+            }
+          }
         } catch (eOs) {
-          console.log('[MP-WEBHOOK-OS-PAGO-ERR]', String(eOs).slice(0, 140))
+          console.log('[MP-WEBHOOK-OS-PAGO-ERR]', String(eOs).slice(0, 160))
         }
       } else if (restantes > 0) {
         console.log(
