@@ -15,6 +15,24 @@
 //
 // Cancelar a OS inteira é a OUTRA rota (/orders/cancel): essa devolve ao estoque
 // sem reserva nenhuma.
+//
+// ATUALIZADO 28/12 (pedido do dono, no mesmo dia):
+//   "se eu clicar em cancelar faturamento tem que cancelar nota fiscal de
+//    serviço e de produto e retornar estoque e financeiro, mas estoque tem que
+//    abrir diálogo para perguntar se está voltando para estoque produto — para
+//    saber se retorna para estoque o produto ou não"
+//   -> Passou a fazer TRÊS coisas a mais:
+//      a) pede o cancelamento das NOTAS na SEFAZ (fila fiscal), tanto a de
+//         serviço (NFS-e) quanto a de produto (NF-e);
+//      b) devolve o FINANCEIRO (títulos a receber) — já fazia, mantido;
+//      c) PERGUNTA se a peça volta ao estoque. O novo campo `devolver_estoque`
+//         decide. Sem ele, mantém o comportamento antigo (volta para reserva),
+//         para não quebrar quem já chama a rota.
+//   -> LIMITE HONESTO: esta rota NÃO fala com a SEFAZ. Ela marca a nota como
+//      `cancelamento_solicitado` (status da migration 0229) e o WORKER transmite
+//      o evento. Enquanto o worker não souber transmitir cancelamento, a nota
+//      fica nesse estado e o retorno diz isso com todas as letras — em vez de
+//      responder "cancelada" sem ser verdade.
 routerAdd(
   'POST',
   '/backend/v1/orders/cancelar-faturamento',
@@ -31,6 +49,18 @@ routerAdd(
     if (!orderId) {
       return e.json(400, { success: false, error: 'order_id é obrigatório' })
     }
+
+    // (a) A PEÇA VOLTA AO ESTOQUE OU NÃO?
+    // O dono pediu (28/12) que o diálogo pergunte isso. Três estados:
+    //   true  = volta ao estoque E volta a reservar para esta OS (padrão antigo)
+    //   false = a peça SAIU com o cliente; não volta a estoque nem a reserva
+    //   null/ausente = comportamento antigo, para não quebrar chamada existente
+    // Não uso `Boolean(req.devolver_estoque)`: string "false" viraria true e
+    // devolveria peça que o cliente levou. Comparação explícita.
+    let devolverEstoque = null
+    if (req.devolver_estoque === true || req.devolver_estoque === 'true') devolverEstoque = true
+    else if (req.devolver_estoque === false || req.devolver_estoque === 'false')
+      devolverEstoque = false
 
     let order = null
     try {
@@ -79,6 +109,16 @@ routerAdd(
           const qtdFaturada =
             Number(it.get('quantity_fulfilled') || 0) || Number(it.get('quantity_ordered') || 0)
           if (qtdFaturada <= 0) continue
+
+          // (c) ESCOLHA DO ESTOQUE (pedido do dono 28/12).
+          // devolverEstoque === false => a peça foi com o cliente: não volta ao
+          // estoque nem volta a reservar. Só desmarca a linha como cumprida.
+          if (devolverEstoque === false) {
+            it.set('quantity_reserved', 0)
+            it.set('quantity_fulfilled', 0)
+            txApp.save(it)
+            continue
+          }
 
           let prod = null
           try {
@@ -181,14 +221,131 @@ routerAdd(
       })
     }
 
-    console.log('[CANCELAR-FATURAMENTO-OK]', JSON.stringify({ os: codigoOs, motivo: motivo }))
+    // (b) CANCELAMENTO DAS NOTAS — serviço E produto.
+    // O dono pediu (28/12): "tem que cancelar nota fiscal de serviço e de
+    // produto". A OS pode ter as DUAS (fiscal_document = 'nfse_nfe'), então o
+    // laço cobre todas as autorizadas daquela OS.
+    //
+    // HONESTIDADE SOBRE O QUE ISSO É: marcar `cancelamento_solicitado` não
+    // cancela nada na SEFAZ. É o PEDIDO. Quem transmite é o worker, e o status
+    // só vira `cancelada` quando a SEFAZ homologar (ver migration 0229). Se o
+    // worker ainda não souber transmitir, a nota fica no estado intermediário
+    // e o retorno avisa — em vez de dizer "cancelada" sem ser verdade.
+    const notasCanceladas = []
+    const notasQueFalharam = []
+    try {
+      const fila = $app.findRecordsByFilter('fiscal_queue', 'order = {:o}', '-created', 10, 0, {
+        o: orderId,
+      })
+      for (let i = 0; i < fila.length; i++) {
+        const f = fila[i]
+        const st = String(f.getString('status') || '')
+        const tipo = String(f.getString('document_type') || '')
+        const num = Number(f.get('number') || 0)
+
+        if (st === 'cancelada' || st === 'cancelamento_solicitado') {
+          notasCanceladas.push({ tipo: tipo, numero: num, status: st, ja_estava: true })
+          continue
+        }
+        if (st === 'autorizada') {
+          try {
+            f.set('status', 'cancelamento_solicitado')
+            f.set(
+              'error_message',
+              (
+                'Cancelamento pedido junto com o faturamento da OS ' +
+                codigoOs +
+                (motivo ? ': ' + motivo : '')
+              ).slice(0, 900),
+            )
+            $app.save(f)
+            notasCanceladas.push({ tipo: tipo, numero: num, status: 'cancelamento_solicitado' })
+          } catch (eCanc) {
+            notasQueFalharam.push({
+              tipo: tipo,
+              numero: num,
+              erro: String(eCanc && eCanc.message ? eCanc.message : eCanc),
+            })
+          }
+          continue
+        }
+        // pendente/processando: ainda não virou nota, então sai da fila direto.
+        if (st === 'pendente' || st === 'processando') {
+          try {
+            f.set('status', 'cancelada')
+            f.set('error_message', 'Cancelada antes de emitir (faturamento cancelado).')
+            $app.save(f)
+            notasCanceladas.push({ tipo: tipo, numero: num, status: 'cancelada' })
+          } catch (eCanc2) {
+            notasQueFalharam.push({
+              tipo: tipo,
+              numero: num,
+              erro: String(eCanc2 && eCanc2.message ? eCanc2.message : eCanc2),
+            })
+          }
+          continue
+        }
+        // rejeitada: não ocupou número, nada a cancelar.
+        notasCanceladas.push({ tipo: tipo, numero: num, status: 'rejeitada_sem_efeito' })
+      }
+    } catch (eFila) {
+      console.log('[CANCELAR-FAT-FILA-ERR]', String(eFila).slice(0, 160))
+    }
+
+    // Os campos fiscais da OS não podem continuar dizendo "autorizado" depois
+    // do pedido de cancelamento — era isso que fazia a tela oferecer "Enviar
+    // nota" de uma nota que o usuário acabou de cancelar.
+    try {
+      const osFinal = $app.findRecordById('orders', orderId)
+      osFinal.set('fiscal_status', 'cancelamento_solicitado')
+      $app.save(osFinal)
+      order = osFinal
+    } catch (_) {}
+
+    console.log(
+      '[CANCELAR-FATURAMENTO-OK]',
+      JSON.stringify({
+        os: codigoOs,
+        motivo: motivo,
+        devolver_estoque: devolverEstoque,
+        notas: notasCanceladas.length,
+        falhas: notasQueFalharam.length,
+      }),
+    )
+
+    // Resumo em texto, para a tela dizer a verdade sobre cada nota em vez de
+    // mostrar um "cancelado" genérico que pode não ser verdade ainda.
+    let resumoNotas = 'Nenhuma nota na fila para cancelar.'
+    if (notasCanceladas.length > 0) {
+      const partes = []
+      for (let i = 0; i < notasCanceladas.length; i++) {
+        const n = notasCanceladas[i]
+        partes.push((n.tipo === 'nfe' ? 'NF-e' : 'NFS-e') + ' ' + n.numero + ' — ' + n.status)
+      }
+      resumoNotas = partes.join('; ')
+    }
+    const avisoNotas =
+      notasCanceladas.length > 0
+        ? 'O cancelamento da nota e um PEDIDO: quem transmite para a SEFAZ e o worker. ' +
+          'A nota so aparece como cancelada depois que a SEFAZ homologar.'
+        : ''
+
+    let msg = 'Faturamento da OS ' + codigoOs + ' cancelado. Titulos a receber cancelados. '
+    msg +=
+      devolverEstoque === false
+        ? 'As pecas NAO voltaram ao estoque (o cliente levou).'
+        : 'As pecas voltaram ao estoque e ficaram reservadas para esta OS.'
+    if (notasCanceladas.length > 0) msg += ' Notas: ' + resumoNotas + '.'
+
     return e.json(200, {
       success: true,
       order: order,
-      message:
-        'Faturamento da OS ' +
-        codigoOs +
-        ' cancelado. As peças voltaram para reserva e o botão Faturar está liberado de novo.',
+      notas: notasCanceladas,
+      notas_com_falha: notasQueFalharam,
+      resumo_notas: resumoNotas,
+      aviso_notas: avisoNotas,
+      devolver_estoque: devolverEstoque,
+      message: msg,
     })
   },
   $apis.requireAuth(),
