@@ -82,6 +82,70 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'fatweb') {
+    // MEDE a capacidade do webhook de faturar: monta a URL de retorno do jeito
+    // que o hook mp_point faz e chama /orders/faturar com a chave interna,
+    // SEM faturar nada (order_id inexistente). Assim eu sei se o caminho que
+    // o Mercado Pago vai percorrer realmente responde.
+    let appUrl = ''
+    try {
+      appUrl = String($app.settings().meta.appURL || '')
+    } catch (_) {
+      appUrl = '(erro ao ler)'
+    }
+    let chave = ''
+    try {
+      chave = String($secrets.get('MP_INTERNO_SECRET') || '')
+    } catch (_) {
+      chave = '(erro)'
+    }
+    const usaPadrao = !chave
+    const efetiva = chave || 'rpa-interno-15-12'
+
+    let base = appUrl.replace(/\/$/, '')
+    let origem = 'settings.meta.appURL'
+    if (!base || base === '(erro ao ler)') {
+      try {
+        base = String(e.request.host || '')
+        if (base && base.indexOf('http') !== 0) base = 'https://' + base
+        base = base.replace(/\/$/, '')
+        origem = 'host do request'
+      } catch (_) {
+        base = ''
+      }
+    }
+
+    let teste = {
+      url: base ? base + '/backend/v1/orders/faturar' : '(sem base)',
+      status: 0,
+      corpo: '',
+    }
+    if (base) {
+      try {
+        const r = $http.send({
+          url: teste.url,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Internal-Key': efetiva },
+          body: JSON.stringify({ order_id: 'teste-inexistente' }),
+          timeout: 25,
+        })
+        teste.status = r.statusCode
+        teste.corpo = String(r.body || '').slice(0, 200)
+      } catch (err) {
+        teste.corpo = 'ERRO: ' + String(err).slice(0, 200)
+      }
+    }
+
+    return e.json(200, {
+      ok: true,
+      app_url_configurada: appUrl || '(vazio)',
+      segredo_interno_configurado: !usaPadrao,
+      base_usada: base,
+      origem_da_base: origem,
+      teste_faturar: teste,
+    })
+  }
+
   if (op === 'setcest') {
     // Preenche o CEST dos produtos a partir do NCM, com tabela oficial.
     // Base: Convenio ICMS 142/2018, Anexo II (autopecas). O CEST vai na nota
