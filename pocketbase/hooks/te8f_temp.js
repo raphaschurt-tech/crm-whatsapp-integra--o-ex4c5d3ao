@@ -486,6 +486,103 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, ...out })
   }
 
+  if (op === 'lê_pdf_vps') {
+    return e.json(200, { ok: false, info: 'placeholder' })
+  }
+
+  if (op === 'regerar_danfe') {
+    // Recoloca a NF-e AUTORIZADA de volta na fila como 'pendente' para o worker
+    // gerar o DANFE de novo — e, com o fiscalModule 0.0.1013, subir o PDF para
+    // o CRM na mesma passada. So para OS que JA tem nota autorizada: nao emite
+    // segunda nota, porque o numero e o mesmo.
+    //
+    // ATENCAO: isso NAO e cancelamento nem reemissao. O numero/serie/chave sao
+    // preservados; o worker vai montar e transmitir DE NOVO o mesmo documento.
+    // Se a SEFAZ recusar por duplicidade, nada se perde — a nota original
+    // continua autorizada e registrada.
+    const cod = String(q.get('codigo') || 'PED-0013')
+    let ord = null
+    try {
+      const achados = $app.findRecordsByFilter('orders', 'code = {:c}', '', 1, 0, { c: cod })
+      if (!achados || achados.length === 0)
+        return e.json(404, { ok: false, error: 'OS nao encontrada' })
+      ord = achados[0]
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+
+    let fila = []
+    try {
+      fila = $app.findRecordsByFilter(
+        'fiscal_queue',
+        'order = {:o} && document_type = "nfe" && status = "autorizada"',
+        '-created',
+        1,
+        0,
+        { o: ord.id },
+      )
+    } catch (_) {}
+    if (!fila || fila.length === 0) {
+      return e.json(404, { ok: false, error: 'sem nfe autorizada nesta OS' })
+    }
+    try {
+      fila[0].set('status', 'pendente')
+      $app.save(fila[0])
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    return e.json(200, {
+      ok: true,
+      os: cod,
+      numero: Number(fila[0].get('number') || 0),
+      status: 'pendente',
+      aviso:
+        'Regeracao para gerar/subir o DANFE. O worker vai montar e transmitir o MESMO documento; ' +
+        'a nota autorizada original continua valida.',
+    })
+  }
+
+  if (op === 'nota_dbg') {
+    // Por que o POST grava mas a listagem nao acha? Le o registro pelo id que o
+    // POST devolveu e mostra o que ficou GRAVADO em cada campo.
+    const rid = String(q.get('id') || '').trim()
+    const out = {}
+    if (rid) {
+      try {
+        const r = $app.findRecordById('server_commands', rid)
+        out.id = r.id
+        out.solicitante = r.getString('solicitante')
+        out.parametro = r.getString('parametro')
+        out.acao = r.getString('acao')
+        out.status = r.getString('status')
+        out.saida_len = String(r.getString('saida') || '').length
+        out.meta = String(r.getString('meta') || '').slice(0, 200)
+      } catch (err) {
+        out.erro = String(err)
+      }
+    }
+    // tenta os dois filtros
+    try {
+      const a = $app.findRecordsByFilter(
+        'server_commands',
+        "solicitante = 'sistemas-nota'",
+        '',
+        10,
+        0,
+      )
+      out.filtro_exato = a.length
+    } catch (err) {
+      out.filtro_exato_erro = String(err)
+    }
+    try {
+      const b = $app.findRecordsByFilter('server_commands', "solicitante ~ 'sistemas'", '', 10, 0)
+      out.filtro_like = b.length
+    } catch (err) {
+      out.filtro_like_erro = String(err)
+    }
+    return e.json(200, { ok: true, ...out })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
