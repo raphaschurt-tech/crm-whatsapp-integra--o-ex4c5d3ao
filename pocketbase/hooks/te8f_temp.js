@@ -639,6 +639,34 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     return e.json(200, { ok: true, removidos: removidos })
   }
 
+  if (op === 'smtp_caps') {
+    // O JSVM consegue LER e GRAVAR a config de SMTP do PocketBase?
+    // Se sim, o dono digita a senha numa TELA do CRM e ela vai direto para as
+    // settings do backend — nunca pelo chat. Se nao, preciso de outro caminho.
+    const out = {}
+    try {
+      const s = $app.settings()
+      out.tem_settings = true
+      out.smtp_atual = {
+        enabled: s.smtp ? s.smtp.enabled : null,
+        host: s.smtp ? s.smtp.host : null,
+        port: s.smtp ? s.smtp.port : null,
+        tls: s.smtp ? s.smtp.tls : null,
+        auth_method: s.smtp ? s.smtp.authMethod : null,
+        username: s.smtp ? String(s.smtp.username || '') : null,
+        tem_senha: s.smtp ? !!String(s.smtp.password || '') : null,
+      }
+      out.meta = {
+        senderAddress: s.meta ? s.meta.senderAddress : null,
+        senderName: s.meta ? s.meta.senderName : null,
+      }
+    } catch (e) {
+      out.tem_settings = false
+      out.erro = String(e && e.message ? e.message : e)
+    }
+    return e.json(200, { ok: true, ...out })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
