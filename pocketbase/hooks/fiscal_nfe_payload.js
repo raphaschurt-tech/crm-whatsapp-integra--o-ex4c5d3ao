@@ -145,6 +145,21 @@ routerAdd(
       return s + x.quantidade * x.valor_unitario
     }, 0)
 
+    // O frete gravado na OS (migration 0285) vira modFrete + valor na nota.
+    // OS antiga sem o campo -> sem transporte, igual era antes.
+    const freteModo = String(order.getString('frete_modo') || 'sem_frete')
+    const freteValor = Number(order.get('frete_valor') || 0)
+    let transporteDoFrete = { modalidade: 9 }
+    if (freteModo === 'cif') {
+      // CIF: nos contratamos e cobramos do cliente. O valor entra no total da
+      // nota e na base do ICMS (RC 33777/2026 e RC 23297/2021 de SP).
+      transporteDoFrete = { modalidade: 0, valor: freteValor }
+    } else if (freteModo === 'fob') {
+      // FOB: o cliente contrata e paga a transportadora. Vai so a modalidade;
+      // o valor nao entra no total nem na base.
+      transporteDoFrete = { modalidade: 1, valor: 0 }
+    }
+
     const payload = {
       numero: Number(order.get('fiscal_number') || 0),
       serie: String(order.getString('fiscal_series') || '1'),
@@ -185,7 +200,9 @@ routerAdd(
       },
       itens: itensNfe,
       pagamento: { forma: order.getString('payment_method') || 'pix', valor: total },
-      transporte: { modalidade: 9 },
+      // FRETE (28/12). Antes era `modalidade: 9` fixo — o frete CIF que o dono
+      // cobra do cliente nunca chegava na nota.
+      transporte: transporteDoFrete,
     }
 
     return e.json(200, {
