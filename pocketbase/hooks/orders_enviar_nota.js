@@ -219,6 +219,15 @@ routerAdd(
       })
     }
 
+    // settings: preciso do dfe_worker_token para assinar o link do PDF.
+    let st = null
+    try {
+      const cfgs = $app.findRecordsByFilter('settings', "id != ''", '-created', 1, 0)
+      st = cfgs && cfgs.length > 0 ? cfgs[0] : null
+    } catch (_) {
+      st = null
+    }
+
     // ---- o PDF do DANFE (o que o cliente precisa receber) ----
     // PEDIDO DO DONO (28/12): "quando enviar a nota tem que ser o pdf que vem
     // todas informacao, o que enviou e codigo". Entao o anexo NAO e opcional:
@@ -261,6 +270,38 @@ routerAdd(
           String(n.getString('series') || '') +
           (n.getString('access_key') ? '\nChave: ' + n.getString('access_key') : ''),
       )
+      linhas.push('')
+    }
+
+    // O LINK DO PDF — é o que o dono pediu (28/12): o cliente recebe o
+    // documento, não a chave. Medido: anexar arquivo no mailer do JSVM do Skip
+    // NÃO é possível (as três formas de attachments dão Go struct conversion
+    // error), então o caminho é link publico assinado que abre o PDF no celular.
+    let linkPdf = ''
+    if (pdfB64 && st) {
+      try {
+        const arqs2 = $app.findRecordsByFilter(
+          'server_commands',
+          "solicitante = 'sistemas-nota' && parametro ~ {:o}",
+          '-created',
+          1,
+          0,
+          { o: osCodigo },
+        )
+        if (arqs2 && arqs2.length > 0) {
+          const parametro = String(arqs2[0].getString('parametro') || '')
+          const segredo = String(st.getString('dfe_worker_token') || '')
+          const tk = $security.sha256(osCodigo + '|' + parametro + '|' + segredo).slice(0, 32)
+          linkPdf =
+            'https://crm-whatsapp-integracao-aee3e.goskip.app/backend/v1/nota_pdf?os=' +
+            encodeURIComponent(osCodigo) +
+            '&t=' +
+            tk
+        }
+      } catch (_) {}
+    }
+    if (linkPdf) {
+      linhas.push('*Nota em PDF:* ' + linkPdf)
       linhas.push('')
     }
 

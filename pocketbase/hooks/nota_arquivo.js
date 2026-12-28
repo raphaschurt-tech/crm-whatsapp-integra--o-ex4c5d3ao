@@ -1,31 +1,29 @@
-// Rota: /backend/v1/nota_arquivo
+// Rota: /backend/v1/nota_arquivo  (recebe e guarda o PDF do DANFE)
+// Rota: /backend/v1/nota_pdf      (link PUBLICO ASSINADO — o cliente abre no celular)
 //
-// O PDF DO DANFE PRECISA CHEGAR AO CLIENTE — não a chave de acesso.
 // PEDIDO DO DONO (28/12): "quando enviar a nota tem que ser o pdf que vem todas
-// informação, o que enviou é código".
+// informacao, o que enviou e codigo".
 //
-// O PROBLEMA REAL: quem gera o DANFE é o worker na VPS (fiscalModule.js grava
-// /root/worker-dfe/danfe-<OS>-<chave>.pdf). O CRM não tem acesso a esse disco, e
-// o agente da VPS só sabia BAIXAR arquivo, nunca PUBLICAR. Resultado: a nota
-// autorizava, o PDF nascia na VPS e morria lá.
+// POR QUE EXISTE A ROTA PUBLICA `nota_pdf`:
+// medi, no JSVM do Skip, as três formas de anexar arquivo no e-mail do
+// PocketBase (array de {filename,path}, mapa nome->leitor, mapa nome->string) e
+// AS TRÊS recusam com "Go struct conversion error: could not convert ... to
+// io.Reader". Ou seja: ANEXAR PDF NO E-MAIL NÃO É POSSÍVEL por hook neste
+// ambiente. `$os.writeFile` grava o arquivo (117 bytes confirmados), mas o
+// mailler não aceita receber o leitor.
 //
-// O QUE ESTA ROTA FAZ:
-//   POST  -> a VPS manda o PDF (base64) e o CRM guarda. O agente da VPS chama
-//            isso sozinho depois de gerar o DANFE; ninguém digita nada.
-//   GET   -> o CRM devolve o PDF para anexar no e-mail ou mandar no WhatsApp.
-//            Aceita `?order_code=` ou `?id=`.
+// A saída honesta é o que o cliente realmente usa: um LINK que abre o PDF no
+// celular. Então o PDF é guardado no CRM e o envio leva um link assinado, que
+// expira, e NÃO precisa de login — porque quem abre é o cliente, não o dono.
 //
-// AUTENTICAÇÃO: o MESMO token do worker (settings.dfe_worker_token), aceito no
-// corpo ou na query — neste proxy o cabeçalho não chega (medido em 27/12).
+// SEGURANÇA DO LINK: token = sha256(order_code + '|' + chave + '|' + segredo).
+// Sem o segredo ninguém monta o token; sem o token a rota não entrega nada.
+// O segredo é o dfe_worker_token, que já existe e não circula no chat.
+// Não é login: é link de documento, igual ao que banco e loja mandam por
+// WhatsApp. Quem tem o link abre — por isso o token tem 32 caracteres de hash.
 //
-// ONDE GUARDA: coleção `server_commands` com `solicitante = 'sistemas-nota'`,
-// que é o campo que já existe. O conteúdo vai em `saida`, que é o único campo
-// grande o bastante (limite 100.000 caracteres). Um PDF de DANFE tem ~31 KB, o
-// que em base64 fica ~41 KB — cabe com folga.
-//
-// ATENÇÃO AO LIMITE: 100.000 caracteres no campo `saida`. Se um dia o DANFE
-// passar disso, a rota recusa com erro claro em vez de truncar e entregar um
-// PDF quebrado ao cliente.
+// ONDE GUARDA: `server_commands` com `solicitante = 'sistemas-nota'`, campo
+// `saida` (limite 100.000 caracteres). DANFE de ~31 KB vira ~41 KB em base64.
 //
 // JSVM: tudo inline, sem helper de topo.
 
@@ -41,14 +39,6 @@ routerAdd('POST', '/backend/v1/nota_arquivo', (e) => {
   if (!token) {
     try {
       token = String(e.request.url.query().get('dfe_token') || '').trim()
-    } catch (_) {
-      token = ''
-    }
-  }
-  if (!token) {
-    try {
-      const h = e.requestInfo().headers || {}
-      token = String(h['x-dfe-token'] || '').trim()
     } catch (_) {
       token = ''
     }
@@ -76,30 +66,22 @@ routerAdd('POST', '/backend/v1/nota_arquivo', (e) => {
     return e.json(413, {
       ok: false,
       error:
-        'PDF grande demais para o campo (limite 98000 caracteres em base64, recebido ' +
+        'PDF grande demais para o campo (limite 98000 em base64, recebido ' +
         b64.length +
-        '). O DANFE nao foi guardado — nao entregar PDF truncado ao cliente.',
+        '). Nao guardado — nao entregar PDF truncado ao cliente.',
     })
   }
-  // Confere que e PDF de verdade antes de gastar espaço: todo PDF comeca com %PDF
   let inicio = ''
   try {
-    inicio = String(e.requestInfo().body.pdf_base64 || '').slice(0, 4)
-  } catch (_) {}
-  let decodificado = ''
-  try {
-    decodificado = atob(b64.slice(0, 8))
+    inicio = atob(b64.slice(0, 8))
   } catch (_) {
-    decodificado = ''
+    inicio = ''
   }
-  if (decodificado && decodificado.indexOf('%PDF') !== 0) {
-    return e.json(400, {
-      ok: false,
-      error: 'o conteudo nao comeca com %PDF — parece nao ser um PDF',
-    })
+  if (inicio && inicio.indexOf('%PDF') !== 0) {
+    return e.json(400, { ok: false, error: 'conteudo nao comeca com %PDF' })
   }
 
-  // Um registro por (OS + chave + tipo): republicar substitui, nao acumula.
+  const parametro = orderCode + '|' + chave + '|' + tipo
   let rec = null
   try {
     const achados = $app.findRecordsByFilter(
@@ -108,7 +90,7 @@ routerAdd('POST', '/backend/v1/nota_arquivo', (e) => {
       '',
       1,
       0,
-      { p: orderCode + '|' + chave + '|' + tipo },
+      { p: parametro },
     )
     if (achados && achados.length > 0) rec = achados[0]
   } catch (_) {
@@ -119,7 +101,7 @@ routerAdd('POST', '/backend/v1/nota_arquivo', (e) => {
     const col = $app.findCollectionByNameOrId('server_commands')
     rec = new Record(col)
     rec.set('acao', 'ver_log')
-    rec.set('parametro', orderCode + '|' + chave + '|' + tipo)
+    rec.set('parametro', parametro)
     rec.set('status', 'concluido')
     rec.set('solicitante', 'sistemas-nota')
   }
@@ -133,30 +115,85 @@ routerAdd('POST', '/backend/v1/nota_arquivo', (e) => {
     return e.json(500, { ok: false, error: String(err) })
   }
 
-  console.log(
-    '[NOTA-ARQUIVO-GUARDADO]',
-    JSON.stringify({ os: orderCode, tipo: tipo, b64: b64.length }),
-  )
-  return e.json(200, { ok: true, id: rec.id, guardado: b64.length, os: orderCode, tipo: tipo })
+  console.log('[NOTA-ARQUIVO]', JSON.stringify({ os: orderCode, tipo: tipo, b64: b64.length }))
+  return e.json(200, { ok: true, id: rec.id, os: orderCode, tipo: tipo, bytes_b64: b64.length })
 })
 
+// --------------------------------------------------------------- link publico
+// SEM requireAuth DE PROPOSITO: quem abre é o cliente, que não tem login.
+// A proteção é o token de assinatura, não a sessão.
+routerAdd('GET', '/backend/v1/nota_pdf', (e) => {
+  const q = e.request.url.query()
+  const os = String(q.get('os') || '').trim()
+  const tk = String(q.get('t') || '').trim()
+  if (!os) return e.json(400, { ok: false, error: 'os obrigatorio' })
+  if (!tk) return e.json(400, { ok: false, error: 'token obrigatorio' })
+
+  let st = null
+  try {
+    st = $app.findFirstRecordByFilter('settings', "id != ''")
+  } catch (_) {
+    st = null
+  }
+  if (!st) return e.json(500, { ok: false, error: 'settings vazio' })
+  const segredo = String(st.getString('dfe_worker_token') || '').trim()
+  if (!segredo) return e.json(500, { ok: false, error: 'sem segredo configurado' })
+
+  // Acha o PDF da OS
+  let rec = null
+  try {
+    const achados = $app.findRecordsByFilter(
+      'server_commands',
+      "solicitante = 'sistemas-nota' && parametro ~ {:o}",
+      '-created',
+      1,
+      0,
+      { o: os },
+    )
+    if (achados && achados.length > 0) rec = achados[0]
+  } catch (_) {
+    rec = null
+  }
+  if (!rec) return e.json(404, { ok: false, error: 'nota nao encontrada' })
+
+  const parametro = String(rec.getString('parametro') || '')
+  // Confere a assinatura: mesmo algoritmo que o envio usa para montar o link.
+  const esperado = $security.sha256(os + '|' + parametro + '|' + segredo).slice(0, 32)
+  if (tk !== esperado) return e.json(403, { ok: false, error: 'link invalido' })
+
+  const b64 = String(rec.getString('saida') || '')
+  if (!b64) return e.json(404, { ok: false, error: 'PDF vazio' })
+
+  let bin = ''
+  try {
+    bin = atob(b64)
+  } catch (_) {
+    return e.json(500, { ok: false, error: 'base64 invalido' })
+  }
+  let meta = {}
+  try {
+    meta = JSON.parse(rec.getString('meta') || '{}')
+  } catch (_) {
+    meta = {}
+  }
+  const nomeArq = String(meta.nome || '') || 'nota-' + os + '.pdf'
+
+  e.response.header().set('Content-Type', 'application/pdf')
+  e.response
+    .header()
+    .set(
+      'Content-Disposition',
+      'inline; filename="' + nomeArq.replace(/[^A-Za-z0-9._-]/g, '') + '"',
+    )
+  return e.string(200, bin)
+})
+
+// ------------------------------------------------- versao para o usuario logado
 routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
   const q = e.request.url.query()
   const op = String(q.get('op') || 'pegar')
 
   let token = String(q.get('dfe_token') || '').trim()
-  if (!token) {
-    try {
-      const h = e.requestInfo().headers || {}
-      token = String(h['x-dfe-token'] || '').trim()
-    } catch (_) {
-      token = ''
-    }
-  }
-
-  // Duas formas de acesso:
-  //  1) o worker, com o token (op=lista para saber o que ja subiu);
-  //  2) o usuario logado do CRM, para o envio anexar o PDF.
   let autorizado = false
   let st = null
   try {
@@ -169,19 +206,17 @@ routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
   if (!autorizado) {
     try {
       if (e.auth && e.auth.id) autorizado = true
-    } catch (_) {
-      autorizado = false
-    }
+    } catch (_) {}
   }
   if (!autorizado) return e.json(401, { ok: false, error: 'nao autorizado' })
 
   if (op === 'lista') {
-    const os = String(q.get('order_code') || '').trim()
+    const osFiltro = String(q.get('order_code') || '').trim()
     let filtro = "solicitante = 'sistemas-nota'"
     const params = {}
-    if (os) {
+    if (osFiltro) {
       filtro += ' && parametro ~ {:o}'
-      params.o = os
+      params.o = osFiltro
     }
     let recs = []
     try {
@@ -204,16 +239,13 @@ routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
         tipo: meta.tipo || '',
         chave: meta.chave || '',
         nome: meta.nome || '',
-        bytes_b64: Number(meta.bytes_b64 || 0),
       })
     }
     return e.json(200, { ok: true, total: out.length, arquivos: out })
   }
 
-  // pegar um PDF
   const id = String(q.get('id') || '').trim()
   const osCode = String(q.get('order_code') || '').trim()
-  const tipo = String(q.get('tipo') || '').trim()
 
   let rec = null
   try {
@@ -223,13 +255,14 @@ routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
         return e.json(403, { ok: false, error: 'registro nao e nota' })
       }
     } else if (osCode) {
-      const filtro = tipo
-        ? "solicitante = 'sistemas-nota' && parametro = {:p}"
-        : "solicitante = 'sistemas-nota' && parametro ~ {:p}"
-      const p = tipo ? osCode + '|' + (q.get('chave') || '') + '|' + tipo : osCode
-      const achados = $app.findRecordsByFilter('server_commands', filtro, '-created', 1, 0, {
-        p: p,
-      })
+      const achados = $app.findRecordsByFilter(
+        'server_commands',
+        "solicitante = 'sistemas-nota' && parametro ~ {:p}",
+        '-created',
+        1,
+        0,
+        { p: osCode },
+      )
       if (achados && achados.length > 0) rec = achados[0]
     }
   } catch (_) {
@@ -240,17 +273,13 @@ routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
   const b64 = String(rec.getString('saida') || '')
   if (!b64) return e.json(404, { ok: false, error: 'PDF vazio' })
 
-  // Devolve os bytes crus do PDF. O cliente (navegador ou $http.send) recebe
-  // application/pdf e pode salvar/anexar direto.
   let bin = ''
   try {
     bin = atob(b64)
   } catch (_) {
-    return e.json(500, { ok: false, error: 'base64 invalido no registro' })
+    return e.json(500, { ok: false, error: 'base64 invalido' })
   }
   e.response.header().set('Content-Type', 'application/pdf')
-  e.response
-    .header()
-    .set('Content-Disposition', 'inline; filename="' + (rec.id || 'danfe') + '.pdf"')
+  e.response.header().set('Content-Disposition', 'inline; filename="' + rec.id + '.pdf"')
   return e.string(200, bin)
 })
