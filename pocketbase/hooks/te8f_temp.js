@@ -82,6 +82,57 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'smtp') {
+    // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
+    // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
+    // supor se o relay do Skip funciona — e supor nao serve.
+    const para = String(q.get('para') || 'financeirorpa159@gmail.com').trim()
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(para)) {
+      return e.json(400, { ok: false, error: 'e-mail invalido' })
+    }
+
+    let senderName = ''
+    let senderAddress = ''
+    let replyTo = ''
+    try {
+      const s = $app.settings()
+      senderName = String(s.meta.senderName || '')
+      senderAddress = String(s.meta.senderAddress || '')
+      replyTo = String(s.meta.replyTo || '')
+    } catch (_) {}
+
+    let enviado = false
+    let erro = ''
+    try {
+      const msg = new MailerMessage({
+        from: { address: senderAddress, name: senderName },
+        to: [{ address: para }],
+        subject: 'Teste de envio do CRM RPA AUTO PARTS',
+        text:
+          'Este e um teste de configuracao de e-mail do CRM da RPA AUTO PARTS. ' +
+          'Se voce recebeu, o envio de nota por e-mail ja tem caminho. ' +
+          'Enviado em ' +
+          new Date().toISOString(),
+      })
+      if (replyTo) msg.replyTo = [{ address: replyTo }]
+      $app.newMailClient().send(msg)
+      enviado = true
+    } catch (err) {
+      erro = String(err && err.message ? err.message : err)
+    }
+
+    return e.json(200, {
+      ok: enviado,
+      para: para,
+      remetente: senderAddress,
+      nome_remetente: senderName,
+      reply_to: replyTo,
+      enviado: enviado,
+      erro: erro,
+      obs: 'relay compartilhado do Skip (usesCustomSmtp=false), limite 50/hora',
+    })
+  }
+
   if (op === 'fatweb') {
     // MEDE a capacidade do webhook de faturar: monta a URL de retorno do jeito
     // que o hook mp_point faz e chama /orders/faturar com a chave interna,
