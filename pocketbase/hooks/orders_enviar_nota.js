@@ -381,13 +381,12 @@ routerAdd(
       if (!telefone) {
         resultado.whatsapp.erro = 'Este cliente nao tem telefone cadastrado.'
       } else {
-        let st = null
-        try {
-          st = $app.findFirstRecordByFilter('settings', "id != ''")
-        } catch (_) {
-          st = null
-        }
-        const inst = st ? String(st.getString('zapi_instance') || '').trim() : ''
+        // OPS: `zapi_instance_id` — NAO `zapi_instance`. Em 28/12 eu reescrevi esta
+        // rota com o nome errado e o envio recusou com "Z-API nao configurada em
+        // settings" mesmo com a Z-API funcionando (o dono viu no print). Os nomes
+        // certos estao em whatsapp_test_zapi.js: zapi_instance_id / zapi_token /
+        // zapi_client_token.
+        const inst = st ? String(st.getString('zapi_instance_id') || '').trim() : ''
         const tok = st ? String(st.getString('zapi_token') || '').trim() : ''
         const cli = st ? String(st.getString('zapi_client_token') || '').trim() : ''
 

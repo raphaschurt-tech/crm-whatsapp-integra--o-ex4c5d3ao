@@ -9,27 +9,45 @@
 // PocketBase (array de {filename,path}, mapa nome->leitor, mapa nome->string) e
 // AS TRES recusam com "Go struct conversion error: could not convert ... to
 // io.Reader". Ou seja: ANEXAR PDF NO E-MAIL NAO E POSSIVEL por hook neste
-// ambiente. `$os.writeFile` grava o arquivo (117 bytes confirmados), mas o
-// mailer nao aceita receber o leitor.
+// ambiente. A saida e um LINK que abre o PDF no celular.
 //
-// A saida honesta e o que o cliente realmente usa: um LINK que abre o PDF no
-// celular. Entao o PDF e guardado no CRM e o envio leva um link assinado, sem
-// precisar de login — porque quem abre e o cliente, nao o dono.
+// ┌──────────────────────────────────────────────────────────────────────────┐
+// │ DEFEITO GRAVE QUE O DONO ACHOU (28/12) E A CAUSA RAIZ                   │
+// │                                                                          │
+// │ Ele abriu a nota pelo link e viu o PDF SEM O LOGO e com acento quebrado  │
+// │ ("SÃ‰RIE"). O arquivo guardado estava CERTO — o defeito era na ENTREGA.  │
+// │                                                                          │
+// │ Causa: a rota devolvia `e.string(200, bin)`, onde `bin = atob(b64)`.     │
+// │ `atob` devolve uma string onde cada caractere tem o codigo do byte       │
+// │ (0-255). O `e.string` grava essa string em UTF-8, e todo byte acima de   │
+// │ 0x7F vira DOIS bytes. Resultado: PDF de 30.967 bytes servido como 40.144 │
+// │ — cada acento e cada byte do JPEG da logo foram inflados.                │
+// │   - acento: C9 (Latin-1, certo) -> C3 89 (UTF-8) -> leitor WinAnsi mostra │
+// │     "Ã‰";                                                                 │
+// │   - logo: o JPEG comeca em FF D8 FF e chegou como C3 BF C3 98 C3 BF ...  │
+// │     O leitor descarta o XObject quebrado e imprime a pagina SEM a logo.  │
+// │                                                                          │
+// │ Prova: pegar os 40.144 bytes servidos, decodificar UTF-8 e reencodar     │
+// │ Latin-1 devolve 30.967 bytes, com `S\xC9RIE` e o JPEG comecando em FF D8 │
+// │ FF — e esse PDF renderiza COM logo e acento certo.                       │
+// │                                                                          │
+// │ Correcao: devolver BYTES (`e.blob`), nunca string. `atob` -> Uint8Array. │
+// └──────────────────────────────────────────────────────────────────────────┘
 //
 // SEGURANCA DO LINK: token = sha256(os + '|' + parametro + segredo), 32 chars.
-// Sem o segredo ninguem monta o token; sem o token a rota nao entrega nada.
-// O segredo e o dfe_worker_token, que ja existe e nao circula no chat. Nao e
-// login: e link de documento, igual ao que banco e loja mandam por WhatsApp.
 //
 // ONDE GUARDA: `server_commands` com `solicitante = 'sistemas-nota'`, campo
 // `saida` (limite 100.000 caracteres). DANFE de ~31 KB vira ~41 KB em base64.
 //
-// ARMADILHA QUE ME PEGOU AQUI (28/12): `findRecordsByFilter` em
-// `server_commands` com sort `-created` devolve VAZIO SEM ERRO (o campo nao e
-// ordenavel nesse backend; ja tinha me custado tempo em 27/12). O POST gravava
-// e a leitura dizia "0 registros". Por isso NENHUMA consulta aqui usa sort.
+// ARMADILHA: `findRecordsByFilter` em `server_commands` com sort `-created`
+// devolve VAZIO SEM ERRO. Por isso NENHUMA consulta aqui usa sort.
 //
 // JSVM: tudo inline, sem helper de topo.
+
+// NOTA (armadilha do JSVM): funcao de TOPO nao e visivel dentro do callback do
+// routerAdd — cada rota roda em pool de VM separado. Por isso a conversao de
+// base64 para bytes e feita INLINE em cada rota que serve o PDF. Nao criar
+// helper de topo aqui: ja quebrou o financeiro em 26/12.
 
 routerAdd('POST', '/backend/v1/nota_arquivo', (e) => {
   let corpo = {}
@@ -166,9 +184,11 @@ routerAdd('GET', '/backend/v1/nota_pdf', (e) => {
   const b64 = String(rec.getString('saida') || '')
   if (!b64) return e.json(404, { ok: false, error: 'PDF vazio' })
 
-  let bin = ''
+  let bytes = null
   try {
-    bin = atob(b64)
+    const s = atob(b64)
+    bytes = new Uint8Array(s.length)
+    for (let k = 0; k < s.length; k++) bytes[k] = s.charCodeAt(k) & 0xff
   } catch (_) {
     return e.json(500, { ok: false, error: 'base64 invalido' })
   }
@@ -180,14 +200,14 @@ routerAdd('GET', '/backend/v1/nota_pdf', (e) => {
   }
   const nomeArq = String(meta.nome || '') || 'nota-' + os + '.pdf'
 
-  e.response.header().set('Content-Type', 'application/pdf')
   e.response
     .header()
     .set(
       'Content-Disposition',
       'inline; filename="' + nomeArq.replace(/[^A-Za-z0-9._-]/g, '') + '"',
     )
-  return e.string(200, bin)
+  // BYTES, nao string. `e.string` grava em UTF-8 e destroi binario.
+  return e.blob(200, 'application/pdf', bytes)
 })
 
 // ------------------------------------------------- versao para o usuario logado
@@ -275,13 +295,14 @@ routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
   const b64 = String(rec.getString('saida') || '')
   if (!b64) return e.json(404, { ok: false, error: 'PDF vazio' })
 
-  let bin = ''
+  let bytes = null
   try {
-    bin = atob(b64)
+    const s2 = atob(b64)
+    bytes = new Uint8Array(s2.length)
+    for (let k2 = 0; k2 < s2.length; k2++) bytes[k2] = s2.charCodeAt(k2) & 0xff
   } catch (_) {
     return e.json(500, { ok: false, error: 'base64 invalido' })
   }
-  e.response.header().set('Content-Type', 'application/pdf')
   e.response.header().set('Content-Disposition', 'inline; filename="' + rec.id + '.pdf"')
-  return e.string(200, bin)
+  return e.blob(200, 'application/pdf', bytes)
 })
