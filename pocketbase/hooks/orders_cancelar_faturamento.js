@@ -347,6 +347,102 @@ routerAdd(
       }),
     )
 
+    // ──────────────────────────────────────────────── ESTORNO NO CARTÃO
+    //
+    // PEDIDO DO DONO (28/12): "quero que construa estorno no crm ... mas se
+    // estornar tem que cancelar a nota tambem".
+    //
+    // ACONTECE POR ÚLTIMO, DEPOIS de devolver o estoque, cancelar os títulos e
+    // pedir o cancelamento fiscal. A ordem não é estética:
+    //   - dinheiro devolvido é IRREVERSÍVEL;
+    //   - cancelamento de nota pode falhar e ser retentado;
+    //   - se o estorno fosse primeiro e o resto falhasse, o cliente teria o
+    //     dinheiro de volta e a nota viva (venda fiscal que não existe).
+    // Assim, se o estorno falhar, o pior caso é nota cancelada e dinheiro ainda
+    // com a loja — que se resolve estornando pelo painel. O contrário não.
+    //
+    // NÃO derruba o cancelamento se falhar: a resposta carrega o motivo e a
+    // tela mostra. Esconder falha de estorno seria pior que não estornar.
+    let estorno = null
+    try {
+      const pagos = $app.findRecordsByFilter(
+        'mp_orders',
+        'order = {:o} && status = "processed"',
+        '-created',
+        1,
+        0,
+        { o: orderId },
+      )
+
+      if (pagos && pagos.length > 0) {
+        const cobranca = pagos[0]
+        const valorPago = Number(cobranca.get('amount') || 0)
+
+        let base = ''
+        try {
+          base = String($app.settings().meta.appURL || '').replace(/\/$/, '')
+        } catch (_) {
+          base = ''
+        }
+        if (!base) {
+          try {
+            base = String(e.request.host || '')
+            if (base && base.indexOf('http') !== 0) base = 'https://' + base
+            base = base.replace(/\/$/, '')
+          } catch (_) {
+            base = ''
+          }
+        }
+
+        // Token de sessão do operador: a rota de estorno exige usuário logado.
+        const tokenSessao = String(e.request.header.get('Authorization') || '')
+
+        const rEst = $http.send({
+          url: base + '/backend/v1/mp/estornar',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: tokenSessao },
+          body: JSON.stringify({
+            order_id: orderId,
+            motivo: motivo || 'Cancelamento do faturamento',
+          }),
+          timeout: 45,
+        })
+
+        let corpoEst = null
+        try {
+          corpoEst = rEst.json ? rEst.json : JSON.parse(String(rEst.body || '{}'))
+        } catch (_) {
+          corpoEst = null
+        }
+
+        const aceito =
+          rEst && rEst.statusCode >= 200 && rEst.statusCode < 300 && corpoEst && corpoEst.ok
+
+        estorno = {
+          tentado: true,
+          valor: valorPago,
+          ok: Boolean(aceito),
+          status: corpoEst ? corpoEst.status || '' : '',
+          processando: Boolean(corpoEst && corpoEst.processando),
+          refund_id: corpoEst ? corpoEst.refund_id || '' : '',
+          mensagem: corpoEst
+            ? String(corpoEst.message || corpoEst.error || '')
+            : 'sem resposta de estorno',
+        }
+
+        console.log('[CANCELAR-FAT-ESTORNO]', JSON.stringify(estorno))
+      } else {
+        estorno = { tentado: false, motivo: 'nenhuma cobrança paga na maquininha para esta OS' }
+      }
+    } catch (eEst) {
+      console.log('[CANCELAR-FAT-ESTORNO-ERR]', String(eEst).slice(0, 200))
+      estorno = {
+        tentado: true,
+        ok: false,
+        mensagem: 'falha ao pedir o estorno: ' + String(eEst).slice(0, 140),
+      }
+    }
+
     // ------------------------------------------------ resumo, sem inventar
     function rotulo(tipo, numero) {
       return (tipo === 'nfe' ? 'NF-e' : tipo === 'nfse' ? 'NFS-e' : tipo) + ' ' + String(numero)
@@ -389,9 +485,29 @@ routerAdd(
         : 'As pecas voltaram ao estoque e ficaram reservadas para esta OS.'
     if (pedidos.length > 0) msg += ' Cancelamento pedido: ' + partesPedido.join(' e ') + '.'
 
+    // ESTORNO entra na MESMA frase que o resto: ele precisa saber, numa linha
+    // só, se o dinheiro voltou. Antes o cancelamento parecia completo mesmo com
+    // o cartão ainda cobrado.
+    if (estorno && estorno.tentado) {
+      if (estorno.ok) {
+        msg +=
+          ' ESTORNO NO CARTÃO: ' +
+          (estorno.valor ? 'R$ ' + Number(estorno.valor).toFixed(2).replace('.', ',') + ' ' : '') +
+          (estorno.processando ? 'enviado e EM PROCESSAMENTO.' : 'aprovado.')
+      } else {
+        msg +=
+          ' ATENÇÃO: o estorno no cartão NÃO foi feito — ' +
+          (estorno.mensagem || 'motivo não informado') +
+          ' O dinheiro continua com a loja; estorne pelo painel do Mercado Pago.'
+      }
+    } else if (estorno && estorno.tentado === false) {
+      msg += ' Não havia cobrança paga na maquininha para estornar.'
+    }
+
     return e.json(200, {
       success: true,
       order: order,
+      estorno: estorno,
       notas: pedidos,
       notas_ja_em_cancelamento: jaEstavam,
       notas_sem_efeito: semEfeito,
