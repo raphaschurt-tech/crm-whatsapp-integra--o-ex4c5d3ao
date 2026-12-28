@@ -300,6 +300,92 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'conserta_os_fiscal') {
+    // Preenche fiscal_number/fiscal_series/fiscal_key da OS a partir da fila
+    // fiscal. Existe porque a rota /fiscal/resultado nao gravava esses dois
+    // campos (corrigido na 0.0.1089), entao as notas autorizadas ANTES da
+    // correcao ficaram com a OS em branco — medido no PED-0013 em 28/12.
+    // Simula por padrao; grava so com simular=0.
+    const cod = String(q.get('codigo') || 'PED-0013')
+    const simular = String(q.get('simular') || '1') !== '0'
+    let achados = []
+    try {
+      achados = $app.findRecordsByFilter('orders', 'code = {:c}', '', 1, 0, { c: cod })
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    if (!achados || achados.length === 0)
+      return e.json(404, { ok: false, error: 'OS nao encontrada' })
+    const ord = achados[0]
+
+    let fila = []
+    try {
+      fila = $app.findRecordsByFilter(
+        'fiscal_queue',
+        'order = {:o} && status = "autorizada"',
+        '-created',
+        10,
+        0,
+        { o: ord.id },
+      )
+    } catch (_) {}
+    if (!fila || fila.length === 0)
+      return e.json(404, { ok: false, error: 'sem nota autorizada nesta OS' })
+
+    // Qual nota manda no campo da OS: prefere a NF-e (produto), que e a que o
+    // cliente usa para circular com a peca. Se so houver NFS-e, usa ela.
+    let escolhida = fila[0]
+    for (let i = 0; i < fila.length; i++) {
+      if (fila[i].getString('document_type') === 'nfe') {
+        escolhida = fila[i]
+        break
+      }
+    }
+
+    const num = Number(escolhida.get('number') || 0)
+    const ser = String(escolhida.getString('series') || '')
+    const chave = String(escolhida.getString('access_key') || '')
+    const tipo = String(escolhida.getString('document_type') || '')
+
+    const antes = {
+      fiscal_number: ord.getString('fiscal_number'),
+      fiscal_series: ord.getString('fiscal_series'),
+      fiscal_key: String(ord.getString('fiscal_key') || '').slice(0, 12),
+      fiscal_status: ord.getString('fiscal_status'),
+    }
+
+    if (!simular) {
+      try {
+        ord.set('fiscal_number', String(num))
+        ord.set('fiscal_series', ser)
+        ord.set('fiscal_status', 'autorizado')
+        if (chave) ord.set('fiscal_key', chave.slice(0, 60))
+        $app.save(ord)
+      } catch (err) {
+        return e.json(500, { ok: false, error: String(err) })
+      }
+    }
+
+    return e.json(200, {
+      ok: true,
+      os: cod,
+      simulado: simular,
+      escolhida: { tipo: tipo, numero: num, serie: ser, chave_fim: chave.slice(-8) },
+      antes: antes,
+      depois: simular
+        ? '(simulado)'
+        : { fiscal_number: String(num), fiscal_series: ser, fiscal_status: 'autorizado' },
+      todas: fila.map(function (r) {
+        return {
+          tipo: r.getString('document_type'),
+          numero: Number(r.get('number') || 0),
+          serie: r.getString('series'),
+          status: r.getString('status'),
+        }
+      }),
+    })
+  }
+
   if (op === 'smtp') {
     // Mede o envio de e-mail DE VERDADE: dispara uma mensagem de teste para o
     // endereco pedido e devolve o resultado do backend. Sem isso eu so poderia
