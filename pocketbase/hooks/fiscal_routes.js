@@ -360,6 +360,21 @@ routerAdd('POST', '/backend/v1/fiscal/resultado', (e) => {
     if (oid) {
       const o = $app.findRecordById('orders', oid)
       o.set('fiscal_status', status === 'autorizada' ? 'autorizado' : 'rejeitado')
+      // O NUMERO E A SERIE DA NOTA VINHAM VAZIOS NA OS (medido 28/12 02:34:
+      // fiscal_status=autorizado, fiscal_number='' e fiscal_series='').
+      // A OS tem esses dois campos, e o /fiscal/enfileirar grava neles — mas
+      // esta rota de resultado nao os repetia, entao o valor se perdia. Quem
+      // precisa do numero (tela de envio, DANFE, boleto) lia vazio.
+      // Fonte da verdade: o registro da PROPRIA fila, nunca o corpo da req.
+      const numFila = Number(rec.get('number') || 0)
+      const serFila = String(rec.getString('series') || '')
+      if (numFila > 0) o.set('fiscal_number', String(numFila))
+      if (serFila) o.set('fiscal_series', serFila)
+      // Qual documento autorizou: a OS pode ter as DUAS notas (nfse_nfe),
+      // entao o campo tem que dizer qual e esta, senao a tela de envio nao
+      // sabe o que mandar.
+      const tipoFila = String(rec.getString('document_type') || '')
+      if (tipoFila) o.set('fiscal_document', tipoFila)
       if (req.access_key) o.set('fiscal_key', String(req.access_key).slice(0, 60))
       if (req.error_message) o.set('fiscal_note', String(req.error_message).slice(0, 490))
       $app.save(o)
