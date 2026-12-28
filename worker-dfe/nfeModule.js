@@ -210,7 +210,14 @@ function montarNfe(payload, ambiente) {
             verProc: 'rpa-crm-1.0',
           },
           emit: {
-            CNPJ: cnpjEmit,
+            // ATENCAO: nfewizard-io 3.1.0 espera `CNPJCPF` no emitente, NAO `CNPJ`.
+            // A lib faz: [validaDocumento(NFe.infNFe.emit.CNPJCPF)]: CNPJCPF.
+            // Mandando `CNPJ`, o CNPJCPF vem undefined e ela lanca
+            // "Documento do emitente ausente ou invalido" — a rejeicao que
+            // travou o PED-0013 em 28/12 01:43.
+            // No DESTINATARIO e diferente: normalizaDestinatario aceita
+            // CNPJCPF, CNPJ ou CPF. Por isso so o destinatario funcionava.
+            CNPJCPF: cnpjEmit,
             xNome: String(emit.nome || '').slice(0, 60),
             xFant: String(emit.fantasia || '').slice(0, 60),
             enderEmit: {

@@ -108,6 +108,11 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
       ok: true,
       id: melhor.id,
       nome: melhor.getString('parametro'),
+      // `arquivo` diz ao agente QUAL arquivo instalar. Antes ele so sabia trocar
+      // o fiscalModule.js, o que deixou o danfe.js de fora (27/12) e manteve o
+      // nfeModule.js na versao com o bug do emitente (28/12).
+      // O nome gravado em `parametro` ja e o arquivo real.
+      arquivo: melhor.getString('parametro'),
       versao: versaoArquivo || String(meta.versao || ''),
       sha256: String(meta.sha256 || ''),
       bytes: conteudoMelhor.length,
