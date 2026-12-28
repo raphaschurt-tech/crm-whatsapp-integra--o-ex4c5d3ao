@@ -5,25 +5,29 @@
 // informacao, o que enviou e codigo".
 //
 // POR QUE EXISTE A ROTA PUBLICA `nota_pdf`:
-// medi, no JSVM do Skip, as três formas de anexar arquivo no e-mail do
+// medi, no JSVM do Skip, as tres formas de anexar arquivo no e-mail do
 // PocketBase (array de {filename,path}, mapa nome->leitor, mapa nome->string) e
-// AS TRÊS recusam com "Go struct conversion error: could not convert ... to
-// io.Reader". Ou seja: ANEXAR PDF NO E-MAIL NÃO É POSSÍVEL por hook neste
+// AS TRES recusam com "Go struct conversion error: could not convert ... to
+// io.Reader". Ou seja: ANEXAR PDF NO E-MAIL NAO E POSSIVEL por hook neste
 // ambiente. `$os.writeFile` grava o arquivo (117 bytes confirmados), mas o
-// mailler não aceita receber o leitor.
+// mailer nao aceita receber o leitor.
 //
-// A saída honesta é o que o cliente realmente usa: um LINK que abre o PDF no
-// celular. Então o PDF é guardado no CRM e o envio leva um link assinado, que
-// expira, e NÃO precisa de login — porque quem abre é o cliente, não o dono.
+// A saida honesta e o que o cliente realmente usa: um LINK que abre o PDF no
+// celular. Entao o PDF e guardado no CRM e o envio leva um link assinado, sem
+// precisar de login — porque quem abre e o cliente, nao o dono.
 //
-// SEGURANÇA DO LINK: token = sha256(order_code + '|' + chave + '|' + segredo).
-// Sem o segredo ninguém monta o token; sem o token a rota não entrega nada.
-// O segredo é o dfe_worker_token, que já existe e não circula no chat.
-// Não é login: é link de documento, igual ao que banco e loja mandam por
-// WhatsApp. Quem tem o link abre — por isso o token tem 32 caracteres de hash.
+// SEGURANCA DO LINK: token = sha256(os + '|' + parametro + segredo), 32 chars.
+// Sem o segredo ninguem monta o token; sem o token a rota nao entrega nada.
+// O segredo e o dfe_worker_token, que ja existe e nao circula no chat. Nao e
+// login: e link de documento, igual ao que banco e loja mandam por WhatsApp.
 //
 // ONDE GUARDA: `server_commands` com `solicitante = 'sistemas-nota'`, campo
 // `saida` (limite 100.000 caracteres). DANFE de ~31 KB vira ~41 KB em base64.
+//
+// ARMADILHA QUE ME PEGOU AQUI (28/12): `findRecordsByFilter` em
+// `server_commands` com sort `-created` devolve VAZIO SEM ERRO (o campo nao e
+// ordenavel nesse backend; ja tinha me custado tempo em 27/12). O POST gravava
+// e a leitura dizia "0 registros". Por isso NENHUMA consulta aqui usa sort.
 //
 // JSVM: tudo inline, sem helper de topo.
 
@@ -120,8 +124,8 @@ routerAdd('POST', '/backend/v1/nota_arquivo', (e) => {
 })
 
 // --------------------------------------------------------------- link publico
-// SEM requireAuth DE PROPOSITO: quem abre é o cliente, que não tem login.
-// A proteção é o token de assinatura, não a sessão.
+// SEM requireAuth DE PROPOSITO: quem abre e o cliente, que nao tem login.
+// A protecao e o token de assinatura, nao a sessao.
 routerAdd('GET', '/backend/v1/nota_pdf', (e) => {
   const q = e.request.url.query()
   const os = String(q.get('os') || '').trim()
@@ -139,13 +143,12 @@ routerAdd('GET', '/backend/v1/nota_pdf', (e) => {
   const segredo = String(st.getString('dfe_worker_token') || '').trim()
   if (!segredo) return e.json(500, { ok: false, error: 'sem segredo configurado' })
 
-  // Acha o PDF da OS
   let rec = null
   try {
     const achados = $app.findRecordsByFilter(
       'server_commands',
       "solicitante = 'sistemas-nota' && parametro ~ {:o}",
-      '-created',
+      '',
       1,
       0,
       { o: os },
@@ -157,7 +160,6 @@ routerAdd('GET', '/backend/v1/nota_pdf', (e) => {
   if (!rec) return e.json(404, { ok: false, error: 'nota nao encontrada' })
 
   const parametro = String(rec.getString('parametro') || '')
-  // Confere a assinatura: mesmo algoritmo que o envio usa para montar o link.
   const esperado = $security.sha256(os + '|' + parametro + '|' + segredo).slice(0, 32)
   if (tk !== esperado) return e.json(403, { ok: false, error: 'link invalido' })
 
@@ -220,7 +222,7 @@ routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
     }
     let recs = []
     try {
-      recs = $app.findRecordsByFilter('server_commands', filtro, '-created', 20, 0, params)
+      recs = $app.findRecordsByFilter('server_commands', filtro, '', 20, 0, params)
     } catch (_) {
       recs = []
     }
@@ -258,7 +260,7 @@ routerAdd('GET', '/backend/v1/nota_arquivo', (e) => {
       const achados = $app.findRecordsByFilter(
         'server_commands',
         "solicitante = 'sistemas-nota' && parametro ~ {:p}",
-        '-created',
+        '',
         1,
         0,
         { p: osCode },
