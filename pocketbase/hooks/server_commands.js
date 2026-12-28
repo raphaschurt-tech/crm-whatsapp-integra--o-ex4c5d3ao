@@ -214,6 +214,18 @@ routerAdd('POST', '/backend/v1/cmdp_enfileirar', (e) => {
     'reiniciar_pm2',
     'listar_pm2',
     'atualizar_agente',
+    // ACOES DO AGENTE 1.4 (28/12). Sem elas aqui, a fila recusava antes mesmo
+    // de chegar na VPS e eu nao conseguia rodar `pm2 save` — foi o que
+    // aconteceu no primeiro pedido, que voltou
+    // "acao fora da lista permitida".
+    //
+    // `salvar_pm2` resolve um buraco real: sem `pm2 save` a VPS nao sobe
+    // `rpa-fiscal` nem `agente-crm` sozinha depois de reiniciar.
+    // `iniciar_pm2` e idempotente (confere com `pm2 describe` e faz start ou
+    // restart), porque em 28/12 eu mandei restart num processo que nunca
+    // tinha sido criado.
+    'salvar_pm2',
+    'iniciar_pm2',
   ]
   const acao = String(corpo.acao || '').trim()
   if (acoes.indexOf(acao) === -1) {
