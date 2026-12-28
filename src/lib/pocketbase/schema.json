@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T20:44:06.266Z",
+  "generatedAt": "2026-12-28T21:24:13.315Z",
   "collections": [
     {
       "name": "users",
@@ -7643,7 +7643,8 @@
             "atualizar_agente",
             "salvar_pm2",
             "iniciar_pm2",
-            "log_pm2"
+            "log_pm2",
+            "ler_diag"
           ]
         },
         {

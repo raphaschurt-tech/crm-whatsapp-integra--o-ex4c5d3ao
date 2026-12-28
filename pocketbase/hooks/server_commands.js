@@ -231,6 +231,14 @@ routerAdd('POST', '/backend/v1/cmdp_enfileirar', (e) => {
     // nao conseguia ler o que ele viu na SEFAZ, e o `ver_log` so enxerga
     // /var/log. Nome do processo continua validado por lista fechada no agente.
     'log_pm2',
+    // LER O DIAG 656 (28/12): o xMotivo do 656 tem DUAS variantes com causas
+    // opostas (NT 2014.002, 3.11.4.1) — "deve ser aguardado 1 hora" (consultou
+    // cedo demais) e "deve ser utilizado o ultNSU" (consulta FORA DE SEQUENCIA,
+    // outro sistema avancou o ponteiro). O worker grava o corpo cru da rejeicao
+    // em diag-656-<ts>.xml, e ali vem o ultNSU que a SEFAZ espera — a
+    // biblioteca nfewizard descarta esse campo, por isso o worker loga
+    // "[DFE-656-ADOTA-NSU] Sem adocao. nsuSefaz=''" e fica travado.
+    'ler_diag',
   ]
   const acao = String(corpo.acao || '').trim()
   if (acoes.indexOf(acao) === -1) {
