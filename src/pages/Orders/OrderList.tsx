@@ -268,6 +268,12 @@ export default function OrderList() {
   // ninguém liberou. Com máquina livre, cartão e Pix funcionam direto — era o
   // defeito principal: `disabled={!podeForcar}` travava tudo até digitar senha,
   // mesmo com a máquina pronta na mesa.
+  //
+  // v0.0.1078 (27/12, relato do dono "clico em enviar e não acontece nada"):
+  // BOTÃO NUNCA MAIS FICA `disabled`. Travar o botão sem explicar é justamente
+  // o "erro em silêncio": o clique não executa, `confirmarFaturar` não roda e
+  // nenhuma mensagem aparece. Agora o botão fica sempre clicável e a função
+  // RECUSA DIZENDO o motivo, que aparece na faixa vermelha do rodapé.
   const bloqueadoPorMaquina = !temMaquininhaLivre && !podeForcar
 
   // ⭐ REGRA DO DONO (16/12): o botao OK, faturar NAO nasce liberado.
@@ -592,7 +598,13 @@ export default function OrderList() {
   }
 
   const confirmarFaturar = async () => {
-    if (!faturarOrder) return
+    // Cada recusa daqui para baixo escreve em `faturarErro`, que a tela mostra
+    // na faixa vermelha do rodapé. Nenhum caminho sai calado.
+    setFaturarErro(null)
+    if (!faturarOrder) {
+      setFaturarErro('Nenhuma OS selecionada para faturar. Feche e abra o Faturar de novo.')
+      return
+    }
     if (faturarItens.length === 0) {
       setFaturarErro('Esta OS não tem itens para faturar.')
       return
@@ -613,15 +625,29 @@ export default function OrderList() {
       return
     }
 
-    // REGRA DELE (15/12): aqui so BOLETO, ou excecao com senha de ADMIN.
-    if (!temBoleto && !podeForcar) {
+    // ── REGRA DE FATURAMENTO (revista 27/12, pedido do dono)
+    //
+    // Antes: esta função recusava QUALQUER forma que não fosse boleto sem a
+    // senha de administrador — inclusive DINHEIRO, que não passa por máquina
+    // nenhuma. Era isso que fazia o teste não andar: escolher Dinheiro e
+    // clicar em faturar caía nesta recusa.
+    //
+    // Agora, o que cada forma precisa:
+    //   - DINHEIRO: nada. É venda na hora, sem máquina nem gateway.
+    //   - BOLETO: cliente liberado para boleto (checado acima).
+    //   - PIX / CARTÃO: a maquininha. Com máquina livre, segue direto (a
+    //     cobrança vai para a máquina depois de faturar). Sem máquina livre,
+    //     exige a senha de administrador — o caso que o dono descreveu.
+    const ehDinheiro = pagamentoVenda.method === 'dinheiro'
+    if (!temBoleto && !ehDinheiro && bloqueadoPorMaquina) {
       setFaturarErro(
-        'Esta tela fatura boleto. Cartao, Pix e dinheiro: use "Cobrar na maquininha" - o pagamento fatura a OS sozinho. Se a maquina falhou, confirme a senha de administrador.',
+        'Cartão e Pix precisam de uma maquininha livre. Não há nenhuma disponível agora: ' +
+          'se a máquina deu problema e o cliente pagou por fora, confirme a senha de administrador acima.',
       )
       return
     }
-    if (!temBoleto && podeForcar && !motivoForcar.trim()) {
-      setFaturarErro('Escreva o motivo do faturamento por excecao.')
+    if (!temBoleto && !ehDinheiro && bloqueadoPorMaquina && !motivoForcar.trim()) {
+      setFaturarErro('Escreva o motivo do faturamento por exceção.')
       return
     }
 
@@ -2313,7 +2339,10 @@ export default function OrderList() {
             <Button
               type="button"
               onClick={confirmarFaturar}
-              disabled={faturando || !podeFaturarAgora}
+              // Só desabilita enquanto está enviando. Travar por regra era o
+              // "erro em silêncio" reclamado em 27/12: clique não fazia nada
+              // e nenhuma mensagem aparecia.
+              disabled={faturando}
               className="bg-emerald-600 hover:bg-emerald-700"
             >
               {faturando ? 'Faturando...' : 'OK, faturar'}

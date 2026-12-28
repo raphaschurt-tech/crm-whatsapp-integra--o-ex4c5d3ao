@@ -84,11 +84,27 @@ export function MaquininhaDialog({
   const [confirmado, setConfirmado] = useState(false)
 
   const mostrarErro = (msg: string) => {
-    setErro(msg)
+    const texto = String(msg || '').trim() || 'A cobrança não foi enviada.'
+    setErro(texto)
+    // Avisa em DOIS lugares (fix 27/12):
+    //  1) a faixa vermelha do próprio diálogo;
+    //  2) um toast, que fica visível mesmo se a faixa for cortada pela rolagem
+    //     ou o diálogo for fechado em seguida.
+    // Antes, uma cobrança que falhava podia terminar sem NENHUMA mensagem na
+    // tela — o dono viu isso como "erro em silêncio".
+    try {
+      toast({
+        title: 'Não deu para cobrar na maquininha',
+        description: texto,
+        variant: 'destructive',
+      })
+    } catch (_) {
+      /* toast é reforço: nunca pode derrubar o fluxo */
+    }
     // Manda para a tela da OS também: o diálogo pode ser fechado e o motivo
     // não pode desaparecer com ele.
     try {
-      onErro?.(msg)
+      onErro?.(texto)
     } catch (_) {
       /* aviso é informativo: nunca pode derrubar a cobrança */
     }
@@ -96,7 +112,17 @@ export function MaquininhaDialog({
 
   const carregar = async (preferido?: string) => {
     setCarregando(true)
-    setErro('')
+    // NÃO limpa o erro aqui.
+    //
+    // BUG CORRIGIDO 27/12 (relato do dono: "clico em enviar e não acontece
+    // nada, dá erro em silêncio"): `cobrar()` fazia
+    //     mostrarErro(msg); await carregar()
+    // e `carregar()` começava com `setErro('')` — ou seja, APAGAVA a mensagem
+    // que tinha acabado de ser gravada, no mesmo instante. A cobrança falhava e
+    // a tela ficava limpa, sem explicar nada. Quem limpa o erro agora é o
+    // propósito de uma nova tentativa (início de `cobrar`), não a recarga da
+    // lista de máquinas.
+    setCarregando(true)
     try {
       const st = await mpStatus()
       setConfigurado(st.configurado)
@@ -306,7 +332,19 @@ export function MaquininhaDialog({
         description: formatCurrency(amount) + ' — olhe a tela da maquininha.',
       })
     } catch (e: any) {
-      mostrarErro(e?.message || 'Falha ao enviar a cobrança.')
+      // Mensagem útil em vez de silêncio: diz o status HTTP quando existe, e o
+      // que fazer quando é falta de permissão (401/403), que é o caso mais
+      // comum de "cliquei e nada aconteceu".
+      const status = Number(e?.status || e?.statusCode || 0)
+      let msg = String(e?.message || '').trim()
+      if (!msg || msg === 'Failed to fetch' || msg === 'Load failed') {
+        msg =
+          status === 401 || status === 403
+            ? 'Sua sessão expirou ou você não tem permissão para cobrar. Saia e entre de novo no CRM e tente outra vez.'
+            : 'Não consegui falar com o servidor do CRM. Verifique a internet e tente de novo.'
+      }
+      if (status) msg = msg + ' (HTTP ' + status + ')'
+      mostrarErro(msg)
     } finally {
       setEnviando(false)
     }
