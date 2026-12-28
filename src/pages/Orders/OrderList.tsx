@@ -233,6 +233,43 @@ export default function OrderList() {
     pagamentoVenda.method === 'credito' ||
     pagamentoVenda.method === 'credito_parcelado'
 
+  // ── REGRA DA SENHA DE ADMINISTRADOR (ajustada 27/12, pedido do dono)
+  //
+  // O que ele disse: "senha é para somente quando a maquina que está vinculada
+  // der problema e tiver que passar com maquina não vinculada".
+  //
+  // Antes: o painel de senha aparecia SEMPRE que o botão não estava liberado,
+  // mesmo com Dinheiro ou Boleto escolhido — formas que não passam por máquina
+  // nenhuma. E TODOS os botões de forma (inclusive Dinheiro) ficavam
+  // desabilitados até alguém digitar a senha. Resultado: o acesso ao faturar
+  // ficava bloqueado sem motivo.
+  //
+  // Agora: a senha é pedida SÓ quando a forma depende da maquininha E não há
+  // máquina livre e ativa. Dinheiro e Boleto nunca pedem senha.
+  const temMaquininhaLivre = maquininhas.some(
+    (m) => m.active && !m.in_use && m.operating_mode === 'PDV',
+  )
+
+  // A senha é pedida apenas no caso que o dono descreveu: a máquina não está
+  // disponível (falhou, está ocupada ou não há nenhuma vinculada livre). É o
+  // "passar com máquina não vinculada".
+  //
+  // Não depende da forma escolhida de propósito: no primeiro clique nenhuma
+  // forma foi escolhida ainda, e condicionar a isso esconderia o painel justo
+  // no momento em que ele é necessário.
+  //
+  // Só entra em cena quando existe máquina VINCULADA e nenhuma livre (deu
+  // problema ou está ocupada). Com a lista ainda carregando, ou sem nenhuma
+  // máquina configurada, não se pede senha: não é o caso que ele descreveu.
+  const pedeSenhaAdmin =
+    mpConfigurado === true && maquininhas.length > 0 && !temMaquininhaLivre && !podeForcar
+
+  // Botão que depende da máquina só fica travado quando NÃO há máquina livre e
+  // ninguém liberou. Com máquina livre, cartão e Pix funcionam direto — era o
+  // defeito principal: `disabled={!podeForcar}` travava tudo até digitar senha,
+  // mesmo com a máquina pronta na mesa.
+  const bloqueadoPorMaquina = !temMaquininhaLivre && !podeForcar
+
   // ⭐ REGRA DO DONO (16/12): o botao OK, faturar NAO nasce liberado.
   // Ele so libera em tres casos:
   //   - BOLETO, quando o cliente esta liberado para boleto;
@@ -1791,7 +1828,7 @@ export default function OrderList() {
                 <strong>Boleto</strong> fatura por aqui. Cartao, Pix e dinheiro entram pelo
                 <strong> Cobrar na maquininha</strong> - o recebimento fatura a OS sozinho.
               </div>
-              {!podeForcar ? (
+              {pedeSenhaAdmin ? (
                 <div className="rounded border border-amber-300 bg-amber-50 p-2.5 space-y-1.5">
                   <p className="text-[11px] text-amber-900">
                     <strong>A maquina falhou e o cliente pagou por fora?</strong> Um administrador
@@ -1843,7 +1880,7 @@ export default function OrderList() {
                   variant={pagamentoVenda.method === 'pix' ? 'default' : 'outline'}
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('pix', 1)}
-                  disabled={!podeForcar}
+                  disabled={bloqueadoPorMaquina}
                 >
                   Pix
                 </Button>
@@ -1853,7 +1890,7 @@ export default function OrderList() {
                   variant={pagamentoVenda.method === 'dinheiro' ? 'default' : 'outline'}
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('dinheiro', 1)}
-                  disabled={!podeForcar}
+                  // Dinheiro é venda na hora, sem máquina nenhuma: nunca pede senha.
                 >
                   Dinheiro
                 </Button>
@@ -1863,7 +1900,7 @@ export default function OrderList() {
                   variant={pagamentoVenda.method === 'debito' ? 'default' : 'outline'}
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('debito', 1)}
-                  disabled={!podeForcar}
+                  disabled={bloqueadoPorMaquina}
                 >
                   Débito
                 </Button>
@@ -1873,7 +1910,7 @@ export default function OrderList() {
                   variant={pagamentoVenda.method === 'credito' ? 'default' : 'outline'}
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito', 1)}
-                  disabled={!podeForcar}
+                  disabled={bloqueadoPorMaquina}
                 >
                   Crédito 1x
                 </Button>
@@ -1888,7 +1925,7 @@ export default function OrderList() {
                   }
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito_parcelado', 2)}
-                  disabled={!podeForcar}
+                  disabled={bloqueadoPorMaquina}
                 >
                   2x
                 </Button>
@@ -1903,7 +1940,7 @@ export default function OrderList() {
                   }
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito_parcelado', 3)}
-                  disabled={!podeForcar}
+                  disabled={bloqueadoPorMaquina}
                 >
                   3x
                 </Button>
@@ -1918,7 +1955,7 @@ export default function OrderList() {
                   }
                   className="text-xs h-7"
                   onClick={() => aplicarEmTodos('credito_parcelado', 4)}
-                  disabled={!podeForcar}
+                  disabled={bloqueadoPorMaquina}
                 >
                   4x
                 </Button>
