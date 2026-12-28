@@ -119,6 +119,50 @@ routerAdd('GET', '/backend/v1/arq_worker', (e) => {
     })
   }
 
+  // ------------------------------------------------------------ arquivos
+  // Versao ATUAL de CADA arquivo publicado (o de maior `versao_seq` para cada
+  // nome). Existe porque `op=atual` devolve so o mais recente de todos, e com
+  // mais de um arquivo para sincronizar (fiscalModule.js + nfeModule.js +
+  // agente) o agente ficava preso num so. Medido 28/12 05:09: ele baixou o
+  // nfeModule como se fosse o fiscalModule e recusou por sha.
+  if (op === 'arquivos') {
+    let ms = []
+    try {
+      ms = $app.findRecordsByFilter('server_commands', "solicitante = 'sistemas-file'", '', 200, 0)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const porNome = {}
+    for (let i = 0; i < ms.length; i++) {
+      const r = ms[i]
+      const nome = String(r.getString('parametro') || '')
+      if (!nome) continue
+      const seq = parseInt(String(r.get('versao_seq') || '0'), 10) || 0
+      const atual = porNome[nome]
+      if (!atual || seq > atual.seq) {
+        const cont = String(r.getString('saida') || '')
+        const mv = cont.match(/VERSAO_WORKER\s*=\s*'([^']+)'/)
+        let meta = {}
+        try {
+          meta = JSON.parse(r.getString('meta') || '{}')
+        } catch (_) {
+          meta = {}
+        }
+        porNome[nome] = {
+          arquivo: nome,
+          id: r.id,
+          seq: seq,
+          versao: mv ? mv[1] : String(meta.versao || ''),
+          sha256: String(meta.sha256 || ''),
+          bytes: cont.length,
+        }
+      }
+    }
+    const lista = []
+    for (const k in porNome) lista.push(porNome[k])
+    return e.json(200, { ok: true, total: lista.length, arquivos: lista })
+  }
+
   // -------------------------------------------------------------- get
   if (op === 'get') {
     const id = String(q.get('id') || '').trim()
