@@ -657,6 +657,27 @@ routerAdd(
         if (fiscalFinal) {
           osTx.set('fiscal_document', fiscalFinal)
           osTx.set('fiscal_status', fiscalFinal === 'romaneio' ? 'nao_emitido' : 'pendente_dados')
+          // LIMPA A TRAVA ANTILACO (causa raiz de "faturou e nao emitiu", 28/12)
+          //
+          // O hook `faturar_enfileira_fiscal` sai SEM FAZER NADA quando
+          // `fiscal_hook_em` ja e igual a `fiscal_status + '|' + fiscal_document`.
+          // Esse campo nunca era apagado no faturamento — so era gravado pelo
+          // proprio hook. Resultado medido no PED-0013 em 28/12 21:03:
+          //   fiscal_hook_em = 'pendente_dados|nfse_nfe'
+          //   fiscal_status  = 'pendente_dados'
+          //   fiscal_document= 'nfse_nfe'
+          // -> assinatura identica, hook saiu na primeira linha, ZERO nota na
+          //    fila. A OS dizia "faturado", o pagamento entrou, e nada foi
+          //    emitido — sem erro nenhum na tela, porque tecnicamente nao houve
+          //    falha: o hook apenas nao agiu.
+          //
+          // O faturamento e justamente o momento em que se QUER enfileirar de
+          // novo (inclusive depois de cancelar e faturar outra vez). Limpar aqui
+          // e o certo: a trava existe contra laco de reentrada, nao contra um
+          // faturamento novo.
+          osTx.set('fiscal_hook_em', '')
+          // A lista de pendencias do faturamento anterior tambem nao vale mais.
+          osTx.set('fiscal_missing', '')
         }
         if (temBoleto) {
           osTx.set('boleto_term_days', prazoBoleto)

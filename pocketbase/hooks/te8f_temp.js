@@ -1117,6 +1117,117 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'religa_fiscal') {
+    // DESTRAVA UMA OS FATURADA SEM NOTA (28/12).
+    //
+    // Situacao real: a OS faturou, o pagamento entrou, e a fila fiscal ficou
+    // vazia porque a trava antilaco (`fiscal_hook_em`) estava com a assinatura
+    // do faturamento anterior. O hook `faturar_enfileira_fiscal` so roda em
+    // `onRecordAfterUpdateSuccess` de orders — e uma OS ja faturada nao e
+    // atualizada sozinha, entao limpar o campo pelo codigo do faturamento
+    // conserta os PROXIMOS faturamentos mas nao esta OS.
+    //
+    // Esta op limpa a trava e salva a OS, o que dispara o hook de novo.
+    // Nao inventa documento: se faltar dado (NCM, CSOSN, CEST), o hook grava a
+    // falta em `fiscal_missing` e nada entra na fila — que e o certo.
+    const cod = String(q.get('codigo') || '').trim()
+    if (!cod) return e.json(400, { ok: false, error: 'codigo obrigatorio' })
+    let achados = []
+    try {
+      achados = $app.findRecordsByFilter('orders', 'code = {:c}', '', 1, 0, { c: cod })
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    if (!achados || achados.length === 0)
+      return e.json(404, { ok: false, error: 'OS nao encontrada: ' + cod })
+    const ord = achados[0]
+
+    const antes = {
+      comercial: ord.getString('commercial_status'),
+      fiscal_status: ord.getString('fiscal_status'),
+      fiscal_document: ord.getString('fiscal_document'),
+      fiscal_hook_em: ord.getString('fiscal_hook_em'),
+    }
+
+    if (
+      antes.comercial !== 'faturado' &&
+      antes.comercial !== 'entregue' &&
+      antes.comercial !== 'parcial'
+    ) {
+      return e.json(400, {
+        ok: false,
+        error:
+          'A OS nao esta faturada (commercial_status=' + antes.comercial + '). Nada a religar.',
+        antes: antes,
+      })
+    }
+    if (antes.fiscal_status !== 'pendente_dados') {
+      return e.json(400, {
+        ok: false,
+        error:
+          'A OS nao esta em pendente_dados (esta em "' +
+          antes.fiscal_status +
+          '"). Se a nota ja existe na fila, use o painel fiscal; nao religo.',
+        antes: antes,
+        na_fila: (function () {
+          try {
+            return $app
+              .findRecordsByFilter('fiscal_queue', 'order = {:o}', '-created', 10, 0, { o: ord.id })
+              .map(function (r) {
+                return r.getString('document_type') + ':' + r.getString('status')
+              })
+          } catch (_) {
+            return []
+          }
+        })(),
+      })
+    }
+
+    try {
+      ord.set('fiscal_hook_em', '')
+      $app.save(ord)
+    } catch (err) {
+      return e.json(500, { ok: false, error: 'falhou ao salvar a OS: ' + String(err) })
+    }
+
+    // Le de volta o que ficou: na fila e a lista de faltas.
+    let naFila = []
+    try {
+      naFila = $app
+        .findRecordsByFilter('fiscal_queue', 'order = {:o}', '-created', 10, 0, { o: ord.id })
+        .map(function (r) {
+          return {
+            tipo: r.getString('document_type'),
+            numero: Number(r.get('number') || 0),
+            serie: r.getString('series'),
+            status: r.getString('status'),
+          }
+        })
+    } catch (_) {}
+
+    let depois = null
+    try {
+      const relido = $app.findRecordById('orders', ord.id)
+      depois = {
+        fiscal_status: relido.getString('fiscal_status'),
+        fiscal_missing: String(relido.getString('fiscal_missing') || '').slice(0, 500),
+        fiscal_hook_em: relido.getString('fiscal_hook_em'),
+      }
+    } catch (_) {}
+
+    return e.json(200, {
+      ok: true,
+      os: cod,
+      antes: antes,
+      depois: depois,
+      na_fila: naFila,
+      aviso:
+        naFila.length > 0
+          ? 'Enfileirado. O worker emite no proximo ciclo (a cada minuto).'
+          : 'Nada entrou na fila — veja depois.fiscal_missing para o dado que falta.',
+    })
+  }
+
   if (op === 'prontos') {
     // Produtos que REALMENTE podem ir numa NF-e hoje: NCM de 8 digitos,
     // CSOSN preenchido e preco maior que zero. Sem preco eu listo tambem,

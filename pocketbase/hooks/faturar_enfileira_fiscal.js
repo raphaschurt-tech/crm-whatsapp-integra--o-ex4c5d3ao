@@ -37,8 +37,41 @@ onRecordAfterUpdateSuccess((e) => {
 
     // TRAVA 1 (antilaco): se este hook ja passou por aqui com o mesmo
     // status+documento, nao age de novo.
+    //
+    // CORRIGIDO 28/12 (defeito real, medido no PED-0013 as 21:03): a trava
+    // sozinha deixava a OS FATURADA e SEM NOTA NENHUMA na fila, sem erro.
+    // O `fiscal_hook_em` ficou gravado de um faturamento anterior e
+    // `orders_faturar` nao o apagava, entao a assinatura batia e o hook saia
+    // na primeira linha.
+    //
+    // A trava agora e CONDICIONAL — deixa passar quando nao existe nenhum
+    // documento vivo na fila para esta OS. Ou seja: ela so bloqueia a
+    // reentrada quando o trabalho ja esta feito, nunca quando falta fazer.
     const assinatura = statusOs + '|' + doc
-    if (String(os.getString('fiscal_hook_em') || '') === assinatura) return e.next()
+    if (String(os.getString('fiscal_hook_em') || '') === assinatura) {
+      let temVivo = false
+      try {
+        const vivas = $app.findRecordsByFilter(
+          'fiscal_queue',
+          'order = {:o} && status != "rejeitada" && status != "cancelada"',
+          '-created',
+          1,
+          0,
+          { o: os.id },
+        )
+        temVivo = vivas && vivas.length > 0
+      } catch (_) {
+        // Se nao consegui conferir, mantenho o comportamento antigo (bloqueia):
+        // um laco infinito derruba o backend, e isso e pior que uma nota a menos.
+        temVivo = true
+      }
+      if (temVivo) return e.next()
+      console.log(
+        '[FATURAR-FISCAL] trava ignorada: OS ' +
+          String(os.getString('code') || '') +
+          ' tem assinatura antiga mas NENHUM documento vivo na fila — enfileirando.',
+      )
+    }
 
     const soDigitos = (s) => String(s == null ? '' : s).replace(/[^0-9]/g, '')
     const txt = (rec, campo) => {
