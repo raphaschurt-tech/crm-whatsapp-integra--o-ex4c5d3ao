@@ -1157,12 +1157,50 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'recancela') {
+    // TESTE NO DEV (29/12): poe uma nota da fila em cancelamento_solicitado para
+    // exercitar a rota de entrega antes de publicar.
+    const acao = String(q.get('acao') || 'ver')
+    const fid = String(q.get('id') || '').trim()
+    const os = $app.findFirstRecordByFilter('orders', 'code = {:c}', { c: 'PED-0013' })
+    const fila = $app.findRecordsByFilter('fiscal_queue', 'order = {:o}', '', 20, 0, { o: os.id })
+    const out = []
+    for (let i = 0; i < fila.length; i++) {
+      const f = fila[i]
+      out.push({
+        id: f.id,
+        tipo: f.getString('document_type'),
+        numero: Number(f.get('number') || 0),
+        status: f.getString('status'),
+        chave_len: String(f.getString('access_key') || '').length,
+        protocolo_len: String(f.getString('protocol') || '').length,
+        erro: String(f.getString('error_message') || '').slice(0, 130),
+      })
+    }
+    if (acao === 'ver') return e.json(200, { ok: true, notas: out })
+    if (!fid) return e.json(400, { ok: false, error: 'id obrigatorio' })
+    let rec = null
+    try {
+      rec = $app.findRecordById('fiscal_queue', fid)
+    } catch (err) {
+      return e.json(404, { ok: false, error: 'nao encontrado' })
+    }
+    const antes = rec.getString('status')
+    if (acao === 'marcar') {
+      rec.set('status', 'cancelamento_solicitado')
+      rec.set('error_message', 'Cancelamento do faturamento solicitado pelo emitente.')
+      $app.save(rec)
+    } else if (acao === 'limpar') {
+      rec.set('status', 'autorizada')
+      rec.set('error_message', '')
+      $app.save(rec)
+    } else {
+      return e.json(400, { ok: false, error: 'acao invalida' })
+    }
+    return e.json(200, { ok: true, id: fid, antes: antes, agora: rec.getString('status') })
+  }
+
   if (op === 'religa_fiscal') {
-    // DESTRAVA UMA OS FATURADA SEM NOTA (28/12).
-    //
-    // Situacao real: a OS faturou, o pagamento entrou, e a fila fiscal ficou
-    // vazia porque a trava antilaco (`fiscal_hook_em`) estava com a assinatura
-    // do faturamento anterior. O hook `faturar_enfileira_fiscal` so roda em
     // `onRecordAfterUpdateSuccess` de orders — e uma OS ja faturada nao e
     // atualizada sozinha, entao limpar o campo pelo codigo do faturamento
     // conserta os PROXIMOS faturamentos mas nao esta OS.
