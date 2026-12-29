@@ -424,6 +424,13 @@ export default function QuoteForm() {
     setItems((prev) => prev.filter((_, i) => i !== index))
   }
 
+  // Frete: aceita "25,50" como ele digita. Guarda em numero para o banco.
+  const valorFreteNum = (() => {
+    const bruto = String(freteValor || '').replace(/\./g, '').replace(',', '.')
+    const n = parseFloat(bruto)
+    return isNaN(n) || n < 0 ? 0 : Number(n.toFixed(2))
+  })()
+
   const subtotal = items.reduce((sum, item) => sum + item.total, 0)
   const total = Math.max(0, subtotal - discount)
 
@@ -1088,8 +1095,7 @@ export default function QuoteForm() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t pt-4">
-          <div className="space-y-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t pt-4">          <div className="space-y-2">
             <Label>Observações do Orçamento</Label>
             <Textarea
               placeholder="Condições de pagamento, prazos de entrega..."
