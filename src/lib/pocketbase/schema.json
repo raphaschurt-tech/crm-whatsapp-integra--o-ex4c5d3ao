@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T15:04:40.172Z",
+  "generatedAt": "2026-12-29T15:06:43.504Z",
   "collections": [
     {
       "name": "users",
@@ -2751,7 +2751,8 @@
             "cancelamento_solicitado",
             "cancelamento_processando",
             "cancelamento_parcial",
-            "cancelado"
+            "cancelado",
+            "incerto"
           ]
         },
         {
