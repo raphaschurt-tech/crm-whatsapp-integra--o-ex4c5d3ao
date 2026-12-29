@@ -352,6 +352,7 @@ export interface Order extends RecordModel {
   financial_status: OrderFinancialStatus
   commercial_status: OrderCommercialStatus
   promised_delivery_date?: string
+  ready_notified_at?: string
   responsible?: string
   notes?: string
   vehicle?: string

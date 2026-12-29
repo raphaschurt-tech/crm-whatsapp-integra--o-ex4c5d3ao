@@ -426,7 +426,9 @@ export default function QuoteForm() {
 
   // Frete: aceita "25,50" como ele digita. Guarda em numero para o banco.
   const valorFreteNum = (() => {
-    const bruto = String(freteValor || '').replace(/\./g, '').replace(',', '.')
+    const bruto = String(freteValor || '')
+      .replace(/\./g, '')
+      .replace(',', '.')
     const n = parseFloat(bruto)
     return isNaN(n) || n < 0 ? 0 : Number(n.toFixed(2))
   })()
@@ -1095,7 +1097,9 @@ export default function QuoteForm() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t pt-4">          <div className="space-y-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t pt-4">
+          {' '}
+          <div className="space-y-2">
             <Label>Observações do Orçamento</Label>
             <Textarea
               placeholder="Condições de pagamento, prazos de entrega..."
@@ -1107,7 +1111,6 @@ export default function QuoteForm() {
               rows={4}
             />
           </div>
-
           <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
             <div className="flex justify-between text-sm text-slate-600">
               <span>Subtotal:</span>

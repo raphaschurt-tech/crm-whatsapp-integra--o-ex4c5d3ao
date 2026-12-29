@@ -28,6 +28,7 @@ import { printOrderPdf } from '@/services/orderPdfService'
 import pb from '@/lib/pocketbase/client'
 import { Order, OrderItem, OrderCommercialStatus, OrderFinancialStatus } from '@/types/crm'
 import { formatCurrency } from '@/lib/whatsapp'
+import { formatBrasiliaDateTime } from '@/services/atendimentoMetrics'
 import { useRealtime } from '@/hooks/use-realtime'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -1201,17 +1202,28 @@ export default function OrderList() {
                       </Button>
 
                       {/* AVISAR QUE ESTA PRONTO - sem abrir a OS */}
-                      {order.commercial_status !== 'cancelado' && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => abrirAviso(order)}
-                          className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
-                          title="Avisar o cliente no WhatsApp que o servico esta pronto"
-                        >
-                          <BellRing className="h-3.5 w-3.5 mr-1" /> Avisar
-                        </Button>
-                      )}
+                      {order.commercial_status !== 'cancelado' &&
+                        (order.ready_notified_at ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled
+                            className="text-xs h-8 text-slate-500 cursor-not-allowed"
+                            title={`Aviso enviado em ${formatBrasiliaDateTime(order.ready_notified_at)}`}
+                          >
+                            <BellRing className="h-3.5 w-3.5 mr-1" /> Avisado
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => abrirAviso(order)}
+                            className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
+                            title="Avisar o cliente no WhatsApp que o servico esta pronto"
+                          >
+                            <BellRing className="h-3.5 w-3.5 mr-1" /> Avisar
+                          </Button>
+                        ))}
 
                       {/* PIX — botão pequeno para mandar o código ao cliente */}
                       {order.commercial_status !== 'cancelado' && !estaFaturada(order) && (
