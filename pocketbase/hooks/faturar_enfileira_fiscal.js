@@ -15,14 +15,21 @@
 //          a assinatura `fiscal_hook_em` vinha de um faturamento anterior.
 //          Agora ela so bloqueia se ja existe documento VIVO na fila.
 //  28/12 — o destinatario ia sem codigo IBGE do municipio e o worker preenchia
-//          3550308 (Sao Paulo) para todo cliente. Nesta OS a cliente e de
-//          Caieiras: a nota sairia com municipio errado.
+//          3550308 (Sao Paulo) para todo cliente.
+//  29/12 — o frete da OS nunca chegava na nota: o payload ia com
+//          `transporte: { modalidade: 9 }` FIXO. O unico lugar que lia o frete
+//          era o fiscal_nfe_payload.js, que a fatura nao usa. Medido no
+//          PED-0013: frete gravado na OS, nota com modFrete 9 e vFrete 0,00.
+//  29/12 — a chave da NF-e nao existia antes de transmitir. O cNF era gerado no
+//          worker (`Date.now().slice(-8)`) e nao ficava gravado; quando deu
+//          timeout, sobrou uma nota sem chave e sem como consultar a SEFAZ.
+//          Agora o cNF nasce aqui e a chave vai para a fila ANTES do envio.
 //
 // REGRAS:
 //  - romaneio nao e documento fiscal: ignorado.
 //  - faltando dado (NCM, CEST com ST, CPF/CNPJ do cliente, codigo de tributacao
-//    do servico, codigo IBGE do municipio): NAO enfileira; grava a lista em
-//    `fiscal_missing` e mantem `pendente_dados`.
+//    do servico, codigo IBGE do municipio, frete CIF sem valor): NAO enfileira;
+//    grava a lista em `fiscal_missing` e mantem `pendente_dados`.
 //  - idempotente: se ja existe item vivo na fila para a mesma OS e documento,
 //    nao cria outro.
 //  - serie de teste: serie 2 quando settings.fiscal_serie_teste for true.
@@ -32,9 +39,7 @@
 onRecordAfterUpdateSuccess((e) => {
   try {
     // Codigo IBGE dos municipios que a RPA atende hoje. Chave "NOME|UF", sem
-    // acento. Fonte: IBGE. Se o municipio nao estiver aqui, o payload NAO
-    // leva codigo e a OS mostra a falta em `fiscal_missing` — melhor pedir o
-    // dado do que emitir com o municipio do emitente (errado).
+    // acento. Fonte: IBGE.
     const MUNICIPIOS_IBGE = {
       'SAO PAULO|SP': '3550308',
       'CAIEIRAS|SP': '3509007',
@@ -85,8 +90,6 @@ onRecordAfterUpdateSuccess((e) => {
         )
         temVivo = vivas && vivas.length > 0
       } catch (_) {
-        // Sem conseguir conferir, mantenho o comportamento antigo (bloqueia):
-        // laco infinito derruba o backend, isso e pior que uma nota a menos.
         temVivo = true
       }
       if (temVivo) return e.next()
@@ -123,6 +126,18 @@ onRecordAfterUpdateSuccess((e) => {
           .toUpperCase()
           .trim()
       )
+    }
+    // DV da chave de acesso da NF-e — modulo 11, pesos 2..9 da direita para a
+    // esquerda (Manual de Orientacao do Contribuinte, Anexo I).
+    const dvChave = (base43) => {
+      let peso = 2
+      let soma = 0
+      for (let i = base43.length - 1; i >= 0; i--) {
+        soma += Number(base43[i]) * peso
+        peso = peso === 9 ? 2 : peso + 1
+      }
+      const d = 11 - (soma % 11)
+      return d === 10 || d === 11 ? '0' : String(d)
     }
 
     const osId = os.id
@@ -269,7 +284,6 @@ onRecordAfterUpdateSuccess((e) => {
         }
 
         // ---- endereco do destinatario + codigo IBGE do municipio
-        // (o codigo do destinatario nao pode ser o do emitente)
         const cidadeCli = cli ? txt(cli, 'address_city') : ''
         const ufCli = cli ? txt(cli, 'address_state') : ''
         let codMunCli = cli ? soDigitos(txt(cli, 'address_codigo_municipio')) : ''
@@ -284,6 +298,26 @@ onRecordAfterUpdateSuccess((e) => {
               (ufCli || 'UF nao informada') +
               ')',
           )
+        }
+
+        // ---- FRETE (29/12): conferido ANTES do guarda abaixo.
+        //
+        // Regra do leiaute:
+        //   CIF -> modFrete 0, vFrete = valor (integra total e base do ICMS)
+        //   FOB -> modFrete 1, vFrete 0,00 (o cliente paga a transportadora)
+        //   sem -> modFrete 9
+        // CIF sem valor NAO vira 0,00 calado: entra em falta e ele informa.
+        const freteModoOs = txt(os, 'frete_modo') || 'sem_frete'
+        const freteValorOs = num(os.get('frete_valor'))
+        let transporte = { modalidade: 9 }
+        if (freteModoOs === 'cif') {
+          if (freteValorOs > 0) {
+            transporte = { modalidade: 0, valor: Number(freteValorOs.toFixed(2)) }
+          } else {
+            faltasTipo.push('frete CIF sem valor: informe o valor cobrado do cliente')
+          }
+        } else if (freteModoOs === 'fob') {
+          transporte = { modalidade: 1, valor: 0 }
         }
 
         if (!faltasTipo.length) {
@@ -332,7 +366,7 @@ onRecordAfterUpdateSuccess((e) => {
             },
             itens: itensNfe,
             pagamento: { forma: txt(os, 'payment_method') || 'pix', valor: total },
-            transporte: { modalidade: 9 },
+            transporte: transporte,
           }
         }
       } else {
@@ -389,6 +423,39 @@ onRecordAfterUpdateSuccess((e) => {
         }
       }
 
+      // ---- cNF e chave previa (29/12) — SO NF-e
+      //
+      // A chave da NF-e tem 44 posicoes e o cNF (8 digitos) e parte dela:
+      //   cUF AAMM CNPJ mod serie nNF tpEmis cNF DV
+      // Gerado aqui e gravado na fila ANTES do envio. Sem isso, um timeout deixa
+      // a nota sem chave e sem como consultar a SEFAZ (foi a NF-e 4084).
+      let cnf = ''
+      let chavePrevia = ''
+      if (tipo === 'nfe' && payload) {
+        try {
+          cnf = String(Math.floor(Math.random() * 100000000)).padStart(8, '0')
+          const dBr = new Date(Date.now() - 3 * 3600 * 1000)
+          const aamm =
+            String(dBr.getUTCFullYear()).slice(-2) + String(dBr.getUTCMonth() + 1).padStart(2, '0')
+          const baseChave =
+            '35' +
+            aamm +
+            soDigitos(txt(st, 'company_cnpj')).padStart(14, '0') +
+            '55' +
+            String(serie).padStart(3, '0') +
+            String(numero).padStart(9, '0') +
+            '1' +
+            cnf
+          if (baseChave.length === 43) chavePrevia = baseChave + dvChave(baseChave)
+          payload.cnf = cnf
+          payload.chave_previa = chavePrevia
+        } catch (eCnf) {
+          console.log('[FATURAR-FISCAL-CNF-ERRO] ' + String(eCnf).slice(0, 120))
+          cnf = ''
+          chavePrevia = ''
+        }
+      }
+
       if (faltasTipo.length) {
         for (let f = 0; f < faltasTipo.length; f++) faltas.push(tipo + ': ' + faltasTipo[f])
         continue
@@ -405,6 +472,9 @@ onRecordAfterUpdateSuccess((e) => {
         rec.set('status', 'pendente')
         rec.set('attempts', 0)
         rec.set('payload', JSON.stringify(payload).slice(0, 199000))
+        // A CHAVE, gravada ANTES de transmitir. E o que permite consultar a
+        // SEFAZ depois de um timeout em vez de ficar no escuro.
+        if (chavePrevia) rec.set('access_key', chavePrevia)
         $app.save(rec)
         criados.push(tipo + ' n' + numero + ' s' + serie)
 

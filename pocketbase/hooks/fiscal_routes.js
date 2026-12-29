@@ -7,6 +7,12 @@
 // NUMERACAO (pedido dele 05/12): a ordem da nota nao pode ser perdida. O numero
 // e DERIVADO do historico: max(base da SOU.IS + 1, maior numero nao-rejeitado na
 // fila). Rejeitada nao ocupa numero; autorizada fixa.
+//
+// 29/12/2026 — STATUS "INCERTO": o /fiscal/resultado passou a aceitar
+// `incerto`, que o worker manda quando a transmissao estoura timeout. Nesse
+// caso a SEFAZ PODE ter autorizado a nota e o CRM nao sabe. Tratar como
+// `rejeitada` (comportamento antigo) liberava faturar de novo e podia criar
+// segunda nota para a mesma venda — foi o caso da NF-e 4084.
 routerAdd(
   'POST',
   '/backend/v1/fiscal/definir-numeracao',
@@ -337,8 +343,11 @@ routerAdd('POST', '/backend/v1/fiscal/resultado', (e) => {
   const id = String(req.id || '').trim()
   const status = String(req.status || '').trim()
   if (!id) return e.json(400, { ok: false, error: 'id e obrigatorio' })
-  if (status !== 'autorizada' && status !== 'rejeitada')
-    return e.json(400, { ok: false, error: 'status deve ser autorizada ou rejeitada' })
+  if (status !== 'autorizada' && status !== 'rejeitada' && status !== 'incerto')
+    return e.json(400, {
+      ok: false,
+      error: 'status deve ser autorizada, rejeitada ou incerto',
+    })
 
   let rec = null
   try {
@@ -359,7 +368,13 @@ routerAdd('POST', '/backend/v1/fiscal/resultado', (e) => {
     const oid = rec.getString('order')
     if (oid) {
       const o = $app.findRecordById('orders', oid)
-      o.set('fiscal_status', status === 'autorizada' ? 'autorizado' : 'rejeitado')
+      // 'incerto' NAO vira autorizado nem rejeitado na OS. Rejeitado libera
+      // faturar de novo; se a SEFAZ autorizou a nota e o CRM nao viu, o segundo
+      // faturamento vira duplicidade (539) ou nota dobrada.
+      o.set(
+        'fiscal_status',
+        status === 'autorizada' ? 'autorizado' : status === 'incerto' ? 'incerto' : 'rejeitado',
+      )
       // O NUMERO E A SERIE DA NOTA VINHAM VAZIOS NA OS (medido 28/12 02:34:
       // fiscal_status=autorizado, fiscal_number='' e fiscal_series='').
       // A OS tem esses dois campos, e o /fiscal/enfileirar grava neles — mas

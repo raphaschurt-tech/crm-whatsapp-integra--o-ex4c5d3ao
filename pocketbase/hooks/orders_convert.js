@@ -190,7 +190,6 @@ routerAdd(
         // observação: o que ele escreveu no orçamento vem junto, e ele edita na OS
         const obsOrcamento = String(quote.getString('notes') || '')
         if (obsOrcamento) orderRec.set('notes', obsOrcamento)
-
         // VEICULO (05/12): carro, placa e KM do orçamento seguem para a OS —
         // é o mesmo carro que está na oficina.
         const veiculoOrc = String(quote.getString('vehicle') || '')
@@ -199,6 +198,24 @@ routerAdd(
         if (veiculoOrc) orderRec.set('vehicle', veiculoOrc.slice(0, 200))
         if (placaOrc) orderRec.set('vehicle_plate', placaOrc.slice(0, 10))
         if (kmOrc > 0) orderRec.set('vehicle_km', kmOrc)
+
+        // FRETE (29/12): o frete lançado no orçamento vem junto para a OS —
+        // pedido do dono: "até no orçamento podemos lançar o frete para OS já
+        // vir com frete". Mesmo vocabulário da 0285, cópia direta: sem frete,
+        // CIF (cobramos do cliente, entra no vFrete da nota) ou FOB (o cliente
+        // paga a transportadora). Orçamento antigo, sem o campo, chega aqui como
+        // vazio e a OS fica com 'sem_frete', que é o padrão de balcão.
+        const freteModoOrc = String(quote.getString('frete_modo') || '')
+        const freteValorOrc = Number(quote.get('frete_valor') || 0)
+        const freteTranspOrc = String(quote.getString('frete_transportadora') || '')
+        if (freteModoOrc === 'cif' || freteModoOrc === 'fob') {
+          orderRec.set('frete_modo', freteModoOrc)
+          orderRec.set('frete_valor', freteModoOrc === 'cif' ? freteValorOrc : 0)
+          orderRec.set('frete_transportadora', freteTranspOrc.slice(0, 120))
+        } else {
+          orderRec.set('frete_modo', 'sem_frete')
+          orderRec.set('frete_valor', 0)
+        }
         txApp.save(orderRec)
 
         const orderItemsCol = txApp.findCollectionByNameOrId('order_items')
