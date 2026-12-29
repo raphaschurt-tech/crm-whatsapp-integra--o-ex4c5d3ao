@@ -1117,6 +1117,46 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'fila_crua') {
+    // Mostra um registro da fila fiscal COMO ESTA GRAVADO, sem cortar.
+    // Motivo (28/12 21:20): a NFS-e 7 foi rejeitada com 'HTTP 400:  ' e a
+    // coluna `response` so veio como lixo binario pela rota de diagnostico —
+    // preciso do texto REAL antes de mexer em qualquer coisa. Foi exatamente
+    // nao ler a response que perdi tres ciclos em 27/12.
+    const id = String(q.get('id') || '').trim()
+    const cod = String(q.get('codigo') || '').trim()
+    let rec = null
+    try {
+      if (id) rec = $app.findRecordById('fiscal_queue', id)
+      else {
+        const achados = $app.findRecordsByFilter('fiscal_queue', 'order_code = {:c}', '', 10, 0, {
+          c: cod || 'PED-0013',
+        })
+        for (let i = 0; i < achados.length; i++) {
+          if (achados[i].getString('status') === 'rejeitada') rec = achados[i]
+        }
+      }
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    if (!rec) return e.json(404, { ok: false, error: 'registro nao encontrado' })
+
+    const resp = String(rec.getString('response') || '')
+    return e.json(200, {
+      ok: true,
+      id: rec.id,
+      tipo: rec.getString('document_type'),
+      numero: Number(rec.get('number') || 0),
+      serie: rec.getString('series'),
+      status: rec.getString('status'),
+      erro: String(rec.getString('error_message') || ''),
+      tem_chave: String(rec.getString('access_key') || '').length,
+      resp_len: resp.length,
+      // primeiros 4000 caracteres: onde a Sefin poem o codigo e a descricao
+      response_inicio: resp.slice(0, 4000),
+    })
+  }
+
   if (op === 'religa_fiscal') {
     // DESTRAVA UMA OS FATURADA SEM NOTA (28/12).
     //

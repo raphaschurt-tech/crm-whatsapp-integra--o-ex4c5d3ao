@@ -136,24 +136,47 @@ function montarNfe(payload, ambiente) {
   const vNF = vTotalProd
 
   // Pagamento (a SEFAZ exige o grupo <pag>).
+  //
+  // CORRIGIDO 28/12 21:15 — duas causas da rejeicao da NF-e 4083:
+  //
+  // (1) ORDEM: `xPag` estava DEPOIS de `vPag`. O schema da NF-e exige
+  //     detPag = indPag?, tPag, xPag?, vPag?, ... A SEFAZ recusou com
+  //     "Element 'xPag': This element is not expected. Expected is one of
+  //      ( dPag, CNPJPag, ... )" — porque depois de vPag nao vem mais xPag.
+  //     Mesma familia de erro do enderDest (28/12 05:24): objeto JS preserva
+  //     a ordem de insercao, entao a ordem do codigo E a ordem do XML.
+  //
+  // (2) FORMA DE PAGAMENTO: o CRM manda 'credito', 'debito', 'credito_parcelado'
+  //     (vocabulario do faturamento), e a tabela so tinha 'cartao_credito' e
+  //     'cartao_debito'. Tudo caia em tPag 99 (Outros) — que e aceito, mas
+  //     declara ao fisco uma forma de pagamento que nao foi a real.
   const formas = {
     dinheiro: '01',
     cheque: '02',
     cartao_credito: '03',
     cartao_debito: '04',
+    // sinonimos que o CRM usa de verdade
+    credito: '03',
+    credito_parcelado: '03',
+    debito: '04',
+    cartao: '03',
     credito_loja: '05',
     boleto: '15',
     pix: '17',
+    transferencia: '17',
   }
-  const tPag = formas[String(p.pagamento && p.pagamento.forma)] || '99'
+  const formaPag = String((p.pagamento && p.pagamento.forma) || '')
+  const tPag = formas[formaPag] || '99'
+
+  // ORDEM OBRIGATORIA: indPag, tPag, xPag (so se 99), vPag.
   const detPag = [
     {
-      indPag: p.pagamento && p.pagamento.forma === 'boleto' ? 1 : 0,
+      indPag: formaPag === 'boleto' ? 1 : 0,
       tPag: tPag,
-      vPag: fmt(vNF),
     },
   ]
   if (tPag === '99') detPag[0].xPag = 'Outros'
+  detPag[0].vPag = fmt(vNF)
 
   const docDest = soDigitos(dest.documento)
   const destObj = {
