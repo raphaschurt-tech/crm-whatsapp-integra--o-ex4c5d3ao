@@ -111,6 +111,15 @@ export default function QuoteForm() {
   const [vehiclePlate, setVehiclePlate] = useState<string>('')
   const [vehicleKm, setVehicleKm] = useState<string>('')
   const [buscandoPlaca, setBuscandoPlaca] = useState(false)
+  // FRETE NO ORÇAMENTO (29/12/2026) — pedido do dono por escrito:
+  //   "até no orçamento podemos lançar o frete para OS já vir com frete"
+  // Mesmo vocabulário da OS (migrations 0285/0291): sem_frete | cif | fob.
+  // O valor NÃO entra em `total`: o cliente aprova o total que vê, e o frete
+  // vira título próprio no faturamento (regra de 28/12). Na nota ele entra em
+  // vFrete quando é CIF, e aí sim soma no vNF.
+  const [freteModo, setFreteModo] = useState<'sem_frete' | 'cif' | 'fob'>('sem_frete')
+  const [freteValor, setFreteValor] = useState<string>('')
+  const [freteTransportadora, setFreteTransportadora] = useState<string>('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   // Erro visível na tela (pedido 02/12: "cliquei em enviar e não dá erro nenhum").
@@ -199,6 +208,11 @@ export default function QuoteForm() {
         setVehicle((q as any).vehicle || '')
         setVehiclePlate((q as any).vehicle_plate || '')
         setVehicleKm((q as any).vehicle_km ? String((q as any).vehicle_km) : '')
+        const fmQ = String((q as any).frete_modo || 'sem_frete')
+        setFreteModo(fmQ === 'cif' || fmQ === 'fob' ? (fmQ as 'cif' | 'fob') : 'sem_frete')
+        const fvQ = Number((q as any).frete_valor || 0)
+        setFreteValor(fvQ > 0 ? String(fvQ).replace('.', ',') : '')
+        setFreteTransportadora(String((q as any).frete_transportadora || ''))
 
         const qItems = await getQuoteItems(id)
         setItems(
@@ -524,6 +538,9 @@ export default function QuoteForm() {
             vehicle: vehicle.trim() || undefined,
             vehicle_plate: vehiclePlate.trim().toUpperCase() || undefined,
             vehicle_km: vehicleKm ? Number(vehicleKm) : undefined,
+            frete_modo: freteModo,
+            frete_valor: freteModo === 'cif' ? valorFreteNum : 0,
+            frete_transportadora: freteModo === 'sem_frete' ? '' : freteTransportadora.trim(),
             ...(statusToSet ? { status: statusToSet } : {}),
           } as any,
           validItems,
@@ -539,6 +556,9 @@ export default function QuoteForm() {
             vehicle: vehicle.trim() || undefined,
             vehicle_plate: vehiclePlate.trim().toUpperCase() || undefined,
             vehicle_km: vehicleKm ? Number(vehicleKm) : undefined,
+            frete_modo: freteModo,
+            frete_valor: freteModo === 'cif' ? valorFreteNum : 0,
+            frete_transportadora: freteModo === 'sem_frete' ? '' : freteTransportadora.trim(),
             status: statusToSet || 'rascunho',
           } as any,
           validItems,
