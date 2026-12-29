@@ -1239,8 +1239,32 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
     })
   }
 
+  if (op === 'payload_cru') {
+    // Mostra o PAYLOAD EXATO de um registro da fila, sem cortar e sem interpretar.
+    // Preciso do cNF de 8 digitos para reconstruir a chave da NF-e 4084 e
+    // consultar a SEFAZ — o CRM nao gravou a chave porque o envio deu timeout.
+    const fid = String(q.get('id') || '').trim()
+    if (!fid) return e.json(400, { ok: false, error: 'id obrigatorio' })
+    let rec = null
+    try {
+      rec = $app.findRecordById('fiscal_queue', fid)
+    } catch (err) {
+      return e.json(404, { ok: false, error: 'registro nao encontrado' })
+    }
+    const p = String(rec.getString('payload') || '')
+    return e.json(200, {
+      ok: true,
+      id: rec.id,
+      tipo: rec.getString('document_type'),
+      numero: Number(rec.get('number') || 0),
+      serie: rec.getString('series'),
+      status: rec.getString('status'),
+      payload_len: p.length,
+      payload: p.slice(0, 8000),
+    })
+  }
+
   if (op === 'recancela') {
-    // TESTE NO DEV (29/12): poe uma nota da fila em cancelamento_solicitado para
     // exercitar a rota de entrega antes de publicar.
     const acao = String(q.get('acao') || 'ver')
     const fid = String(q.get('id') || '').trim()
