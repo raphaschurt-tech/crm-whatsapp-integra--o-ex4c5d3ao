@@ -47,22 +47,55 @@ routerAdd('POST', '/backend/v1/fiscal/proximo-cancelamento', (e) => {
     return e.json(401, { ok: false, error: 'token invalido' })
   }
 
+  // ── CORRIGIDO 29/12 00:40 — TRAVA SEM VOLTA ──
+  //
+  // Busca TAMBEM quem estourou no meio do caminho. Antes, `cancelamento_processando`
+  // era um estado sem saida: se o worker morresse entre pegar o pedido e devolver o
+  // resultado, a nota ficava presa para sempre — nenhum ciclo a retirava de novo, e
+  // a tela girava sem fim. Foi um dos dois estados em que o PED-0013 travou.
+  //
+  // Ordena pelo pedido mais antigo: quem pediu primeiro e atendido primeiro.
   let fila = []
   try {
     fila = $app.findRecordsByFilter(
       'fiscal_queue',
-      'status = "cancelamento_solicitado"',
-      '-updated',
-      5,
+      'status = "cancelamento_solicitado" || status = "cancelamento_processando"',
+      '',
+      50,
       0,
     )
   } catch (err) {
     return e.json(500, { ok: false, error: String(err) })
   }
-  if (!fila || fila.length === 0) return e.json(200, { ok: true, vazio: true })
+  if (!fila || fila.length === 0) {
+    // Diagnostico util para mim: em que estado estao as notas vivas.
+    let porStatus = {}
+    try {
+      const vivas = $app.findRecordsByFilter(
+        'fiscal_queue',
+        'status != "cancelada" && status != "rejeitada"',
+        '',
+        100,
+        0,
+      )
+      for (let i = 0; i < vivas.length; i++) {
+        const sv = String(vivas[i].getString('status') || '')
+        porStatus[sv] = (porStatus[sv] || 0) + 1
+      }
+    } catch (_) {}
+    return e.json(200, { ok: true, vazio: true, estados_na_fila: porStatus })
+  }
 
-  const rec = fila[0]
-
+  let rec = fila[0]
+  let menor = '9999'
+  for (let i = 0; i < fila.length; i++) {
+    const f = fila[i]
+    const quando = String(f.getString('cancelled_at') || f.getString('updated') || '9999')
+    if (quando < menor) {
+      menor = quando
+      rec = f
+    }
+  }
   // TRAVA DE SEGURANCA: sem chave de acesso e sem protocolo nao existe evento
   // de cancelamento possivel — os dois sao obrigatorios na SEFAZ. Se faltar,
   // nao entrego o trabalho; devolvo erro para o pedido NAO ficar preso em
@@ -199,9 +232,18 @@ routerAdd('POST', '/backend/v1/fiscal/resultado-cancelamento', (e) => {
     return e.json(404, { ok: false, error: 'registro da fila nao encontrado' })
   }
 
-  // `cancelada` SO quando a SEFAZ homologar. Se o worker disser que falhou, o
-  // registro volta para `autorizada` — a nota continua VIVA na SEFAZ, e mostrar
-  // qualquer outra coisa seria mentir sobre o fisco.
+  // ── CORRIGIDO 29/12 00:40 — O PEDIDO NÃO PODE MORRER AQUI ──
+  //
+  // Antes, em QUALQUER falha o registro voltava para `autorizada`. Como a rota
+  // `proximo-cancelamento` só busca `cancelamento_solicitado`, o pedido deixava
+  // de existir e o cancelamento morria em silêncio: a tela ficava girando, a
+  // nota continuava VIVA na SEFAZ e o ciclo seguinte do worker respondia "fila
+  // vazia". Medido no PED-0013: 12 ciclos sem uma linha de cancelamento.
+  //
+  // Agora: sem `ok`, volta para `cancelamento_solicitado` com o motivo gravado.
+  // O worker pega de novo no ciclo seguinte e a tela mostra por quê. Continua
+  // sendo verdade que a nota está viva na SEFAZ — quem diz isso é o status, não
+  // o sumiço do pedido.
   if (ok) {
     rec.set('status', 'cancelada')
     rec.set('cancelled_at', new Date().toISOString())
@@ -209,7 +251,7 @@ routerAdd('POST', '/backend/v1/fiscal/resultado-cancelamento', (e) => {
     if (req.response) rec.set('response', String(req.response).slice(0, 19000))
     rec.set('error_message', '')
   } else {
-    rec.set('status', 'autorizada')
+    rec.set('status', 'cancelamento_solicitado')
     rec.set(
       'error_message',
       ('Cancelamento NAO homologado: ' + String(req.error_message || 'sem motivo informado')).slice(
