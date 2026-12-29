@@ -1047,6 +1047,11 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
         // o pagamento do cartao tinha entrado.
         commercial_status: txt(os, 'commercial_status'),
         financial_status: txt(os, 'financial_status'),
+        // TRAVA ANTILACO: guarda 'status|doc' da ultima vez que o hook fiscal
+        // rodou para esta OS. Se for igual ao atual, o hook SAI sem enfileirar.
+        // Era o suspeito nº1 de "faturou e nao enfileirou" (28/12).
+        fiscal_hook_em: txt(os, 'fiscal_hook_em'),
+        updated: txt(os, 'updated'),
       },
       pagamento_maquininha: (function () {
         try {
