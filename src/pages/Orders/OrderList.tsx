@@ -1207,9 +1207,9 @@ export default function OrderList() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            disabled
-                            className="text-xs h-8 text-slate-500 cursor-not-allowed"
-                            title={`Aviso enviado em ${formatBrasiliaDateTime(order.ready_notified_at)}`}
+                            onClick={() => abrirAviso(order)}
+                            className="text-xs h-8 text-indigo-700 hover:text-indigo-800 hover:bg-indigo-50"
+                            title={`Aviso enviado em ${formatBrasiliaDateTime(order.ready_notified_at)} — clique para avisar novamente`}
                           >
                             <BellRing className="h-3.5 w-3.5 mr-1" /> Avisado
                           </Button>
