@@ -169,6 +169,19 @@ function montarNfe(payload, ambiente) {
   const tPag = formas[formaPag] || '99'
 
   // ORDEM OBRIGATORIA: indPag, tPag, xPag (so se 99), vPag.
+  //
+  // O QUE A SEFAZ RECUSOU (NF-e 4083, 28/12 21:12) e o que isso ensina:
+  //   "Element 'xPag': This element is not expected. Expected is one of
+  //    ( dPag, CNPJPag, card )"
+  // Traduzindo: depois de vPag a SEFAZ nao aceita mais NADA do grupo detPag
+  // simples — so os grupos de cartao/credito. Ou seja, xPag TEM que vir ANTES
+  // de vPag no XML. Como objeto JS preserva a ordem de insercao, montar
+  // { indPag, tPag, vPag } e depois fazer detPag[0].xPag = ... poe o xPag no
+  // FIM e o XML sai fora do schema. Era esse o defeito.
+  //
+  // Terceira vez hoje que a ORDEM dos elementos derruba a transmissao
+  // (enderDest as 05:24, CEST antes, xPag agora). A regra vale sempre:
+  // a ordem do codigo E a ordem do XML; nao reordenar "para ficar legivel".
   const detPag = [
     {
       indPag: formaPag === 'boleto' ? 1 : 0,
@@ -178,16 +191,30 @@ function montarNfe(payload, ambiente) {
   if (tPag === '99') detPag[0].xPag = 'Outros'
   detPag[0].vPag = fmt(vNF)
 
+  // ORDEM DO GRUPO <dest> — corrigido 28/12 21:30.
+  //
+  // A SEFAZ recusou a NF-e 4083 com:
+  //   "Element 'enderDest': This element is not expected. Expected is one of
+  //    ( IE, ISUF, IM, email )"
+  // Isso significa que ela JA tinha lido xNome e indIEDest e, ao encontrar
+  // enderDest, esperava apenas IE/ISUF/IM/email — ou seja, enderDest veio
+  // DEPOIS de indIEDest. O schema exige esta ordem:
+  //   CNPJ|CPF|idEstrangeiro, xNome, enderDest, indIEDest, IE, ISUF, IM, email
+  //
+  // O codigo montava { xNome, indIEDest } e so depois atribuia CNPJ/CPF e
+  // enderDest — os dois ultimos, no fim. Por isso o documento saia como
+  // xNome, indIEDest, CPF, enderDest... e o enderDest caia fora de lugar.
+  //
+  // Monto na ordem certa desde o inicio. Nao reordenar "para ficar legivel".
   const docDest = soDigitos(dest.documento)
-  const destObj = {
-    xNome: String(dest.nome || '').slice(0, 60),
-    indIEDest: Number(dest.ind_ie_dest == null ? 9 : dest.ind_ie_dest),
+  if (docDest.length !== 14 && docDest.length !== 11) {
+    throw new Error('Destinatario sem CPF nem CNPJ: a NF-e nao pode ser emitida assim.')
   }
+  const destObj = {}
   if (docDest.length === 14) destObj.CNPJ = docDest
-  else if (docDest.length === 11) destObj.CPF = docDest
-  else throw new Error('Destinatario sem CPF nem CNPJ: a NF-e nao pode ser emitida assim.')
-  if (dest.ie) destObj.IE = String(dest.ie)
-
+  else destObj.CPF = docDest
+  destObj.xNome = String(dest.nome || '').slice(0, 60)
+  // enderDest entra DEPOIS de xNome e ANTES de indIEDest
   const end = dest.endereco || {}
   destObj.enderDest = {
     xLgr: String(end.logradouro || 'NAO INFORMADO').slice(0, 60),
@@ -200,6 +227,8 @@ function montarNfe(payload, ambiente) {
     cPais: 1058,
     xPais: 'BRASIL',
   }
+  destObj.indIEDest = Number(dest.ind_ie_dest == null ? 9 : dest.ind_ie_dest)
+  if (dest.ie) destObj.IE = String(dest.ie)
   if (dest.email) destObj.email = String(dest.email)
 
   const endEmit = emit.endereco || {}

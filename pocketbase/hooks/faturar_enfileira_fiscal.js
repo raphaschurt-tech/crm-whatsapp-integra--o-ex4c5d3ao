@@ -7,24 +7,80 @@
 // O orders_faturar.js JA grava, ao faturar:
 //   fiscal_document = 'nfe' | 'nfse' | 'nfse_nfe' | 'romaneio'
 //   fiscal_status   = 'pendente_dados'   (romaneio: 'nao_emitido')
-// O que faltava: alguem pegar essa OS e montar o payload do worker.
+//
+// HISTORICO DOS DEFEITOS QUE ESTE ARQUIVO JA TEVE (nao repetir):
+//  24/12 — laco infinito: salvar a OS aqui reentrava no hook e derrubou o
+//          backend. Resolvido com duas travas.
+//  28/12 — a trava 1 deixava a OS FATURADA e SEM NOTA na fila, sem erro, quando
+//          a assinatura `fiscal_hook_em` vinha de um faturamento anterior.
+//          Agora a trava so bloqueia se ja existe documento VIVO na fila.
+//  28/12 — o destinatario ia sem `codigo_municipio` e o worker preenchia
+//          3550308 (Sao Paulo) para todo mundo. Cliente de outra cidade saia
+//          com municipio errado na nota — rejeicao certa na SEFAZ e dado
+//          fiscal errado. Agora o codigo IBGE vem do cadastro ou da tabela.
 //
 // REGRAS DE SEGURANCA:
 //  - romaneio nao e documento fiscal: ignorado.
 //  - faltando dado (NCM, CEST para item com ST, CPF/CNPJ do cliente, codigo de
 //    tributacao do servico): NAO enfileira. Grava a lista em `fiscal_missing` e
 //    mantem `pendente_dados`, para a tela de emissao mostrar o que falta.
-//  - ANTILACO (obrigatorio): este hook salva a propria OS, e salvar dispara o
-//    hook outra vez. Sem defesa isso virou laco infinito e derrubou o backend
-//    no teste de 24/12 19:23. Duas travas:
-//      1) so age quando `fiscal_hook_em` nao for igual a status+doc atuais;
-//      2) quando nada entrou na fila E o texto de faltas e o mesmo do registro,
-//         sai sem salvar nada.
 //  - idempotente: se ja existe item vivo na fila para a mesma OS e documento,
 //    nao cria outro.
 //  - serie de teste: usa a serie 2 quando settings.fiscal_serie_teste for true.
 //
-// NAO transmite nada. Quem assina e transmite e o worker da Harmonia.
+// NAO transmite nada. Quem assina e transmite e o worker da VPS.
+
+// Codigo IBGE dos municipios que a RPA atende hoje. A chave e "NOME|UF" em
+// maiusculas. Fonte: IBGE (codigos-dos-municipios). A lista cresce conforme
+// aparecem clientes novos; se o municipio nao estiver aqui, o payload vai SEM
+// codigo e o worker usa o do emitente — que esta errado, mas e o que ele faz
+// hoje. Por isso, quando nao achar, grava a falta em `fiscal_missing` para a
+// tela pedir o dado, em vez de emitir com municipio chutado.
+const MUNICIPIOS_IBGE = {
+  'SAO PAULO|SP': '3550308',
+  'CAIEIRAS|SP': '3509007',
+  'FRANCO DA ROCHA|SP': '3516408',
+  'FRANCISCO MORATO|SP': '3516309',
+  'MAIRIPORA|SP': '3528502',
+  'CAJAMAR|SP': '3509205',
+  'GUARULHOS|SP': '3518800',
+  'OSASCO|SP': '3534401',
+  'CARAPICUIBA|SP': '3510609',
+  'BARUERI|SP': '3505708',
+  'COTIA|SP': '3513009',
+  'TABOAO DA SERRA|SP': '3552809',
+  'EMBU DAS ARTES|SP': '3515004',
+  'SANTO ANDRE|SP': '3547809',
+  'SAO BERNARDO DO CAMPO|SP': '3548708',
+  'SAO CAETANO DO SUL|SP': '3548807',
+  'DIADEMA|SP': '3513801',
+  'MOGI DAS CRUZES|SP': '3530607',
+  'SUZANO|SP': '3552502',
+  'SANTA ISABEL|SP': '3546801',
+  'ARUJA|SP': '3503901',
+  'JUNDIAI|SP': '3525904',
+  'CAMPINAS|SP': '3509502',
+  'SOROCABA|SP': '3552205',
+  'SANTOS|SP': '3548500',
+}
+
+// Normaliza nome de municipio para casar com a tabela: maiusculas, sem acento,
+// sem espacos duplicados. "São Paulo" e "SAO PAULO" tem que dar o mesmo.
+function chaveMunicipio(cidade, uf) {
+  const semAcento = String(cidade || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+  return (
+    semAcento +
+    '|' +
+    String(uf || '')
+      .toUpperCase()
+      .trim()
+  )
+}
 
 onRecordAfterUpdateSuccess((e) => {
   try {
@@ -35,18 +91,10 @@ onRecordAfterUpdateSuccess((e) => {
     if (!doc || doc === 'romaneio') return e.next()
     if (statusOs !== 'pendente_dados') return e.next()
 
-    // TRAVA 1 (antilaco): se este hook ja passou por aqui com o mesmo
-    // status+documento, nao age de novo.
-    //
-    // CORRIGIDO 28/12 (defeito real, medido no PED-0013 as 21:03): a trava
-    // sozinha deixava a OS FATURADA e SEM NOTA NENHUMA na fila, sem erro.
-    // O `fiscal_hook_em` ficou gravado de um faturamento anterior e
-    // `orders_faturar` nao o apagava, entao a assinatura batia e o hook saia
-    // na primeira linha.
-    //
-    // A trava agora e CONDICIONAL — deixa passar quando nao existe nenhum
-    // documento vivo na fila para esta OS. Ou seja: ela so bloqueia a
-    // reentrada quando o trabalho ja esta feito, nunca quando falta fazer.
+    // TRAVA 1 (antilaco) — CONDICIONAL.
+    // Bloqueia reentrada APENAS quando o trabalho ja esta feito, ou seja,
+    // quando existe documento vivo na fila para esta OS. Se nao existe nada
+    // vivo, deixa passar: e exatamente o caso de "faturou e nao emitiu".
     const assinatura = statusOs + '|' + doc
     if (String(os.getString('fiscal_hook_em') || '') === assinatura) {
       let temVivo = false
@@ -61,8 +109,9 @@ onRecordAfterUpdateSuccess((e) => {
         )
         temVivo = vivas && vivas.length > 0
       } catch (_) {
-        // Se nao consegui conferir, mantenho o comportamento antigo (bloqueia):
-        // um laco infinito derruba o backend, e isso e pior que uma nota a menos.
+        // Se nao consegui conferir, mantenho o comportamento antigo
+        // (bloqueia): um laco infinito derruba o backend, e isso e pior que
+        // uma nota a menos.
         temVivo = true
       }
       if (temVivo) return e.next()
@@ -92,7 +141,9 @@ onRecordAfterUpdateSuccess((e) => {
     let st = null
     try {
       st = $app.findFirstRecordByFilter('settings', "id != ''")
-    } catch (_) {}
+    } catch (_) {
+      st = null
+    }
     if (!st) return e.next()
 
     let serieTeste = true
@@ -104,7 +155,9 @@ onRecordAfterUpdateSuccess((e) => {
       itensOs = $app.findRecordsByFilter('order_items', 'order_id = {:o}', 'created', 500, 0, {
         o: osId,
       })
-    } catch (_) {}
+    } catch (_) {
+      itensOs = []
+    }
 
     const produtos = []
     const servicos = []
@@ -121,7 +174,9 @@ onRecordAfterUpdateSuccess((e) => {
     if (clienteId) {
       try {
         cli = $app.findRecordById('customers', clienteId)
-      } catch (_) {}
+      } catch (_) {
+        cli = null
+      }
     }
     let docTomador = ''
     let nomeTomador = ''
@@ -151,7 +206,9 @@ onRecordAfterUpdateSuccess((e) => {
           { o: osId, t: tipo },
         )
         jaTem = vivas && vivas.length > 0
-      } catch (_) {}
+      } catch (_) {
+        jaTem = false
+      }
       if (jaTem) continue
 
       const faltasTipo = []
@@ -189,8 +246,9 @@ onRecordAfterUpdateSuccess((e) => {
           try {
             prod = $app.findRecordById('products', pid)
           } catch (_) {
-            continue
+            prod = null
           }
+          if (!prod) continue
           const qtd = num(it.get('quantity_ordered'))
           if (qtd <= 0) continue
           const ncm = soDigitos(txt(prod, 'ncm'))
@@ -218,6 +276,28 @@ onRecordAfterUpdateSuccess((e) => {
             tem_st: temSt,
             origem_mercadoria: 0,
           })
+        }
+
+        // ---- endereco do destinatario + codigo IBGE do municipio
+        //
+        // O codigo do municipio NAO pode ser chutado: a NF-e exige a
+        // localizacao real do destinatario, e o worker preenchia 3550308
+        // (Sao Paulo) para qualquer cliente de fora. Nesta OS (PED-0013) a
+        // cliente e de Caieiras, e a nota sairia com municipio de Sao Paulo.
+        const cidadeCli = cli ? txt(cli, 'address_city') : ''
+        const ufCli = cli ? txt(cli, 'address_state') : ''
+        let codMunCli = cli ? soDigitos(txt(cli, 'address_codigo_municipio')) : ''
+        if (!codMunCli && cidadeCli) {
+          codMunCli = MUNICIPIOS_IBGE[chaveMunicipio(cidadeCli, ufCli)] || ''
+        }
+        if (!codMunCli) {
+          faltasTipo.push(
+            'cliente sem codigo IBGE do municipio (' +
+              (cidadeCli || 'cidade nao informada') +
+              '/' +
+              (ufCli || 'UF nao informada') +
+              ')',
+          )
         }
 
         if (!faltasTipo.length) {
@@ -258,9 +338,10 @@ onRecordAfterUpdateSuccess((e) => {
                 numero: cli ? txt(cli, 'address_number') : '',
                 complemento: cli ? txt(cli, 'address_complement') : '',
                 bairro: cli ? txt(cli, 'address_neighborhood') : '',
-                cidade: cli ? txt(cli, 'address_city') : 'SAO PAULO',
-                uf: cli ? txt(cli, 'address_state') : 'SP',
+                cidade: cidadeCli || 'SAO PAULO',
+                uf: ufCli || 'SP',
                 cep: cli ? soDigitos(txt(cli, 'address_zip')) : '',
+                codigo_municipio: codMunCli,
               },
             },
             itens: itensNfe,
@@ -285,7 +366,9 @@ onRecordAfterUpdateSuccess((e) => {
           if (sid) {
             try {
               ctrib = soDigitos(txt($app.findRecordById('services', sid), 'ctrib_nac'))
-            } catch (_) {}
+            } catch (_) {
+              ctrib = ''
+            }
           }
           if (!ctrib) ctrib = ctribNacPadrao
           if (!ctribPrimeiro) ctribPrimeiro = ctrib
@@ -354,7 +437,7 @@ onRecordAfterUpdateSuccess((e) => {
     const faltasTexto = faltas.length ? faltas.join(' | ').slice(0, 4900) : ''
     const faltasAntes = String(os.getString('fiscal_missing') || '')
 
-    // Se nada entrou na fila e o texto de faltas nao muda, NAO salva: salvar
+    // Se nada entrou na fila E o texto de faltas nao muda, NAO salva: salvar
     // aqui reentraria neste mesmo hook e viraria laco.
     if (!criados.length && faltasTexto === faltasAntes) return e.next()
     try {
