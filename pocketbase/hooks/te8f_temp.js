@@ -25,6 +25,188 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
   // chave COMO ESTA GRAVADA. Mensagem de erro nao diz se o campo esta cheio.
   // `repedir_cancelamento` devolve o registro para 'cancelamento_solicitado' e
   // zera as tentativas; quem transmite continua sendo o worker, nao esta rota.
+  // ── AUDITORIA DO CANCELAMENTO (29/12) ────────────────────────
+  // Mede os quatro pontos que o dono pergunta depois de cancelar:
+  //   1. o produto voltou ao estoque?
+  //   2. a nota foi cancelada na SEFAZ?
+  //   3. o estorno do cartao foi feito?
+  //   4. o financeiro foi movimentado?
+  // SO LE. Nao corrige, nao cancela, nao estorna.
+  if (op === 'auditoria') {
+    const cod = String(q.get('codigo') || 'PED-0013')
+    const out = { ok: true, os: cod, estoque: {}, notas: [], cartao: {}, financeiro: {} }
+
+    let os = null
+    try {
+      const l = $app.findRecordsByFilter('orders', 'code = {:c}', '', 1, 0, { c: cod })
+      os = l && l.length > 0 ? l[0] : null
+    } catch (_) {}
+    if (!os) return e.json(404, { ok: false, error: 'OS nao encontrada' })
+    const osId = os.id
+    out.os_status = {
+      comercial: os.getString('commercial_status'),
+      financeiro: os.getString('financial_status'),
+      fiscal: os.getString('fiscal_status'),
+      total: Number(os.get('total') || 0),
+      frete_modo: os.getString('frete_modo'),
+      frete_valor: Number(os.get('frete_valor') || 0),
+    }
+
+    // 1. ESTOQUE — itens da OS e movimentos com referencia PED-XXXX
+    try {
+      const itens = $app.findRecordsByFilter('order_items', 'order_id = {:o}', '', 50, 0, {
+        o: osId,
+      })
+      const linhas = []
+      for (let i = 0; i < itens.length; i++) {
+        const it = itens[i]
+        const pid = it.getString('product_id')
+        let estoqueAtual = null
+        let sku = it.getString('sku')
+        if (pid) {
+          try {
+            const p = $app.findRecordById('products', pid)
+            estoqueAtual = Number(p.get('stock_quantity') || 0)
+            sku = sku || p.getString('sku')
+          } catch (_) {}
+        }
+        linhas.push({
+          sku: sku,
+          tipo: it.getString('item_type'),
+          pedida: Number(it.get('quantity_ordered') || 0),
+          atendida: Number(it.get('quantity_fulfilled') || 0),
+          reservada: Number(it.get('quantity_reserved') || 0),
+          estoque_agora: estoqueAtual,
+        })
+      }
+      out.estoque.itens = linhas
+    } catch (err) {
+      out.estoque.erro_itens = String(err).slice(0, 150)
+    }
+    try {
+      const movs = $app.findRecordsByFilter(
+        'stock_movements',
+        'order_code = {:c} || reference = {:c}',
+        'created',
+        100,
+        0,
+        { c: cod },
+      )
+      const mv = []
+      for (let i = 0; i < movs.length; i++) {
+        const m = movs[i]
+        mv.push({
+          tipo: m.getString('type'),
+          qtd: Number(m.get('quantity') || 0),
+          origem: m.getString('origin'),
+          sku: m.getString('sku'),
+          saldo: Number(m.get('balance_after') || 0),
+          obs: String(m.getString('notes') || '').slice(0, 80),
+          quando: m.getString('created'),
+        })
+      }
+      out.estoque.movimentos = mv
+    } catch (err) {
+      out.estoque.erro_movimentos = String(err).slice(0, 150)
+    }
+
+    // 2. NOTAS — status na fila e chave como esta gravada
+    try {
+      const fila = $app.findRecordsByFilter(
+        'fiscal_queue',
+        'order_code = {:c}',
+        '-created',
+        20,
+        0,
+        {
+          c: cod,
+        },
+      )
+      const ns = []
+      for (let i = 0; i < fila.length; i++) {
+        const r = fila[i]
+        const ch = String(r.getString('access_key') || '')
+        ns.push({
+          id: r.id,
+          tipo: r.getString('document_type'),
+          numero: Number(r.get('number') || 0),
+          serie: r.getString('series'),
+          status: r.getString('status'),
+          chave: ch,
+          protocolo: r.getString('protocol'),
+          erro: String(r.getString('error_message') || '').slice(0, 200),
+          tentativas: Number(r.get('attempts') || 0),
+        })
+      }
+      out.notas = ns
+    } catch (err) {
+      out.erro_notas = String(err).slice(0, 150)
+    }
+
+    // 3. CARTAO — cobrancas no Mercado Pago e se estornou
+    try {
+      const mps = $app.findRecordsByFilter('mp_orders', 'order_id = {:o}', '-created', 20, 0, {
+        o: osId,
+      })
+      const cs = []
+      for (let i = 0; i < mps.length; i++) {
+        const m = mps[i]
+        cs.push({
+          mp_order_id: m.getString('mp_order_id'),
+          status: m.getString('status'),
+          status_detail: m.getString('status_detail'),
+          valor: Number(m.get('amount') || 0),
+          refunded_at: m.getString('refunded_at'),
+          quando: m.getString('created'),
+        })
+      }
+      out.cartao = { cobrancas: cs, total: cs.length }
+    } catch (err) {
+      out.cartao = { erro: String(err).slice(0, 150) }
+    }
+
+    // 4. FINANCEIRO — titulos a receber da OS
+    try {
+      const tits = $app.findRecordsByFilter(
+        'accounts_receivable',
+        'order = {:o}',
+        '-created',
+        50,
+        0,
+        { o: osId },
+      )
+      const ts = []
+      let somaAberto = 0
+      let somaPago = 0
+      let somaCancelado = 0
+      for (let i = 0; i < tits.length; i++) {
+        const t = tits[i]
+        const st = t.getString('status')
+        const v = Number(t.get('amount') || t.get('value') || 0)
+        if (st === 'cancelado') somaCancelado += v
+        else if (st === 'pago') somaPago += v
+        else somaAberto += v
+        ts.push({
+          descricao: String(t.getString('description') || '').slice(0, 80),
+          valor: v,
+          status: st,
+          vencimento: t.getString('due_date'),
+        })
+      }
+      out.financeiro = {
+        titulos: ts,
+        total: ts.length,
+        soma_aberto: Number(somaAberto.toFixed(2)),
+        soma_pago: Number(somaPago.toFixed(2)),
+        soma_cancelado: Number(somaCancelado.toFixed(2)),
+      }
+    } catch (err) {
+      out.financeiro = { erro: String(err).slice(0, 150) }
+    }
+
+    return e.json(200, out)
+  }
+
   if (op === 'cancelamento_estado') {
     const cod = String(q.get('codigo') || 'PED-0013')
     let fila = []
