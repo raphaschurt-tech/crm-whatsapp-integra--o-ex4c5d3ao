@@ -37,6 +37,7 @@ import {
   Wrench,
   Wallet,
   Link2,
+  Mail,
 } from 'lucide-react'
 import logoImg from '@/assets/logo-rpa-auto-parts-01-definitivo-correto-1d75c.png'
 import { useAuth } from '@/hooks/use-auth'
@@ -206,6 +207,18 @@ export default function Layout() {
                   path: '/rh/custo-pessoal',
                   icon: Wallet,
                 },
+                {
+                  id: 'rh-recibo-vale',
+                  label: 'Recibo de Vale',
+                  path: '/rh/recibo-vale',
+                  icon: FileText,
+                },
+                {
+                  id: 'rh-documentos',
+                  label: 'Documentos',
+                  path: '/rh/documentos',
+                  icon: FolderOpen,
+                },
               ],
             },
           ]
@@ -347,6 +360,12 @@ export default function Layout() {
                   icon: Settings,
                 },
                 { id: 'config-usuarios', label: 'Usuários', path: '/usuarios', icon: Users },
+                {
+                  id: 'config-email',
+                  label: 'E-mail',
+                  path: '/configuracoes/email',
+                  icon: Mail,
+                },
               ],
             },
           ]
