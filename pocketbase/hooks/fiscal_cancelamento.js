@@ -251,16 +251,41 @@ routerAdd('POST', '/backend/v1/fiscal/resultado-cancelamento', (e) => {
     if (req.response) rec.set('response', String(req.response).slice(0, 19000))
     rec.set('error_message', '')
   } else {
-    rec.set('status', 'cancelamento_solicitado')
-    rec.set(
-      'error_message',
-      ('Cancelamento NAO homologado: ' + String(req.error_message || 'sem motivo informado')).slice(
-        0,
-        990,
-      ),
-    )
+    // ── DEFEITO CORRIGIDO 29/12 00:45 (medido em 28/12 23:57) ──────────────
+    // Antes: QUALQUER falha devolvia o registro para 'autorizada'. O efeito era
+    // o pedido morrer em silencio — a nota voltava a parecer "normal", a fila
+    // nao tinha mais nada a fazer e o operador nao via que o cancelamento tinha
+    // sido TENTADO e RECUSADO. Foi assim que a NFS-e 7 ficou viva na SEFAZ com
+    // "cancelamento pedido" no CRM.
+    //
+    // Agora: a nota continua VIVA na SEFAZ nos dois casos (nada muda no fisco),
+    // mas o pedido segue na fila:
+    //   tentativas <  LIMITE -> volta para 'cancelamento_solicitado' (nova
+    //                          tentativa no proximo ciclo do worker)
+    //   tentativas >= LIMITE -> 'autorizada' com o motivo gravado, para nao
+    //                          girar para sempre num erro que nao se corrige
+    //                          sozinho (chave errada, prazo vencido, etc.)
+    // A justificativa (error_message) NAO e sobrescrita na retentativa: ela e o
+    // texto que vai no evento da SEFAZ e precisa continuar verdadeira. O motivo
+    // da falha fica em `response`, que e onde eu leio o erro real.
+    const tentativas = Number(rec.get('attempts') || 0)
+    const LIMITE = 5
+    const motivo = String(req.error_message || 'sem motivo informado').slice(0, 500)
+    if (tentativas >= LIMITE) {
+      rec.set('status', 'autorizada')
+      rec.set(
+        'error_message',
+        ('Cancelamento NAO homologado apos ' + tentativas + ' tentativas: ' + motivo).slice(0, 990),
+      )
+    } else {
+      rec.set('status', 'cancelamento_solicitado')
+    }
     if (req.response) rec.set('response', String(req.response).slice(0, 19000))
+    if (!req.response && motivo) {
+      rec.set('response', ('FALHA NA TENTATIVA ' + tentativas + ': ' + motivo).slice(0, 4000))
+    }
   }
+
   try {
     $app.save(rec)
   } catch (err) {

@@ -15,6 +15,88 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
   const q = e.request.url.query()
   const op = String(q.get('op') || '')
 
+  // ── CANCELAMENTO (29/12) ────────────────────────────────────────────────
+  // Dois ops que existem porque em 28/12 o pedido de cancelamento morreu em
+  // silencio: a rota de resultado devolvia a nota para 'autorizada' em qualquer
+  // falha (corrigida em fiscal_cancelamento.js hoje) e nao havia como religar
+  // o pedido sem mexer no banco pela mao.
+  //
+  // `cancelamento_estado` SO LE: mostra status, tentativas, protocolo e a
+  // chave COMO ESTA GRAVADA. Mensagem de erro nao diz se o campo esta cheio.
+  // `repedir_cancelamento` devolve o registro para 'cancelamento_solicitado' e
+  // zera as tentativas; quem transmite continua sendo o worker, nao esta rota.
+  if (op === 'cancelamento_estado') {
+    const cod = String(q.get('codigo') || 'PED-0013')
+    let fila = []
+    try {
+      fila = $app.findRecordsByFilter('fiscal_queue', 'order_code = {:c}', '', 20, 0, { c: cod })
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    const out = []
+    for (let i = 0; i < fila.length; i++) {
+      const r = fila[i]
+      const chave = String(r.getString('access_key') || '')
+      out.push({
+        id: r.id,
+        tipo: r.getString('document_type'),
+        numero: Number(r.get('number') || 0),
+        status: r.getString('status'),
+        tentativas: parseInt(String(r.get('attempts') || '0'), 10) || 0,
+        chave: chave,
+        chave_posicoes: chave.length,
+        protocolo: r.getString('protocol'),
+        cancel_protocol: r.getString('cancel_protocol'),
+        erro: String(r.getString('error_message') || '').slice(0, 300),
+      })
+    }
+    return e.json(200, { ok: true, os: cod, registros: out })
+  }
+
+  if (op === 'repedir_cancelamento') {
+    const id = String(q.get('id') || '').trim()
+    if (!id) return e.json(400, { ok: false, error: 'id obrigatorio' })
+    let rec = null
+    try {
+      rec = $app.findRecordById('fiscal_queue', id)
+    } catch (_) {
+      return e.json(404, { ok: false, error: 'registro nao encontrado' })
+    }
+    const antes = String(rec.getString('status') || '')
+    if (antes !== 'autorizada' && antes !== 'cancelamento_solicitado') {
+      return e.json(409, {
+        ok: false,
+        error: 'status "' + antes + '" nao permite repedir cancelamento',
+      })
+    }
+    const tipo = String(rec.getString('document_type') || '')
+    if (tipo === 'nfe' && !String(rec.getString('protocol') || '').trim()) {
+      return e.json(409, { ok: false, error: 'NF-e sem protocolo de autorizacao (nProt)' })
+    }
+    try {
+      rec.set('status', 'cancelamento_solicitado')
+      rec.set('attempts', 0)
+      // A justificativa e reescrita: `error_message` guardava o texto da FALHA
+      // anterior e essa rota usa o campo como justificativa do evento da SEFAZ.
+      rec.set(
+        'error_message',
+        'Cancelamento do faturamento solicitado pelo emitente antes da entrega do servico.',
+      )
+      $app.save(rec)
+    } catch (err) {
+      return e.json(500, { ok: false, error: String(err) })
+    }
+    return e.json(200, {
+      ok: true,
+      id: id,
+      tipo: tipo,
+      numero: Number(rec.get('number') || 0),
+      antes: antes,
+      agora: 'cancelamento_solicitado',
+      chave_posicoes: String(rec.getString('access_key') || '').length,
+    })
+  }
+
   if (op === 'fila') {
     let ms = []
     try {
