@@ -1331,7 +1331,6 @@ export default function OrderList() {
                         </Button>
                       )}
 
-                      {/* CANCELAR A OS — devolve ao estoque sem reserva */}
                       {order.commercial_status !== 'cancelado' && (
                         <Button
                           variant="ghost"
