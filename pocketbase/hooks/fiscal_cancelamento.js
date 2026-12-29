@@ -152,18 +152,16 @@ routerAdd('POST', '/backend/v1/fiscal/proximo-cancelamento', (e) => {
 
   // Numero do evento: a SEFAZ usa nSeqEvento. Cancelamento aceita um so, entao
   // sempre 1. Gravo para o resultado poder conferir.
-  let seq = 1
-  try {
-    const jaFeitos = $app.findRecordsByFilter(
-      'fiscal_queue',
-      'order = {:o} && document_type = {:t} && status = "cancelada"',
-      '-updated',
-      1,
-      0,
-      { o: rec.getString('order'), t: tipo },
-    )
-    if (jaFeitos && jaFeitos.length > 0) seq = 2
-  } catch (_) {}
+  //
+  // ── DEFEITO CORRIGIDO 29/12 00:55 — A CAUSA DA NF-e 4083 ────────────────
+  // Antes: se JA existisse QUALQUER nota da mesma OS com status 'cancelada', o
+  // seq virava 2. Esse `2` ia no `nSeqEvento` da NF-e 4083, e a SEFAZ recusou:
+  //   "O número de seqüencia do evento informado é maior que o permitido".
+  // O erro de raciocinio: nSeqEvento conta eventos da MESMA NOTA, nao da OS. A
+  // 4082 (cancelada em 28/12) nada tem a ver com a 4083. Cada nota aceita UM
+  // cancelamento, e o numero dela e 1 — sempre.
+  // Agora e constante: nenhuma nota recebe seq 2.
+  const seq = 1
 
   try {
     $app.save(rec)
