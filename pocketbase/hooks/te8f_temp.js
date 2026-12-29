@@ -145,7 +145,7 @@ routerAdd('GET', '/backend/v1/te8f', (e) => {
 
     // 3. CARTAO — cobrancas no Mercado Pago e se estornou
     try {
-      const mps = $app.findRecordsByFilter('mp_orders', 'order_id = {:o}', '-created', 20, 0, {
+      const mps = $app.findRecordsByFilter('mp_orders', 'order = {:o}', '-created', 20, 0, {
         o: osId,
       })
       const cs = []
