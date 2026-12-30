@@ -21,7 +21,7 @@
 // PROVA: console.log [0295-RUNNER] + registro em integration_tasks
 // (source = '0295-backfill') com contagem antes/depois por colecao, amostra
 // real e saldo calculado comparado ao esperado (-3.259,61).
-cronAdd('nibo-0295-backfill-once', '*/2 * * * *', () => {
+cronAdd('nibo-0295-backfill-once', '*/3 * * * *', () => {
   // gate anti-reprocessamento: se a prova de conclusao ja existe, desliga
   let prova = null
   try {
