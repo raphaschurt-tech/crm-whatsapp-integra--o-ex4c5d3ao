@@ -131,6 +131,21 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
   let atualizados = 0
   let erros = 0
   let semCat = 0
+  let restaurados = 0
+
+  // De-para de conta bancária: nibo_account_id (bank_accounts) -> id no CRM.
+  // Serve para PREENCHER o vínculo (na criação, ou em registro sem vínculo
+  // quando o Nibo manda a conta). O sync NUNCA apaga nem troca um
+  // bank_account_id preenchido (guard 30/12/2026 — o reimport das 09:00
+  // limpou todos os vínculos e o cartão Saldo foi a R$ 0).
+  const contaPorNibo = {}
+  try {
+    const bas = $app.findRecordsByFilter('bank_accounts', 'id != ""', '', 200, 0)
+    for (let i = 0; i < bas.length; i++) {
+      const nid = String(bas[i].getString('nibo_account_id') || '').trim()
+      if (nid) contaPorNibo[nid] = bas[i].id
+    }
+  } catch (_) {}
 
   function upsert(col, item, baixas) {
     const sid = String(item.scheduleId || '')
@@ -160,6 +175,26 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
       String((item.stakeholder && item.stakeholder.name) || '').slice(0, 200),
     )
     if (crmCat) rec.set('category', crmCat)
+    // GUARD DO VÍNCULO (30/12/2026): o vínculo com conta bancária só se
+    // escreve na CRIAÇÃO, ou para PREENCHER um registro sem vínculo quando o
+    // Nibo de fato manda a conta (accountId). NUNCA apaga nem troca vínculo
+    // preenchido no reimport.
+    const accNibo = String(
+      item.accountId ||
+        (item.account && item.account.id) ||
+        (baixas[sid] && baixas[sid].accountId) ||
+        '',
+    )
+    const contaCrm = accNibo ? contaPorNibo[accNibo] || '' : ''
+    if (existente) {
+      if (!String(existente.getString('bank_account_id') || '').trim() && contaCrm) {
+        rec.set('bank_account_id', contaCrm)
+        restaurados++
+      }
+      // com vínculo: não toca — o valor herdado do registro existente fica.
+    } else if (contaCrm) {
+      rec.set('bank_account_id', contaCrm)
+    }
     rec.set('origin', 'nibo')
     rec.set('nibo_schedule_id', sid)
     rec.set('nibo_sync_status', 'importado')
@@ -192,7 +227,11 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
     const baixasDeb = {}
     for (let i = 0; i < pag.itens.length; i++) {
       const s = String(pag.itens[i].scheduleId || '')
-      if (s && !baixasDeb[s]) baixasDeb[s] = { date: pag.itens[i].date }
+      if (s && !baixasDeb[s])
+        baixasDeb[s] = {
+          date: pag.itens[i].date,
+          accountId: String(pag.itens[i].accountId || ''),
+        }
     }
     for (let i = 0; i < deb.itens.length; i++) upsert('accounts_payable', deb.itens[i], baixasDeb)
 
@@ -205,7 +244,11 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
     const baixasCre = {}
     for (let i = 0; i < rec.itens.length; i++) {
       const s = String(rec.itens[i].scheduleId || '')
-      if (s && !baixasCre[s]) baixasCre[s] = { date: rec.itens[i].date }
+      if (s && !baixasCre[s])
+        baixasCre[s] = {
+          date: rec.itens[i].date,
+          accountId: String(rec.itens[i].accountId || ''),
+        }
     }
     for (let i = 0; i < cre.itens.length; i++)
       upsert('accounts_receivable', cre.itens[i], baixasCre)
@@ -221,6 +264,8 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
         ' novo(s), ' +
         atualizados +
         ' atualizado(s), ' +
+        restaurados +
+        ' vinculo(s) de conta restaurado(s), ' +
         semCat +
         ' sem categoria, ' +
         erros +
@@ -234,6 +279,8 @@ cronAdd('nibo-sync-diario', '0 9 * * *', () => {
       criados +
       ' atualizados=' +
       atualizados +
+      ' vinculosRestaurados=' +
+      restaurados +
       ' semCategoria=' +
       semCat +
       ' erros=' +

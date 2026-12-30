@@ -238,8 +238,23 @@ routerAdd(
       receber: { lidos: 0, criados: 0, atualizados: 0, sem_categoria: 0, sem_fornecedor: 0 },
       categorias_linkadas: categoriasLinkadas,
       contatos_linkados: contatosLinkados,
+      vinculos_restaurados: 0,
       erros: [],
     }
+
+    // De-para de conta bancária: nibo_account_id (bank_accounts) -> id no CRM.
+    // Serve para PREENCHER o vínculo (na criação, ou em registro sem vínculo
+    // quando o Nibo manda a conta). O sync NUNCA apaga nem troca um
+    // bank_account_id preenchido (guard 30/12/2026 — o reimport das 09:00
+    // limpou todos os vínculos e o cartão Saldo foi a R$ 0).
+    const contaPorNibo = {}
+    try {
+      const bas = $app.findRecordsByFilter('bank_accounts', 'id != ""', '', 200, 0)
+      for (let i = 0; i < bas.length; i++) {
+        const nid = String(bas[i].getString('nibo_account_id') || '').trim()
+        if (nid) contaPorNibo[nid] = bas[i].id
+      }
+    } catch (_) {}
 
     function upsertSchedule(col, item, baixas) {
       const sid = String(item.scheduleId || '')
@@ -299,6 +314,26 @@ routerAdd(
         if (crmCli) rec.set('customer', crmCli)
       }
       if (crmCatFinal) rec.set('category', crmCatFinal)
+      // GUARD DO VÍNCULO (30/12/2026): o vínculo com conta bancária só se
+      // escreve na CRIAÇÃO, ou para PREENCHER um registro sem vínculo quando o
+      // Nibo de fato manda a conta (accountId). NUNCA apaga nem troca vínculo
+      // preenchido no reimport.
+      const accNibo = String(
+        item.accountId ||
+          (item.account && item.account.id) ||
+          (baixas[sid] && baixas[sid].accountId) ||
+          '',
+      )
+      const contaCrm = accNibo ? contaPorNibo[accNibo] || '' : ''
+      if (existente) {
+        if (!String(existente.getString('bank_account_id') || '').trim() && contaCrm) {
+          rec.set('bank_account_id', contaCrm)
+          resumo.vinculos_restaurados++
+        }
+        // com vínculo: não toca — o valor herdado do registro existente fica.
+      } else if (contaCrm) {
+        rec.set('bank_account_id', contaCrm)
+      }
       rec.set('origin', 'nibo')
       rec.set('nibo_schedule_id', sid)
       rec.set('nibo_sync_status', 'importado')
@@ -347,7 +382,8 @@ routerAdd(
         for (let i = 0; i < b.itens.length; i++) {
           const p = b.itens[i]
           const s = String(p.scheduleId || '')
-          if (s && !baixasDeb[s]) baixasDeb[s] = { date: p.date, value: p.value }
+          if (s && !baixasDeb[s])
+            baixasDeb[s] = { date: p.date, value: p.value, accountId: String(p.accountId || '') }
         }
       } catch (_) {}
 
@@ -375,7 +411,8 @@ routerAdd(
         for (let i = 0; i < b.itens.length; i++) {
           const p = b.itens[i]
           const s = String(p.scheduleId || '')
-          if (s && !baixasCre[s]) baixasCre[s] = { date: p.date, value: p.value }
+          if (s && !baixasCre[s])
+            baixasCre[s] = { date: p.date, value: p.value, accountId: String(p.accountId || '') }
         }
       } catch (_) {}
 
