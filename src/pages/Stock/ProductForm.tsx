@@ -34,7 +34,7 @@ interface FamilyCompositionState {
 export default function ProductForm() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { markDirty } = useTabState()
+  const { markDirty, closeTab } = useTabState()
 
   const [name, setName] = useState('')
   const [sku, setSku] = useState('')
@@ -286,7 +286,14 @@ export default function ProductForm() {
 
       markDirty(false)
       toast({ title: 'Produto salvo com sucesso!' })
-      navigate('/produtos')
+      // Pedido do dono: ao salvar a EDIÇÃO de produto com sucesso, fechar a
+      // aba automaticamente (o toast sobrevive ao fechamento). Em erro, o
+      // catch acima mantém a aba aberta para correção.
+      if (isEditing) {
+        closeTab()
+      } else {
+        navigate('/produtos')
+      }
     } catch (_) {
       toast({
         title: 'Erro ao salvar produto. Verifique se o SKU é único.',
