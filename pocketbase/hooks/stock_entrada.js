@@ -367,8 +367,10 @@ routerAdd(
         let loc = ''
         let estoque = 0
         let reservado = 0
+        let supplierCode = ''
         try {
           const p = $app.findRecordById('products', it.getString('product'))
+          supplierCode = String(p.getString('supplier_code') || '')
           loc =
             String(p.getString('location_1') || '') +
             (p.getString('location_2') ? '-' + p.getString('location_2') : '') +
@@ -380,6 +382,7 @@ routerAdd(
           id: it.id,
           product_id: it.getString('product'),
           sku: it.getString('sku'),
+          supplier_code: supplierCode,
           nome: it.getString('product_name'),
           code_read: it.getString('code_read'),
           quantity: q,

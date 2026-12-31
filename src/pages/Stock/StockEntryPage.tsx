@@ -28,6 +28,7 @@ type ItemEntrada = {
   id: string
   product_id: string
   sku: string
+  supplier_code?: string
   nome: string
   code_read: string
   quantity: number
@@ -876,7 +877,7 @@ export default function StockEntryPage() {
             <table className="w-full text-sm">
               <thead className="bg-muted">
                 <tr>
-                  <th className="text-left p-2">SKU</th>
+                  <th className="text-left p-2">SKU fornecedor</th>
                   <th className="text-left p-2">Produto</th>
                   <th className="text-right p-2">Qtd</th>
                   <th className="text-left p-2">Localização</th>
@@ -895,7 +896,7 @@ export default function StockEntryPage() {
                 )}
                 {itens.map((it) => (
                   <tr key={it.id} className="border-t">
-                    <td className="p-2 font-mono">{it.sku}</td>
+                    <td className="p-2 font-mono">{it.supplier_code ? it.supplier_code : '—'}</td>
                     <td className="p-2">{it.nome}</td>
                     <td className="p-2 text-right">
                       <Input
