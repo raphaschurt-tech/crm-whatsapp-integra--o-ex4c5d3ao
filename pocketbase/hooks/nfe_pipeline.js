@@ -1726,13 +1726,20 @@ routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
       }
     }
 
-    // Preço sugerido: fórmula padrão (família vazia => fator 3,6), igual ao reconcile-match.
-    const suggestedPrice = unitCost > 0 ? Math.ceil(Math.round(unitCost * 3.6 * 100) / 10) / 10 : 0
+    // Preço sugerido: mesma fórmula do dono usada no reconcile-match
+    // (COXIM x 2,8 / resto x 3,6), arredondando para cima no próximo 10 centavos.
+    const ehCoximNovo =
+      String(family || '')
+        .toUpperCase()
+        .indexOf('COXIM') === 0
+    const markupNovo = ehCoximNovo ? 2.8 : 3.6
+    const suggestedPrice =
+      unitCost > 0 ? Math.ceil(Math.round(unitCost * markupNovo * 100) / 10) / 10 : 0
 
     queueRec.set('product', productRec.id)
     queueRec.set('sku', sku)
     queueRec.set('family', family)
-    queueRec.set('margin_factor', 3.6)
+    queueRec.set('margin_factor', markupNovo)
     queueRec.set('suggested_sell_price', suggestedPrice)
     queueRec.set('status', 'aplicado')
     queueRec.set('item_type', 'preco_sugerido')
