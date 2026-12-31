@@ -49,6 +49,43 @@ type Ambiguo = {
   estoque: number
 }
 
+// PERSISTÊNCIA DA CONFERÊNCIA (pedido 31/12): ele sai da página para fazer
+// conciliação ou qualquer outra coisa e, ao voltar, NÃO pode perder o que
+// estava bipando. Os itens ficam no servidor (sessão de entrada); aqui só
+// guardamos o estado da tela — sessão aberta, nota selecionada e a última
+// conferência — para restaurar exatamente como estava ao remontar a página.
+type SessaoPersistida = {
+  sessaoId: string
+  codigoSessao: string
+  origin: 'nota' | 'os'
+  reference: string
+  supplier: string
+  notaId: string
+  conferencia: any | null
+}
+
+const SESSAO_STORAGE_KEY = 'stock_entrada_sessao_v1'
+
+const salvarSessaoPersistida = (s: SessaoPersistida | null) => {
+  try {
+    if (!s || !s.sessaoId) sessionStorage.removeItem(SESSAO_STORAGE_KEY)
+    else sessionStorage.setItem(SESSAO_STORAGE_KEY, JSON.stringify(s))
+  } catch (_) {
+    // storage cheio/indisponível: a página funciona sem persistência
+  }
+}
+
+const lerSessaoPersistida = (): SessaoPersistida | null => {
+  try {
+    const raw = sessionStorage.getItem(SESSAO_STORAGE_KEY)
+    if (!raw) return null
+    const s = JSON.parse(raw)
+    return s && s.sessaoId ? (s as SessaoPersistida) : null
+  } catch (_) {
+    return null
+  }
+}
+
 /**
  * ENTRADA DE ESTOQUE — pedido do Raphael em 22/12/2026 (voz).
  *
@@ -260,9 +297,39 @@ export default function StockEntryPage() {
       const r = await pb.send<any>('/backend/v1/stock/entrada/notas', { method: 'GET' })
       setNotas(r.notas || [])
     } catch (_) {
-      // lista de notas e auxiliar: se falhar, ele confere sem a nota
+      // lista de notas é auxiliar: se falhar, ele confere sem a nota
     }
   }, [])
+
+  // RESTAURAR AO VOLTAR (31/12): se havia uma conferência em curso nesta aba do
+  // navegador, reabre a sessão, recarrega os itens bipados do servidor e devolve
+  // a nota selecionada + a conferência exatamente como estavam.
+  useEffect(() => {
+    const salvo = lerSessaoPersistida()
+    if (!salvo) return
+    setSessaoId(salvo.sessaoId)
+    setCodigoSessao(salvo.codigoSessao || '')
+    setOrigin(salvo.origin === 'os' ? 'os' : 'nota')
+    setReference(salvo.reference || '')
+    setSupplier(salvo.supplier || '')
+    setNotaId(salvo.notaId || '')
+    setConferencia(salvo.conferencia || null)
+    carregarItens(salvo.sessaoId)
+  }, [carregarItens])
+
+  // Guarda o estado da conferência a cada mudança (sessão, nota, conferência).
+  useEffect(() => {
+    if (!sessaoId) return
+    salvarSessaoPersistida({
+      sessaoId,
+      codigoSessao,
+      origin,
+      reference,
+      supplier,
+      notaId,
+      conferencia,
+    })
+  }, [sessaoId, codigoSessao, origin, reference, supplier, notaId, conferencia])
 
   const conferir = useCallback(async () => {
     if (!sessaoId) return
@@ -391,6 +458,9 @@ export default function StockEntryPage() {
         method: 'POST',
         body: { session_id: sessaoId, nfe_id: notaId || '' },
       })
+      // Entrada gravada com sucesso: a conferência desta nota acabou — limpa o
+      // estado persistido para não reabrir a sessão finalizada ao voltar.
+      salvarSessaoPersistida(null)
       setRelatorio(r.relatorio || [])
       setResumo({ itens: r.total_itens, qtd: r.total_quantidade })
       toast({
@@ -497,6 +567,7 @@ export default function StockEntryPage() {
   }
 
   const novaEntrada = () => {
+    salvarSessaoPersistida(null)
     setSessaoId('')
     setCodigoSessao('')
     setReference('')
@@ -504,6 +575,8 @@ export default function StockEntryPage() {
     setItens([])
     setRelatorio(null)
     setResumo(null)
+    setNotaId('')
+    setConferencia(null)
   }
 
   // Produto sem endereco: pede a sugestao de caixa (coluna da montadora, a
@@ -938,7 +1011,16 @@ export default function StockEntryPage() {
                         {l.situacao === 'ok' ? (
                           <Badge variant="secondary">ok</Badge>
                         ) : l.situacao === 'nao_veio' ? (
-                          <Badge variant="destructive">não veio</Badge>
+                          // RÓTULO (31/12): casou com o catálogo mas ainda não
+                          // foi bipado — antes dizia "não veio" (vermelho) e
+                          // confundia. O casamento funcionou: é "conciliado".
+                          // O que falta bipar fica no resumo "Faltando: N".
+                          <Badge
+                            variant="outline"
+                            className="bg-blue-50 text-blue-700 border-blue-200"
+                          >
+                            conciliado
+                          </Badge>
                         ) : l.situacao === 'faltou' ? (
                           <Badge variant="destructive">faltou</Badge>
                         ) : l.situacao === 'veio_a_mais' ? (
@@ -958,7 +1040,11 @@ export default function StockEntryPage() {
             <div className="text-sm text-muted-foreground">
               {itens.length} itens · {totalQtd} peças
             </div>
-            <Button onClick={finalizar} disabled={salvando || itens.length === 0}>
+            <Button
+              onClick={finalizar}
+              disabled={salvando || itens.length === 0}
+              aria-label="Finalizar e dar entrada no estoque"
+            >
               <Save className="h-4 w-4 mr-2" />{' '}
               {salvando ? 'Gravando...' : 'Finalizar e dar entrada'}
             </Button>
