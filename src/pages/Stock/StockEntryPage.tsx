@@ -877,6 +877,7 @@ export default function StockEntryPage() {
             <table className="w-full text-sm">
               <thead className="bg-muted">
                 <tr>
+                  <th className="text-left p-2">SKU</th>
                   <th className="text-left p-2">SKU fornecedor</th>
                   <th className="text-left p-2">Produto</th>
                   <th className="text-right p-2">Qtd</th>
@@ -889,13 +890,14 @@ export default function StockEntryPage() {
               <tbody>
                 {itens.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="p-4 text-center text-muted-foreground">
+                    <td colSpan={8} className="p-4 text-center text-muted-foreground">
                       {carregando ? 'Carregando...' : 'Nenhum item ainda. Bipe o primeiro código.'}
                     </td>
                   </tr>
                 )}
                 {itens.map((it) => (
                   <tr key={it.id} className="border-t">
+                    <td className="p-2 font-mono">{it.sku || '—'}</td>
                     <td className="p-2 font-mono">{it.supplier_code ? it.supplier_code : '—'}</td>
                     <td className="p-2">{it.nome}</td>
                     <td className="p-2 text-right">
