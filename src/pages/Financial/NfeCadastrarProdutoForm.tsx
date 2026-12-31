@@ -1,10 +1,18 @@
-import React, { useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import { formatCurrency } from '@/lib/whatsapp'
 import { createProductFromItem } from '@/services/financial'
+import { getLightFamilyNames } from '@/services/families'
 import type { NfePriceQueueItem } from '@/types/crm'
 
 export interface NfeCadastrarProdutoFormProps {
@@ -15,21 +23,75 @@ export interface NfeCadastrarProdutoFormProps {
 
 // Formulário "Cadastrar a partir do XML" dentro do modal de Reconciliação de Item.
 // Cria o produto ativo, grava o aprendizado (CNPJ + cProd -> SKU) e reconcilia o item.
+// Regras do dono: família OBRIGATÓRIA (produto sem família não é aceito) e marca
+// selecionada apenas entre as já cadastradas (sem digitação livre).
 export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarProdutoFormProps) {
   const { toast } = useToast()
   const [name, setName] = useState(item.description || '')
   const [ncm, setNcm] = useState((item.ncm || '').replace(/\D/g, ''))
   const [ean, setEan] = useState('')
+  const [family, setFamily] = useState('')
   const [brand, setBrand] = useState('')
   const [saving, setSaving] = useState(false)
 
+  const [familyOptions, setFamilyOptions] = useState<string[]>([])
+  const [brandOptions, setBrandOptions] = useState<string[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+    const loadOptions = async () => {
+      try {
+        const [fams, prods] = await Promise.all([
+          getLightFamilyNames(),
+          import('@/services/products').then((m) => m.getProducts()),
+        ])
+        if (cancelled) return
+        setFamilyOptions(fams)
+        const brands = new Set<string>()
+        for (const p of prods) {
+          const b = (p.brand || '').trim()
+          if (b) brands.add(b)
+        }
+        setBrandOptions(Array.from(brands).sort((a, b) => a.localeCompare(b)))
+      } catch (_) {
+        if (!cancelled) {
+          setFamilyOptions([])
+          setBrandOptions([])
+        }
+      }
+    }
+    loadOptions()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const canSubmit = useMemo(() => Boolean(name.trim() && family && !saving), [name, family, saving])
+
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!name.trim() || saving) return
+    if (!name.trim()) {
+      toast({
+        title: 'Descrição obrigatória',
+        description: 'Informe a descrição do produto, incluindo o carro/aplicação.',
+        variant: 'destructive',
+      })
+      return
+    }
+    if (!family) {
+      toast({
+        title: 'Família obrigatória',
+        description: 'Todo produto cadastrado no CRM deve estar vinculado a uma família.',
+        variant: 'destructive',
+      })
+      return
+    }
+    if (saving) return
     setSaving(true)
     try {
       const res = await createProductFromItem(item.id, {
         name: name.trim(),
+        family: family,
         brand: brand.trim(),
         ean: ean.trim(),
         ncm: ncm.trim(),
@@ -87,23 +149,58 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
           className="h-9 text-xs"
         />
         <p className="text-[10px] text-slate-400">
-          Vem da descrição do XML; pode ser editada antes de salvar.
+          Vem da descrição do XML e continua editável — o XML não traz o carro/aplicação: inclua
+          aqui o carro a que o produto se aplica antes de salvar.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-1">
+          <Label htmlFor="cadx-family" className="text-xs font-bold text-slate-700">
+            Família <span className="text-red-600">*</span>
+          </Label>
+          <Select value={family} onValueChange={setFamily} required>
+            <SelectTrigger id="cadx-family" className="h-9 text-xs w-full">
+              <SelectValue placeholder="Selecione a família..." />
+            </SelectTrigger>
+            <SelectContent className="max-h-60">
+              {familyOptions.length === 0 ? (
+                <div className="px-3 py-2 text-xs text-slate-400">Nenhuma família cadastrada.</div>
+              ) : (
+                familyOptions.map((f) => (
+                  <SelectItem key={f} value={f} className="text-xs">
+                    {f}
+                  </SelectItem>
+                ))
+              )}
+            </SelectContent>
+          </Select>
+          <p className="text-[10px] text-slate-400">
+            Obrigatório — todo produto cadastrado no CRM deve estar vinculado a uma família.
+          </p>
+        </div>
         <div className="space-y-1">
           <Label htmlFor="cadx-brand" className="text-xs font-bold text-slate-700">
             Marca
           </Label>
-          <Input
-            id="cadx-brand"
-            type="text"
-            value={brand}
-            onChange={(e) => setBrand(e.target.value)}
-            autoComplete="off"
-            className="h-9 text-xs"
-          />
+          <Select value={brand} onValueChange={setBrand}>
+            <SelectTrigger id="cadx-brand" className="h-9 text-xs w-full">
+              <SelectValue placeholder="Selecione a marca..." />
+            </SelectTrigger>
+            <SelectContent className="max-h-60">
+              <SelectItem value="none" className="text-xs text-slate-400">
+                Sem marca
+              </SelectItem>
+              {brandOptions.map((b) => (
+                <SelectItem key={b} value={b} className="text-xs">
+                  {b}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-[10px] text-slate-400">
+            Somente marcas já cadastradas (ex.: DPA, Jahu, Axos) — sem digitação livre.
+          </p>
         </div>
         <div className="space-y-1">
           <Label htmlFor="cadx-ncm" className="text-xs font-bold text-slate-700">
@@ -143,7 +240,7 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
         <Button
           type="submit"
           size="sm"
-          disabled={saving || !name.trim()}
+          disabled={!canSubmit}
           className="bg-amber-600 hover:bg-amber-700 text-white font-semibold"
         >
           {saving ? 'Cadastrando...' : 'Cadastrar produto e reconciliar'}

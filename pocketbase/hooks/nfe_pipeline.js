@@ -1581,8 +1581,37 @@ routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
   }
 
   const brand = String(reqData.brand || '').trim()
+  const family = String(reqData.family || '').trim()
   const ean = String(reqData.ean || '').replace(/\D/g, '')
   const ncmInput = String(reqData.ncm || '').replace(/\D/g, '')
+
+  // Regra do dono: TODO produto cadastrado no CRM deve estar vinculado a uma família —
+  // sem família não salva.
+  if (!family) {
+    return e.json(400, {
+      success: false,
+      error:
+        'Família é obrigatória: todo produto cadastrado no CRM deve estar vinculado a uma família.',
+    })
+  }
+
+  // Regra do dono: marca NÃO é digitação livre — deve ser uma marca já cadastrada no catálogo
+  // (ex.: DPA, Jahu, Axos).
+  if (brand) {
+    let brandOk = false
+    try {
+      $app.findFirstRecordByFilter('products', 'brand != "" && brand = {:b}', { b: brand })
+      brandOk = true
+    } catch (_) {
+      brandOk = false
+    }
+    if (!brandOk) {
+      return e.json(400, {
+        success: false,
+        error: 'Marca inválida: selecione uma marca já cadastrada no sistema.',
+      })
+    }
+  }
 
   const authUser = e.auth
   const userId = authUser ? authUser.id : ''
@@ -1642,6 +1671,7 @@ routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
       'Cadastrado a partir do item do XML' + (supplierName ? ' (' + supplierName + ')' : ''),
     )
     productRec.set('brand', brand)
+    productRec.set('sou_family', family)
     productRec.set('barcode', ean)
     productRec.set('ncm', ncm)
     productRec.set('supplier', supplierName)
@@ -1701,7 +1731,7 @@ routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
 
     queueRec.set('product', productRec.id)
     queueRec.set('sku', sku)
-    queueRec.set('family', '')
+    queueRec.set('family', family)
     queueRec.set('margin_factor', 3.6)
     queueRec.set('suggested_sell_price', suggestedPrice)
     queueRec.set('status', 'aplicado')

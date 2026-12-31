@@ -485,6 +485,7 @@ export async function reconcileMatchItem(
 
 export interface CreateProductFromItemInput {
   name: string
+  family: string
   brand?: string
   ean?: string
   ncm?: string
