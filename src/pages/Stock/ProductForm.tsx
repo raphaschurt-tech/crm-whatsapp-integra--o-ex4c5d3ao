@@ -214,11 +214,13 @@ export default function ProductForm() {
     )
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  // Salvamento compartilhado por "Salvar Produto" e "Aplicar":
+  // mesma validação, mesmas chamadas de API e mesmas mensagens de erro.
+  // Retorna true quando tudo foi gravado com sucesso.
+  const persistChanges = async (): Promise<boolean> => {
     if (!name || !sku) {
       toast({ title: 'Preencha nome e SKU', variant: 'destructive' })
-      return
+      return false
     }
 
     if (!isPurchased && !isProduced && !isComponent) {
@@ -227,7 +229,7 @@ export default function ProductForm() {
         description: 'Marque pelo menos uma das opções: Comprado, Produzido ou Composto (insumo).',
         variant: 'destructive',
       })
-      return
+      return false
     }
 
     setLoading(true)
@@ -284,24 +286,44 @@ export default function ProductForm() {
         await saveProductCost(savedProductId, { cost })
       }
 
-      markDirty(false)
-      toast({ title: 'Produto salvo com sucesso!' })
-      // Pedido do dono: ao salvar a EDIÇÃO de produto com sucesso, fechar a
-      // aba automaticamente (o toast sobrevive ao fechamento). Em erro, o
-      // catch acima mantém a aba aberta para correção.
-      if (isEditing) {
-        closeTab()
-      } else {
-        navigate('/produtos')
-      }
+      return true
     } catch (_) {
       toast({
         title: 'Erro ao salvar produto. Verifique se o SKU é único.',
         variant: 'destructive',
       })
+      return false
     } finally {
       setLoading(false)
     }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const ok = await persistChanges()
+    if (!ok) return
+
+    markDirty(false)
+    toast({ title: 'Produto salvo com sucesso!' })
+    // Pedido do dono: ao salvar a EDIÇÃO de produto com sucesso, fechar a
+    // aba automaticamente (o toast sobrevive ao fechamento). Em erro, o
+    // catch acima mantém a aba aberta para correção.
+    if (isEditing) {
+      closeTab()
+    } else {
+      navigate('/produtos')
+    }
+  }
+
+  // Pedido do dono: botão "Aplicar" salva as alterações SEM fechar a aba —
+  // mesmo salvamento do "Salvar Produto" (validação, API, mensagens de erro),
+  // mas o usuário continua editando na mesma tela.
+  const handleApply = async () => {
+    const ok = await persistChanges()
+    if (!ok) return
+
+    markDirty(false)
+    toast({ title: 'Produto salvo com sucesso!' })
   }
 
   return (
@@ -762,6 +784,17 @@ export default function ProductForm() {
         )}
 
         <div className="flex justify-end gap-3 pt-2">
+          {isEditing && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={loading}
+              onClick={handleApply}
+              className="border-emerald-500 text-emerald-700 hover:bg-emerald-50 font-semibold"
+            >
+              {loading ? 'Salvando...' : 'Aplicar'}
+            </Button>
+          )}
           <Button type="button" variant="outline" onClick={() => navigate('/produtos')}>
             Cancelar
           </Button>
