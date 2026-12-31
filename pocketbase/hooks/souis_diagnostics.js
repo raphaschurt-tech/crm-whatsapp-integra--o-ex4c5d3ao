@@ -558,6 +558,15 @@ routerAdd('POST', '/backend/v1/souis/sync', (e) => {
       existingRecord = null
     }
 
+    // [BLINDAGEM-SOUIS] Produto criado a partir do XML (supplier_code_source='xml',
+    // sem external_id) nunca e' tocado por esta sincronizacao manual — mesmo
+    // tratamento do sync automatico em souis_sync_cron.js.
+    if (existingRecord && existingRecord.getString('supplier_code_source') === 'xml') {
+      console.log(
+        '[BLINDAGEM-SOUIS] SKU ' + sku + ' pertence a produto criado do XML — sync ignora.',
+      )
+      continue
+    }
     if (existingRecord) {
       try {
         const wasInactive = existingRecord.get('is_active') === false

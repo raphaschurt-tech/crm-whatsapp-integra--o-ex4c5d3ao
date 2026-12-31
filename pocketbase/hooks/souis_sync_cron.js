@@ -582,6 +582,33 @@ cronAdd('souis-view-sync-scheduled', '0 15,18 * * 1-5', () => {
 
     try {
       const existing = $app.findFirstRecordByData('products', 'sku', sku)
+      // [BLINDAGEM-SOUIS] Produto criado a partir do XML (rota create-product-from-item
+      // grava supplier_code_source='xml' e sync_locked=true, SEM external_id) nunca é
+      // tocado pela sync: nem cadastro (reduced_code/barcode/nome/marca/família já
+      // protegidos pela trava), nem preço/custo/estoque. Se um COD_PROD do SOU.IS
+      // colidir com o SKU sequencial do CRM, o produto do CRM tem prioridade e o
+      // SOU.IS correspondente NÃO é criado nesta rodada (log abaixo).
+      if (existing.getString('supplier_code_source') === 'xml') {
+        console.log(
+          '[BLINDAGEM-SOUIS] SKU ' +
+            sku +
+            ' pertence a produto criado do XML — sync do SOU.IS ignora este SKU.',
+        )
+        continue
+      }
+      // [BLINDAGEM-SOUIS] Produto criado a partir do XML (rota create-product-from-item
+      // grava supplier_code_source='xml' e sync_locked=true, SEM external_id) nunca é
+      // tocado pela sync — nem cadastro, nem preco/custo/estoque. Se um COD_PROD do
+      // SOU.IS colidir com o SKU sequencial do CRM, o produto do CRM tem prioridade
+      // e o SOU.IS correspondente NAO e' criado nesta rodada (log abaixo).
+      if (existing.getString('supplier_code_source') === 'xml') {
+        console.log(
+          '[BLINDAGEM-SOUIS] SKU ' +
+            sku +
+            ' pertence a produto criado do XML — sync do SOU.IS ignora este SKU.',
+        )
+        continue
+      }
       const wasInactive = existing.get('is_active') === false
 
       // TRAVA DO CADASTRO (24/12/2026): a trava e' o PADRAO para produto do

@@ -166,7 +166,10 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
           p.is_active !== false &&
           (p.sku.toLowerCase().includes(q) ||
             p.name.toLowerCase().includes(q) ||
-            (p.reduced_code && p.reduced_code.toLowerCase().includes(q))),
+            (p.reduced_code && p.reduced_code.toLowerCase().includes(q)) ||
+            // [BARCODE-SEARCH] Casar também por código de barras (EAN capturado do XML
+            // cai aqui quando o item seguinte da mesma nota for escaneado/buscado).
+            (p.barcode && p.barcode.toLowerCase().includes(q))),
       )
       setProductList(filtered.slice(0, 15))
     } catch {

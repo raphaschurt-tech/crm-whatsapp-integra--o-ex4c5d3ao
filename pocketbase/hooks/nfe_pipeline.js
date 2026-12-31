@@ -149,6 +149,10 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
       const xProd = extractXmlTag(prodBlock, 'xProd')
       const ncm = extractXmlTag(prodBlock, 'NCM')
       const cfop = extractXmlTag(prodBlock, 'CFOP')
+      // EAN do XML: cEAN (codigo do produto) e cEANTrib (codigo tributario).
+      // "SEM GTIN" ou vazio = nao tem — quem decide o que preencher e o form.
+      const cEAN = String(extractXmlTag(prodBlock, 'cEAN') || '').trim()
+      const cEANTrib = String(extractXmlTag(prodBlock, 'cEANTrib') || '').trim()
       const qCom = Number(
         extractXmlTag(prodBlock, 'qCom') || extractXmlTag(prodBlock, 'qTrib') || 0,
       )
@@ -206,6 +210,8 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
         tax_origin: taxOrigin,
         has_st: temSt,
         cest: cestItem,
+        cEAN: cEAN,
+        cEANTrib: cEANTrib,
       })
     }
 
@@ -248,6 +254,8 @@ routerAdd('POST', '/backend/v1/nfe/upload', (e) => {
           tax_origin: item.tax_origin || 'ausente',
           has_st: item.has_st,
           cest: item.cest || '',
+          cEAN: item.cEAN || '',
+          cEANTrib: item.cEANTrib || '',
           occurrences: 1,
         }
       } else {
@@ -1642,14 +1650,23 @@ routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
     const unitCost = Number(queueRec.get('unit_cost')) || 0
     const ncm = ncmInput || queueRec.getString('ncm') || ''
 
-    // SKU = código do fornecedor limpo; se já existir, acrescenta um sufixo aleatório.
-    const skuBase =
-      supplierCode
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '')
-        .slice(0, 20) || 'XML'
-    let sku = skuBase
-    for (let t = 0; t < 5; t++) {
+    // [SKU-SEQ] SKU do CRM é gerado SEQUENCIALMENTE aqui, NUNCA derivado do
+    // cProd do fornecedor. Base = maior SKU numérico do catálogo (SKUs do
+    // SOU.IS são numéricos sequenciais) + 1; em colisão, incrementa até achar.
+    // O código do fornecedor vai para reduced_code e supplier_code — não para o SKU.
+    // ATENÇÃO: o filtro do PocketBase NÃO tem operador regex ('~' é LIKE), então
+    // pegamos os 200 maiores SKUs (ordenados desc) e calculamos o máximo numérico
+    // em JS — cobre o catálogo SOU.IS, cujos SKUs são numéricos sequenciais.
+    let maxNum = 0
+    try {
+      const skuRows = $app.findRecordsByFilter('products', "sku != ''", '-sku', 200, 0)
+      for (let i = 0; i < skuRows.length; i++) {
+        const s = Number(skuRows[i].getString('sku'))
+        if (!isNaN(s) && s > maxNum) maxNum = s
+      }
+    } catch (_) {}
+    let sku = String(maxNum + 1)
+    for (let t = 0; t < 50; t++) {
       let taken = false
       try {
         $app.findFirstRecordByFilter('products', 'sku = {:s}', { s: sku })
@@ -1658,7 +1675,7 @@ routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
         taken = false
       }
       if (!taken) break
-      sku = skuBase + '-' + Math.random().toString(36).substring(2, 6).toUpperCase()
+      sku = String(Number(sku) + 1)
     }
 
     // Cria o produto (ativo). Preço 0 = "sob consulta" (regra de produto).
@@ -1676,7 +1693,14 @@ routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
     productRec.set('ncm', ncm)
     productRec.set('supplier', supplierName)
     productRec.set('supplier_code', supplierCode)
+    // [REDUCED-CODE] Código reduzido do produto = código do fornecedor (cProd do XML).
+    // O SKU ficou sequencial (acima); o cProd mora aqui.
+    productRec.set('reduced_code', supplierCode)
+    // [BLINDAGEM-SOUIS] Marcador de origem XML: o sync do SOU.IS (souis_sync_cron.js)
+    // vê supplier_code_source='xml' e pula este produto inteiro — nunca toca
+    // reduced_code/barcode/nome/marca nem preço/custo/estoque dele.
     productRec.set('supplier_code_source', 'xml')
+    productRec.set('sync_locked', true)
     productRec.set('product_type', 'comprado')
     productRec.set('is_purchased', true)
     productRec.set('is_active', true)

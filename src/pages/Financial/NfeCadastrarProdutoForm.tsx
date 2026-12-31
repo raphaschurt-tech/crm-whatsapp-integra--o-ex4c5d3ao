@@ -21,6 +21,21 @@ export interface NfeCadastrarProdutoFormProps {
   onSaved: () => void
 }
 
+/**
+ * EAN capturado do XML (cEAN/cEANTrib gravados no raw_item_data do item da
+ * fila pelo parser do nfe_pipeline). Pré-preenche o campo editável do
+ * formulário: usa o primeiro que vier preenchido e não seja "SEM GTIN".
+ */
+function pickEanFromXmlItem(raw: unknown): string {
+  const d = (raw || {}) as Record<string, unknown>
+  const candidates = [d.cEAN, d.cEANTrib]
+  for (const c of candidates) {
+    const v = String(c ?? '').trim()
+    if (v && v.toUpperCase() !== 'SEM GTIN') return v
+  }
+  return ''
+}
+
 // Formulário "Cadastrar a partir do XML" dentro do modal de Reconciliação de Item.
 // Cria o produto ativo, grava o aprendizado (CNPJ + cProd -> SKU) e reconcilia o item.
 // Regras do dono: família OBRIGATÓRIA (produto sem família não é aceito) e marca
@@ -29,7 +44,7 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
   const { toast } = useToast()
   const [name, setName] = useState(item.description || '')
   const [ncm, setNcm] = useState((item.ncm || '').replace(/\D/g, ''))
-  const [ean, setEan] = useState('')
+  const [ean, setEan] = useState(() => pickEanFromXmlItem(item.raw_item_data))
   const [family, setFamily] = useState('')
   const [brand, setBrand] = useState('')
   const [saving, setSaving] = useState(false)
@@ -230,6 +245,11 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
             autoComplete="off"
             className="h-9 text-xs font-mono"
           />
+          <p className="text-[10px] text-slate-400">
+            {ean
+              ? 'Pré-preenchido com o EAN do XML (cEAN/cEANTrib) — editável.'
+              : 'XML sem EAN válido (vazio ou "SEM GTIN") — informe manualmente se houver.'}
+          </p>
         </div>
       </div>
 
