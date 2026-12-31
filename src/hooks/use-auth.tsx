@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 import pb from '@/lib/pocketbase/client'
+import { setupSessionManagement } from '@/lib/pocketbase/session'
 import { User } from '@/types/crm'
 
 interface AuthContextType {
@@ -28,6 +29,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    // Mecanismo de sessão: interceptador 401 + renovação periódica do token.
+    setupSessionManagement()
+
     const unsubscribe = pb.authStore.onChange((_token, record) => {
       setUser(pb.authStore.isValid && record ? (record as unknown as User) : null)
       setIsAuthenticated(pb.authStore.isValid)
