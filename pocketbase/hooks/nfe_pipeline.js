@@ -1560,6 +1560,183 @@ routerAdd('POST', '/backend/v1/nfe/reconcile-match', (e) => {
   }
 })
 
+// Rota POST para Cadastrar Produto NOVO a partir do item do XML (Reconciliação de Item).
+// Espelha o reconcile-match: cria o produto ativo, grava o aprendizado
+// (CNPJ + código do fornecedor -> SKU), custo real, fila aplicada e contadores da nota.
+routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
+  let reqData = {}
+  try {
+    reqData = e.requestInfo().body || {}
+  } catch (_) {
+    reqData = {}
+  }
+
+  const queueItemId = String(reqData.queue_item_id || '').trim()
+  const name = String(reqData.name || '').trim()
+  if (!queueItemId || !name) {
+    return e.json(400, {
+      success: false,
+      error: 'queue_item_id e name (descrição) são obrigatórios.',
+    })
+  }
+
+  const brand = String(reqData.brand || '').trim()
+  const ean = String(reqData.ean || '').replace(/\D/g, '')
+  const ncmInput = String(reqData.ncm || '').replace(/\D/g, '')
+
+  const authUser = e.auth
+  const userId = authUser ? authUser.id : ''
+
+  try {
+    const queueRec = $app.findRecordById('nfe_price_queue', queueItemId)
+    if (queueRec.getString('status') !== 'pendente') {
+      return e.json(400, {
+        success: false,
+        error: 'Este item não está mais pendente na fila de reconciliação.',
+      })
+    }
+
+    let nfeRec = null
+    const nfeId = queueRec.getString('nfe')
+    if (nfeId) {
+      try {
+        nfeRec = $app.findRecordById('nfe_processed', nfeId)
+      } catch (_) {}
+    }
+
+    const supplierCnpj = nfeRec ? nfeRec.getString('supplier_cnpj') : ''
+    const supplierName = nfeRec ? nfeRec.getString('supplier_name') : ''
+    const supplierCode = String(
+      reqData.supplier_code || queueRec.getString('supplier_code') || '',
+    ).trim()
+    const itemDesc = queueRec.getString('description') || ''
+    const unitCost = Number(queueRec.get('unit_cost')) || 0
+    const ncm = ncmInput || queueRec.getString('ncm') || ''
+
+    // SKU = código do fornecedor limpo; se já existir, acrescenta um sufixo aleatório.
+    const skuBase =
+      supplierCode
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 20) || 'XML'
+    let sku = skuBase
+    for (let t = 0; t < 5; t++) {
+      let taken = false
+      try {
+        $app.findFirstRecordByFilter('products', 'sku = {:s}', { s: sku })
+        taken = true
+      } catch (_) {
+        taken = false
+      }
+      if (!taken) break
+      sku = skuBase + '-' + Math.random().toString(36).substring(2, 6).toUpperCase()
+    }
+
+    // Cria o produto (ativo). Preço 0 = "sob consulta" (regra de produto).
+    const prodCol = $app.findCollectionByNameOrId('products')
+    const productRec = new Record(prodCol)
+    productRec.set('name', name)
+    productRec.set('sku', sku)
+    productRec.set(
+      'description',
+      'Cadastrado a partir do item do XML' + (supplierName ? ' (' + supplierName + ')' : ''),
+    )
+    productRec.set('brand', brand)
+    productRec.set('barcode', ean)
+    productRec.set('ncm', ncm)
+    productRec.set('supplier', supplierName)
+    productRec.set('supplier_code', supplierCode)
+    productRec.set('supplier_code_source', 'xml')
+    productRec.set('product_type', 'comprado')
+    productRec.set('is_purchased', true)
+    productRec.set('is_active', true)
+    productRec.set('price', 0)
+    productRec.set('stock_quantity', 0)
+    productRec.set('min_stock', 0)
+    $app.save(productRec)
+    console.log(
+      '[NF-PRODUCT-CREATED-FROM-XML]',
+      JSON.stringify({ sku: sku, nome: name, custoReal: unitCost, fornecedorCnpj: supplierCnpj }),
+    )
+
+    // MA-t: aprendizado (CNPJ + código do fornecedor -> SKU do produto novo)
+    if (supplierCnpj && supplierCode) {
+      const mapCol = $app.findCollectionByNameOrId('nfe_product_mappings')
+      let existingMap = null
+      try {
+        const found = $app.findRecordsByFilter(
+          'nfe_product_mappings',
+          'supplier_cnpj = {:cnpj} && supplier_code = {:code}',
+          '-created',
+          1,
+          0,
+          { cnpj: supplierCnpj, code: supplierCode },
+        )
+        if (found && found.length > 0) existingMap = found[0]
+      } catch (_) {}
+
+      if (existingMap) {
+        existingMap.set('product', productRec.id)
+        existingMap.set('product_sku', sku)
+        existingMap.set('product_name', name)
+        existingMap.set('supplier_description', itemDesc)
+        if (userId) existingMap.set('confirmed_by', userId)
+        $app.save(existingMap)
+      } else {
+        const newMap = new Record(mapCol)
+        newMap.set('supplier_cnpj', supplierCnpj)
+        newMap.set('supplier_name', supplierName)
+        newMap.set('supplier_code', supplierCode)
+        newMap.set('supplier_description', itemDesc)
+        newMap.set('product', productRec.id)
+        newMap.set('product_sku', sku)
+        newMap.set('product_name', name)
+        if (userId) newMap.set('confirmed_by', userId)
+        $app.save(newMap)
+      }
+    }
+
+    // Preço sugerido: fórmula padrão (família vazia => fator 3,6), igual ao reconcile-match.
+    const suggestedPrice = unitCost > 0 ? Math.ceil(Math.round(unitCost * 3.6 * 100) / 10) / 10 : 0
+
+    queueRec.set('product', productRec.id)
+    queueRec.set('sku', sku)
+    queueRec.set('family', '')
+    queueRec.set('margin_factor', 3.6)
+    queueRec.set('suggested_sell_price', suggestedPrice)
+    queueRec.set('status', 'aplicado')
+    queueRec.set('item_type', 'preco_sugerido')
+    queueRec.set(
+      'resolution_notes',
+      'Produto novo ' + sku + ' cadastrado a partir do XML pelo usuário.',
+    )
+    if (userId) queueRec.set('resolved_by', userId)
+    $app.save(queueRec)
+
+    if (nfeRec) {
+      const currentMatched = Number(nfeRec.get('matched_items_count')) || 0
+      const currentPending = Number(nfeRec.get('pending_items_count')) || 0
+      const newPending = Math.max(0, currentPending - 1)
+      nfeRec.set('matched_items_count', currentMatched + 1)
+      nfeRec.set('pending_items_count', newPending)
+      if (newPending === 0) {
+        nfeRec.set('status', 'processada')
+      }
+      $app.save(nfeRec)
+    }
+
+    return e.json(200, {
+      success: true,
+      message: 'Produto cadastrado a partir do XML. Aprendizado registrado e item reconciliado.',
+      sku: sku,
+      product_id: productRec.id,
+      suggested_price: suggestedPrice,
+    })
+  } catch (createErr) {
+    return e.json(500, { success: false, error: createErr.message || String(createErr) })
+  }
+})
+
 // Rota POST para Aprovar/Aplicar Preço da Fila no Produto (Pauta de Trabalho)
 routerAdd('POST', '/backend/v1/nfe/apply-price', (e) => {
   let reqData = {}

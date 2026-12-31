@@ -43,6 +43,7 @@ import {
   updateNfeItemDestiny,
 } from '@/services/financial'
 import { getProducts } from '@/services/products'
+import { NfeCadastrarProdutoForm } from './NfeCadastrarProdutoForm'
 import { getSettings } from '@/services/settings'
 import type { NfeProcessed, NfePriceQueueItem, NfeProductMapping, Product } from '@/types/crm'
 
@@ -91,6 +92,7 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
   const [loadingProducts, setLoadingProducts] = useState(false)
   const [selectedProductId, setSelectedProductId] = useState<string>('')
   const [reconcilingLoading, setReconcilingLoading] = useState(false)
+  const [reconcileCreateMode, setReconcileCreateMode] = useState(false)
 
   // Modal de Aprovação de Preço
   const [approvingItem, setApprovingItem] = useState<NfePriceQueueItem | null>(null)
@@ -177,6 +179,7 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
   const handleOpenReconcile = (item: NfePriceQueueItem) => {
     setReconcilingItem(item)
     setSelectedProductId('')
+    setReconcileCreateMode(false)
     const initialSearch = item.supplier_code || item.description?.slice(0, 15) || ''
     setReconcileSearch(initialSearch)
     searchProductsForReconcile(initialSearch)
@@ -210,6 +213,12 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
     } finally {
       setReconcilingLoading(false)
     }
+  }
+
+  const handleCreatedFromXml = () => {
+    setReconcilingItem(null)
+    setReconcileCreateMode(false)
+    loadData()
   }
 
   const handleOpenApprovePrice = (item: NfePriceQueueItem) => {
@@ -1519,7 +1528,15 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
             </DialogDescription>
           </DialogHeader>
 
-          {reconcilingItem && (
+          {reconcilingItem && reconcileCreateMode && (
+            <NfeCadastrarProdutoForm
+              item={reconcilingItem}
+              onBack={() => setReconcileCreateMode(false)}
+              onSaved={handleCreatedFromXml}
+            />
+          )}
+
+          {reconcilingItem && !reconcileCreateMode && (
             <div className="space-y-4 py-2">
               <div className="bg-amber-50/60 p-3 rounded-lg border border-amber-200 text-xs text-amber-950">
                 <div className="font-bold">Item no XML do Fornecedor:</div>
@@ -1606,24 +1623,35 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
             </div>
           )}
 
-          <DialogFooter>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setReconcilingItem(null)}
-              disabled={reconcilingLoading}
-            >
-              Cancelar
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleConfirmReconcile}
-              disabled={reconcilingLoading || !selectedProductId}
-              className="bg-amber-600 hover:bg-amber-700 text-white font-semibold gap-1.5"
-            >
-              {reconcilingLoading ? 'Gravando...' : 'Confirmar e Aprender'}
-            </Button>
-          </DialogFooter>
+          {!reconcileCreateMode && (
+            <DialogFooter>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setReconcilingItem(null)}
+                disabled={reconcilingLoading}
+              >
+                Cancelar
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setReconcileCreateMode(true)}
+                disabled={reconcilingLoading}
+                className="text-xs"
+              >
+                Cadastrar a partir do XML
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleConfirmReconcile}
+                disabled={reconcilingLoading || !selectedProductId}
+                className="bg-amber-600 hover:bg-amber-700 text-white font-semibold gap-1.5"
+              >
+                {reconcilingLoading ? 'Gravando...' : 'Confirmar e Aprender'}
+              </Button>
+            </DialogFooter>
+          )}
         </DialogContent>
       </Dialog>
 

@@ -483,6 +483,34 @@ export async function reconcileMatchItem(
   })
 }
 
+export interface CreateProductFromItemInput {
+  name: string
+  brand?: string
+  ean?: string
+  ncm?: string
+  supplier_code?: string
+}
+
+export async function createProductFromItem(
+  queueItemId: string,
+  data: CreateProductFromItemInput,
+): Promise<{
+  success: boolean
+  message?: string
+  error?: string
+  sku?: string
+  product_id?: string
+  suggested_price?: number
+}> {
+  return pb.send('/backend/v1/nfe/create-product-from-item', {
+    method: 'POST',
+    body: {
+      queue_item_id: queueItemId,
+      ...data,
+    },
+  })
+}
+
 export async function applyQueuePrice(
   queueItemId: string,
   price?: number,
