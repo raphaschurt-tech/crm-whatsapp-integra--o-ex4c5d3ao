@@ -44,6 +44,17 @@ import {
 } from '@/services/financial'
 import { getProducts } from '@/services/products'
 import { NfeCadastrarProdutoForm } from './NfeCadastrarProdutoForm'
+import {
+  emptyNfeFilaFilters,
+  matchesNfeFilaSupplier,
+  matchesNfeFilaCodigo,
+  matchesNfeFilaDescricao,
+  matchesNfeFilaDate,
+  listAvailableDays,
+  listAvailableMonths,
+  NfeFilaFilterBar,
+  type NfeFilaFiltersState,
+} from './NfeFilaFiltros'
 import { getSettings } from '@/services/settings'
 import type { NfeProcessed, NfePriceQueueItem, NfeProductMapping, Product } from '@/types/crm'
 
@@ -101,6 +112,9 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
 
   // Ação de Lançar estoque SOU.IS (F1)
   const [markingNfeId, setMarkingNfeId] = useState<string | null>(null)
+
+  // Filtros da Fila de Revisão (fornecedor / código / descrição / data dia-mês)
+  const [filaFilters, setFilaFilters] = useState<NfeFilaFiltersState>({ ...emptyNfeFilaFilters })
 
   // F4: Modal de Lançamento de Compra (Seletor de Destino por Item + Alerta ST)
   const [launchModalNfe, setLaunchModalNfe] = useState<NfeProcessed | null>(null)
@@ -569,6 +583,73 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
     (q) => q.status === 'pendente' && q.item_type === 'reconciliacao_item',
   )
 
+  // Mapa access_key -> nota (o item da fila não tem o campo nfe preenchido; o
+  // fornecedor/data do item vêm da nota pela chave de acesso, sem tocar backend)
+  const nfeByKey = new Map(nfeList.map((n) => [n.access_key, n]))
+
+  // Fornecedores distintos das notas retidas (para sugestões no filtro)
+  const filaSuppliers = Array.from(
+    new Map(
+      pendingExceptions
+        .map((n) => (n.supplier_name || n.expand?.supplier?.name || '').trim())
+        .filter(Boolean)
+        .map((name) => [name.toLowerCase(), name]),
+    ).values(),
+  )
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+    .map((name) => ({ value: name, label: name }))
+
+  // Datas de emissão distintas das notas retidas (para os selects de dia/mês)
+  const filaIssueDates = pendingExceptions.map((n) => n.issue_date || n.created)
+
+  const filaAvailableDays = listAvailableDays(filaIssueDates)
+  const filaAvailableMonths = listAvailableMonths(filaIssueDates)
+
+  const hasActiveFilaFilters =
+    filaFilters.fornecedor.trim() !== '' ||
+    filaFilters.codigo.trim() !== '' ||
+    filaFilters.descricao.trim() !== '' ||
+    (filaFilters.dateMode === 'dia' && filaFilters.dateDay !== '') ||
+    (filaFilters.dateMode === 'mes' && filaFilters.dateMonth !== '')
+
+  // Aplica os filtros nas notas retidas (fornecedor + data).
+  const filteredPendingExceptions = pendingExceptions.filter(
+    (n) =>
+      matchesNfeFilaSupplier(n.supplier_name || n.expand?.supplier?.name, filaFilters) &&
+      matchesNfeFilaDate(n.issue_date || n.created, filaFilters) &&
+      (hasActiveFilaFilters &&
+      filaFilters.codigo.trim() === '' &&
+      filaFilters.descricao.trim() === ''
+        ? true
+        : // Código/descrição filtram também as notas: mantém a nota se algum item dela casa
+          (() => {
+            const items = parseRawItems(n.raw_items)
+            const hasCodigo = filaFilters.codigo.trim() !== ''
+            const hasDescricao = filaFilters.descricao.trim() !== ''
+            if (!hasCodigo && !hasDescricao) return true
+            return items.some(
+              (it: any) =>
+                (!hasCodigo || matchesNfeFilaCodigo(String(it.cProd || ''), filaFilters)) &&
+                (!hasDescricao ||
+                  matchesNfeFilaDescricao(String(it.xProd || it.descricao || ''), filaFilters)),
+            )
+          })()),
+  )
+
+  // Aplica os filtros nos itens de reconciliação. Fornecedor e data vêm da nota
+  // (via access_key); código e descrição são do próprio item.
+  const filteredReconciliacaoItems = reconciliacaoItems.filter((q) => {
+    const parent = nfeByKey.get(q.access_key)
+    if (
+      !matchesNfeFilaSupplier(parent?.supplier_name || parent?.expand?.supplier?.name, filaFilters)
+    )
+      return false
+    if (!matchesNfeFilaDate(parent?.issue_date || parent?.created, filaFilters)) return false
+    if (!matchesNfeFilaCodigo(q.supplier_code, filaFilters)) return false
+    if (!matchesNfeFilaDescricao(q.description, filaFilters)) return false
+    return true
+  })
+
   return (
     <div className="space-y-6">
       {/* Banner Informativo sobre a integração com o pipeline NF-e */}
@@ -700,6 +781,18 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
             Ver {pendingStockEntries.length} pendentes
           </Button>
         </div>
+      )}
+
+      {/* Filtros da Fila de Revisão (notas retidas + itens sem match) */}
+      {activeSubTab === 'excecoes' && (
+        <NfeFilaFilterBar
+          filters={filaFilters}
+          onChange={setFilaFilters}
+          suppliers={filaSuppliers}
+          availableDays={filaAvailableDays}
+          availableMonths={filaAvailableMonths}
+          scopeLabels={['notas retidas', 'itens sem match']}
+        />
       )}
 
       {/* Navegação entre Abas */}
@@ -1068,14 +1161,14 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {pendingExceptions.filter((n) => n.status === 'erro').length === 0 ? (
+                    {filteredPendingExceptions.filter((n) => n.status === 'erro').length === 0 ? (
                       <tr>
                         <td colSpan={4} className="py-8 text-center text-slate-500">
                           Nenhuma nota retida por regra fiscal.
                         </td>
                       </tr>
                     ) : (
-                      pendingExceptions
+                      filteredPendingExceptions
                         .filter((n) => n.status === 'erro')
                         .map((n) => (
                           <tr key={n.id} className="hover:bg-red-50/30 transition-colors">
@@ -1132,14 +1225,14 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {reconciliacaoItems.length === 0 ? (
+                    {filteredReconciliacaoItems.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-8 text-center text-slate-500">
                           Nenhum item pendente de casamento no catálogo.
                         </td>
                       </tr>
                     ) : (
-                      reconciliacaoItems.map((q) => (
+                      filteredReconciliacaoItems.map((q) => (
                         <tr key={q.id} className="hover:bg-amber-50/30 transition-colors">
                           <td className="py-3 px-4 max-w-[280px]">
                             <div className="font-semibold text-slate-900 truncate">
