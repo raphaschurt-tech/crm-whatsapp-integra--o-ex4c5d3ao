@@ -571,6 +571,134 @@ routerAdd(
       movCol = $app.findCollectionByNameOrId('stock_movements')
     } catch (_) {}
 
+    // ── TRAVA DO DONO (31/12/2026): "assim não dá entrada em nota sem o produto
+    // ou produto errado — tem que estar casado com produto do CRM". Se a sessão
+    // tem nota vinculada, reconfere AGORA, na própria /finalizar, se TODO item
+    // da nota está casado com produto do CRM — igual ao que a conferência
+    // calcula. Item sem casar => rejeita e pede a Fila de Revisão. Defesa de
+    // verdade: vale mesmo chamando a rota por fora do front.
+    const nfeIdTrava = String(req.nfe_id || sessao.getString('nfe') || '').trim()
+    if (nfeIdTrava) {
+      let nfeTrava = null
+      try {
+        nfeTrava = $app.findRecordById('nfe_processed', nfeIdTrava)
+      } catch (_) {
+        nfeTrava = null
+      }
+      if (nfeTrava) {
+        if (!sessao.getString('nfe')) {
+          try {
+            sessao.set('nfe', nfeIdTrava)
+            $app.save(sessao)
+          } catch (_) {}
+        }
+        let rawTrava = []
+        try {
+          let rt = ''
+          try {
+            rt = String(nfeTrava.getString('raw_items') || '')
+          } catch (_) {}
+          if (!rt) {
+            try {
+              rt = JSON.stringify(nfeTrava.get('raw_items'))
+            } catch (_) {}
+          }
+          if (rt && rt.trim() && rt !== 'null') {
+            const pt = JSON.parse(rt)
+            if (Array.isArray(pt)) rawTrava = pt
+          }
+        } catch (eParseT) {
+          console.log('[ENTRADA-TRAVA-PARSE-ERR]', String(eParseT).slice(0, 200))
+          rawTrava = []
+        }
+        function acharProdutoTrava(codigo) {
+          const c = String(codigo == null ? '' : codigo)
+            .trim()
+            .toUpperCase()
+          if (!c) return null
+          const semZeros = c.replace(/^0+/, '')
+          const achados = []
+          const vistos = {}
+          function tentaT(filtro, params) {
+            try {
+              const a = $app.findRecordsByFilter('products', filtro, 'created', 5, 0, params)
+              for (let k = 0; k < a.length; k++) {
+                if (!vistos[a[k].id]) {
+                  vistos[a[k].id] = true
+                  achados.push(a[k])
+                }
+              }
+            } catch (_) {}
+          }
+          tentaT('sku = {:c} && is_active = true', { c: c })
+          tentaT('barcode = {:c} && is_active = true', { c: c })
+          tentaT('reduced_code = {:c} && is_active = true', { c: c })
+          tentaT('original_code = {:c} && is_active = true', { c: c })
+          tentaT('supplier_code = {:c} && is_active = true', { c: c })
+          if (semZeros !== c) {
+            tentaT('barcode = {:c} && is_active = true', { c: semZeros })
+            tentaT('reduced_code = {:c} && is_active = true', { c: semZeros })
+            tentaT('supplier_code = {:c} && is_active = true', { c: semZeros })
+          }
+          if (achados.length === 1) return achados[0]
+          if (achados.length > 1) return { ambiguo: true }
+          return null
+        }
+        function doAprendizadoTrava(codigo) {
+          try {
+            const m = $app.findRecordsByFilter(
+              'nfe_product_mappings',
+              'supplier_cnpj = {:cnpj} && supplier_code = {:code}',
+              '-created',
+              1,
+              0,
+              {
+                cnpj: nfeTrava.getString('supplier_cnpj'),
+                code: String(codigo == null ? '' : codigo),
+              },
+            )
+            if (m && m.length > 0) {
+              const pid = m[0].getString('product')
+              if (pid) return $app.findRecordById('products', pid)
+            }
+          } catch (_) {}
+          return null
+        }
+        let semConciliarTrava = 0
+        for (let ti = 0; ti < rawTrava.length; ti++) {
+          const riT = rawTrava[ti]
+          const codT = riT.cProd != null ? String(riT.cProd) : ''
+          let pT = doAprendizadoTrava(codT)
+          if (!pT) {
+            const rT = acharProdutoTrava(codT)
+            if (rT && rT.ambiguo) pT = null
+            else pT = rT
+          }
+          if (!pT) {
+            semConciliarTrava++
+            console.log(
+              '[ENTRADA-TRAVA-ITEM]',
+              JSON.stringify({ sessao: sessionId, cProd: codT, desc: riT.xProd || '' }),
+            )
+          }
+        }
+        if (semConciliarTrava > 0) {
+          console.log(
+            '[ENTRADA-TRAVA]',
+            JSON.stringify({ sessao: sessionId, sem_conciliar: semConciliarTrava }),
+          )
+          return e.json(400, {
+            ok: false,
+            error:
+              'Esta nota tem ' +
+              semConciliarTrava +
+              ' item(ns) que não casou com produto do CRM. Resolva na Fila de Revisão ("Confirmar e Aprender" ou "Cadastrar a partir do XML") antes de dar entrada.',
+            sem_conciliar: semConciliarTrava,
+          })
+        }
+      }
+    }
+
     // mapa do custo unitário do XML da nota da sessão, por código do fornecedor
     const custoXml = {}
     try {

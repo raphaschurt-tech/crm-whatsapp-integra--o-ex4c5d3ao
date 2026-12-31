@@ -459,8 +459,26 @@ export default function StockEntryPage() {
     }
   }
 
+  // TRAVA DO DONO (31/12/2026): "assim não dá entrada em nota sem o produto ou
+  // produto errado — tem que estar casado com produto do CRM". Enquanto houver
+  // item DA NOTA sem casar (conferência diz quantos), a finalização fica
+  // bloqueada — é na Fila de Revisão que ele casa o item com o produto
+  // ("Confirmar e Aprender" ou "Cadastrar a partir do XML"). Itens "fora da
+  // nota" (bipado sem item na nota) NÃO bloqueiam.
+  const semConciliar = conferencia?.resumo?.sem_conciliar ?? 0
+  const bloqueadoPorSemConciliar = semConciliar > 0
+
   const finalizar = async () => {
     if (!sessaoId) return
+    if (bloqueadoPorSemConciliar) {
+      toast({
+        title: `${semConciliar} item(ns) sem conciliar`,
+        description:
+          'Todo item da nota precisa estar casado com produto do CRM. Resolva na Fila de Revisão ("Confirmar e Aprender" ou "Cadastrar a partir do XML").',
+        variant: 'destructive',
+      })
+      return
+    }
     setSalvando(true)
     try {
       const r = await pb.send<any>('/backend/v1/stock/entrada/finalizar', {
@@ -1073,9 +1091,23 @@ export default function StockEntryPage() {
             <div className="text-sm text-muted-foreground">
               {itens.length} itens · {totalQtd} peças
             </div>
+            {bloqueadoPorSemConciliar && (
+              <p className="text-sm text-red-700 font-semibold" role="alert">
+                {semConciliar} item(ns) sem conciliar — resolva na{' '}
+                <a
+                  href="/nfe/fila-revisao"
+                  className="underline hover:text-red-900"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Fila de Revisão
+                </a>{' '}
+                ("Confirmar e Aprender" ou "Cadastrar a partir do XML").
+              </p>
+            )}
             <Button
               onClick={finalizar}
-              disabled={salvando || itens.length === 0}
+              disabled={salvando || itens.length === 0 || bloqueadoPorSemConciliar}
               aria-label="Finalizar e dar entrada no estoque"
             >
               <Save className="h-4 w-4 mr-2" />{' '}
