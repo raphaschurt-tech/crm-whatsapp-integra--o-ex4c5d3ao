@@ -1590,6 +1590,7 @@ export function NfeProcessedView({ initialSubTab = 'nfe' }: NfeProcessedViewProp
                           {p.reduced_code && <span>Cód Reduzido: {p.reduced_code}</span>}
                           <span>Família: {p.sou_family || 'Geral'}</span>
                           <span>Preço Atual: {formatCurrency(p.price || 0)}</span>
+                          <span>Marca: {p.brand && p.brand.trim() ? p.brand.trim() : '—'}</span>
                         </div>
                       </div>
                       <input
