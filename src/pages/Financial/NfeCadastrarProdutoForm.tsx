@@ -39,6 +39,7 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
   const [name, setName] = useState(item.description || '')
   const [ncm, setNcm] = useState((item.ncm || '').replace(/\D/g, ''))
   const [ean, setEan] = useState(() => pickEanFromXmlItem(item.raw_item_data))
+  const [originalCode, setOriginalCode] = useState('')
   const [family, setFamily] = useState('')
   const [brand, setBrand] = useState('')
   const [saving, setSaving] = useState(false)
@@ -105,6 +106,7 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
         ean: ean.trim(),
         ncm: ncm.trim(),
         supplier_code: item.supplier_code || '',
+        original_code: originalCode.trim(),
       })
       if (res.success) {
         toast({
@@ -236,6 +238,23 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
             {ean
               ? 'Pré-preenchido com o EAN do XML (cEAN/cEANTrib) — editável.'
               : 'XML sem EAN válido (vazio ou "SEM GTIN") — informe manualmente se houver.'}
+          </p>
+        </div>
+        <div className="space-y-1 sm:col-span-2">
+          <Label htmlFor="cadx-original-code" className="text-xs font-bold text-slate-700">
+            Código Original (OEM) — opcional
+          </Label>
+          <Input
+            id="cadx-original-code"
+            type="text"
+            value={originalCode}
+            onChange={(e) => setOriginalCode(e.target.value)}
+            autoComplete="off"
+            className="h-9 text-xs font-mono"
+          />
+          <p className="text-[10px] text-slate-400">
+            Número OEM do fabricante — não vem do XML, digite manualmente se souber. Pode ficar em
+            branco.
           </p>
         </div>
       </div>

@@ -1592,6 +1592,9 @@ routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
   const family = String(reqData.family || '').trim()
   const ean = String(reqData.ean || '').replace(/\D/g, '')
   const ncmInput = String(reqData.ncm || '').replace(/\D/g, '')
+  // Código Original (OEM): digitação manual do usuário — a NF-e não traz OEM.
+  // Opcional; vazio grava vazio (produto sem OEM), sem erro.
+  const originalCode = String(reqData.original_code || '').trim()
 
   // Regra do dono: TODO produto cadastrado no CRM deve estar vinculado a uma família —
   // sem família não salva.
@@ -1691,6 +1694,7 @@ routerAdd('POST', '/backend/v1/nfe/create-product-from-item', (e) => {
     productRec.set('sou_family', family)
     productRec.set('barcode', ean)
     productRec.set('ncm', ncm)
+    productRec.set('original_code', originalCode)
     productRec.set('supplier', supplierName)
     productRec.set('supplier_code', supplierCode)
     // [REDUCED-CODE] Código reduzido do produto = código do fornecedor (cProd do XML).

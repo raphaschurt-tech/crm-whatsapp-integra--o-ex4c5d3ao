@@ -490,6 +490,7 @@ export interface CreateProductFromItemInput {
   ean?: string
   ncm?: string
   supplier_code?: string
+  original_code?: string
 }
 
 export async function createProductFromItem(
