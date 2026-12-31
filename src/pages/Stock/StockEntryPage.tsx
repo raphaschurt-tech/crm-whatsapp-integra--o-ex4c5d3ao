@@ -36,6 +36,9 @@ type ItemEntrada = {
   estoque_atual: number
   reservado: number
   labels: number
+  // CUSTO (regra do dono 31/12/2026): custo atual do produto, para ajustar na
+  // conferência — principalmente nos itens "fora da nota".
+  unit_cost?: number
   // Quando o produto nao tem endereco, a rota de entrada ja pode sugerir uma
   // caixa da coluna certa (montadora) com menos de 4 produtos.
   sugestao?: string
@@ -122,6 +125,11 @@ export default function StockEntryPage() {
   const [labelsOpen, setLabelsOpen] = useState(false)
   const [labelProducts, setLabelProducts] = useState<Product[]>([])
   const [labelQuantities, setLabelQuantities] = useState<Record<string, number>>({})
+
+  // CUSTO (regra do dono 31/12/2026): custo digitado na conferência por item
+  // (id do item -> valor). Enviado ao finalizar; o backend decide o que gravar
+  // (prioridade: digitado > XML da nota > custo atual do produto).
+  const [custos, setCustos] = useState<Record<string, string>>({})
 
   // CONFERENCIA CONTRA A NOTA (pedido 22/12): comparar o que foi bipado com
   // o que a nota diz, na hora da entrada. Acusa o que faltou.
@@ -457,7 +465,7 @@ export default function StockEntryPage() {
     try {
       const r = await pb.send<any>('/backend/v1/stock/entrada/finalizar', {
         method: 'POST',
-        body: { session_id: sessaoId, nfe_id: notaId || '' },
+        body: { session_id: sessaoId, nfe_id: notaId || '', custos: custos },
       })
       // Entrada gravada com sucesso: a conferência desta nota acabou — limpa o
       // estado persistido para não reabrir a sessão finalizada ao voltar.
@@ -884,13 +892,14 @@ export default function StockEntryPage() {
                   <th className="text-left p-2">Localização</th>
                   <th className="text-right p-2">Reservado</th>
                   <th className="text-right p-2">Etiquetas</th>
+                  <th className="text-right p-2">Custo (R$)</th>
                   <th className="p-2"></th>
                 </tr>
               </thead>
               <tbody>
                 {itens.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="p-4 text-center text-muted-foreground">
+                    <td colSpan={9} className="p-4 text-center text-muted-foreground">
                       {carregando ? 'Carregando...' : 'Nenhum item ainda. Bipe o primeiro código.'}
                     </td>
                   </tr>
@@ -949,6 +958,27 @@ export default function StockEntryPage() {
                           } catch (_) {
                             // gravacao da quantidade de etiquetas — nao bloqueia a bipagem
                           }
+                        }}
+                      />
+                    </td>
+                    <td className="p-2 text-right">
+                      <Input
+                        className="w-24 ml-auto text-right h-8"
+                        type="number"
+                        step="0.01"
+                        min={0}
+                        inputMode="decimal"
+                        placeholder={it.unit_cost ? it.unit_cost.toFixed(2) : '0,00'}
+                        defaultValue={custos[it.id] ?? ''}
+                        aria-label={`Custo do produto ${it.nome}`}
+                        onBlur={(e) => {
+                          const v = (e.target.value || '').trim()
+                          setCustos((prev) => {
+                            const next = { ...prev }
+                            if (v === '') delete next[it.id]
+                            else next[it.id] = v
+                            return next
+                          })
                         }}
                       />
                     </td>

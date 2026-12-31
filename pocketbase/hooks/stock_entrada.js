@@ -368,6 +368,7 @@ routerAdd(
         let estoque = 0
         let reservado = 0
         let supplierCode = ''
+        let unitCost = 0
         try {
           const p = $app.findRecordById('products', it.getString('product'))
           supplierCode = String(p.getString('supplier_code') || '')
@@ -377,6 +378,9 @@ routerAdd(
             (p.getString('location_3') ? '-' + p.getString('location_3') : '')
           estoque = Number(p.get('stock_quantity') || 0)
           reservado = Number(p.get('reserved_quantity') || 0)
+          // CUSTO (regra do dono, 31/12/2026): "todo produto tem que ter custo" —
+          // a conferencia mostra o custo atual do produto para poder ajustar.
+          unitCost = Number(p.get('cost') || 0)
         } catch (_) {}
         lista.push({
           id: it.id,
@@ -390,6 +394,7 @@ routerAdd(
           estoque_atual: estoque,
           reservado: reservado,
           labels: Number(it.get('labels') || 0),
+          unit_cost: unitCost,
         })
       }
       return e.json(200, {
@@ -552,9 +557,113 @@ routerAdd(
         origem: canon.origem,
       }),
     )
+    // ── CUSTO DO PRODUTO (regra do dono, 31/12/2026): "todo produto tem que ter
+    // custo: gravar custo do XML no produto na entrada com nota, gerar preço de
+    // venda pela margem da família e permitir custo nos itens fora da nota". ──
+    // Prioridade por item: custo digitado na conferência > custo unitário do XML
+    // da nota (item casado) > custo que o produto já tem (nunca zera).
+    // CORREÇÃO DE BUG PRÉ-EXISTENTE: `movCol` era usado abaixo sem nunca ser
+    // definido nesta rota (só o estornar definia o dele) — a finalização com
+    // nota caía no catch por item (ex.: ENT-20261231-79584 gravou estoque mas
+    // items_count 0 e nenhum movimento). Definir aqui:
+    let movCol = null
+    try {
+      movCol = $app.findCollectionByNameOrId('stock_movements')
+    } catch (_) {}
+
+    // mapa do custo unitário do XML da nota da sessão, por código do fornecedor
+    const custoXml = {}
+    try {
+      let nfeIdCusto = String(sessao.getString('nfe') || '').trim()
+      if (!nfeIdCusto) nfeIdCusto = String(req.nfe_id || '').trim()
+      if (nfeIdCusto) {
+        const nfeCusto = $app.findRecordById('nfe_processed', nfeIdCusto)
+        const xmlItens = nfeCusto.get('items') || []
+        for (let xi = 0; xi < xmlItens.length; xi++) {
+          const xiIt = xmlItens[xi]
+          const uc = Number(xiIt.unit_cost || 0)
+          if (!(uc > 0)) continue
+          const chaves = [xiIt.supplier_code, xiIt.cProd, xiIt.codigo]
+          for (let k = 0; k < chaves.length; k++) {
+            const ck = String(chaves[k] || '')
+              .replace(/\s+/g, '')
+              .toUpperCase()
+            if (!ck) continue
+            custoXml[ck] = uc
+            const ckD = ck.replace(/[^0-9]/g, '')
+            if (ckD) custoXml[ckD] = uc
+          }
+        }
+      }
+    } catch (errXml) {
+      console.log('[ENTRADA-CUSTO-XML-ERR]', String(errXml).slice(0, 200))
+    }
+
+    function chaveBuscaCusto(s) {
+      const c = String(s == null ? '' : s)
+        .replace(/\s+/g, '')
+        .toUpperCase()
+      return [c, c.replace(/^0+/, ''), c.replace(/[^0-9]/g, '')]
+    }
+    function custoXmlPara(codigos) {
+      for (let i = 0; i < codigos.length; i++) {
+        const chs = chaveBuscaCusto(codigos[i])
+        for (let j = 0; j < chs.length; j++) {
+          const v = chs[j]
+          if (v && custoXml[v] > 0) return custoXml[v]
+        }
+      }
+      return 0
+    }
+
+    // margem da família: fator margin_factor/margin do registro da família quando
+    // existir; senão a fórmula do dono já usada no pipeline de preço (COXIM x2,8 /
+    // demais x3,6). Produto SEM família => só custo, preço fica como está (0 =
+    // "sob consulta").
+    function margemDaFamilia(prod) {
+      let nome = ''
+      let margem = 0
+      try {
+        const sf = String(prod.getString('sou_family') || '').trim()
+        if (sf) nome = sf
+      } catch (_) {}
+      try {
+        const fid = String(prod.getString('family') || '').trim()
+        if (fid) {
+          const f = $app.findRecordById('item_families', fid)
+          const fn = String(f.getString('name') || '').trim()
+          if (!nome && fn) nome = fn
+          try {
+            const m = f.getFloat('margin_factor')
+            if (m > 0) margem = m
+          } catch (_) {}
+          try {
+            if (!(margem > 0)) {
+              const m2 = f.getFloat('margin')
+              if (m2 > 0) margem = m2
+            }
+          } catch (_) {}
+        }
+      } catch (_) {}
+      if (!(margem > 0) && nome) {
+        const ehCoxim =
+          String(nome || '')
+            .toUpperCase()
+            .indexOf('COXIM') === 0
+        margem = ehCoxim ? 2.8 : 3.6
+      }
+      return { nome: nome, margem: margem }
+    }
+
     let totalQtd = 0
     const relatorio = []
     let erros = 0
+    let custosGravados = 0
+    // custo digitado na conferência: { item_id | product_id: valor }
+    let custosFront = {}
+    try {
+      if (req.custos && typeof req.custos === 'object') custosFront = req.custos
+    } catch (_) {}
 
     for (let i = 0; i < itens.length; i++) {
       const it = itens[i]
@@ -621,6 +730,46 @@ routerAdd(
         prod.set('stock_quantity', depois)
         $app.save(prod)
 
+        // ── CUSTO + PREÇO DE VENDA (regra do dono, 31/12/2026) ──
+        // Casado com o XML => grava o custo unitário da nota; fora da nota =>
+        // usa o custo digitado na conferência (ou o que o produto já tem).
+        // Ao gravar custo, preço de venda = custo x margem da família.
+        try {
+          const custoFront = Number((custosFront && (custosFront[it.id] || custosFront[pid])) || 0)
+          const custoXmlIt = custoXmlPara([
+            it.getString('code_read'),
+            it.getString('sku'),
+            prod.getString('supplier_code'),
+          ])
+          const custoAtual = Number(prod.get('cost') || 0)
+          let novoCusto = custoFront > 0 ? custoFront : custoXmlIt > 0 ? custoXmlIt : custoAtual
+          if (novoCusto > 0 && Math.abs(novoCusto - custoAtual) > 0.0001) {
+            prod.set('cost', novoCusto)
+            const fam = margemDaFamilia(prod)
+            let precoNovo = 0
+            if (fam.margem > 0 && novoCusto > 0) {
+              // arredonda PARA CIMA no próximo 10 centavos (mesma fórmula do pipeline)
+              precoNovo = Math.ceil(Math.round(novoCusto * fam.margem * 100) / 10) / 10
+              if (precoNovo > 0) prod.set('price', precoNovo)
+            }
+            $app.save(prod)
+            custosGravados++
+            console.log(
+              '[ENTRADA-CUSTO]',
+              JSON.stringify({
+                sku: prod.getString('sku'),
+                custo: novoCusto,
+                origem: custoFront > 0 ? 'conferencia' : custoXmlIt > 0 ? 'xml' : 'existente',
+                familia: fam.nome,
+                margem: fam.margem,
+                preco: precoNovo,
+              }),
+            )
+          }
+        } catch (errCusto) {
+          console.log('[ENTRADA-CUSTO-ERR]', String(errCusto).slice(0, 200))
+        }
+
         const mov = new Record(movCol)
         mov.set('product_id', pid)
         mov.set('type', 'entrada')
@@ -645,6 +794,17 @@ routerAdd(
             (prod.getString('location_2') ? '-' + prod.getString('location_2') : '') +
             (prod.getString('location_3') ? '-' + prod.getString('location_3') : ''),
           labels: Number(it.get('labels') || 0),
+          custo: Number(prod.get('cost') || 0),
+          custo_origem:
+            custoFront && (custosFront[it.id] || custosFront[pid])
+              ? 'conferencia'
+              : custoXmlPara([
+                    it.getString('code_read'),
+                    it.getString('sku'),
+                    prod.getString('supplier_code'),
+                  ]) > 0
+                ? 'xml'
+                : 'existente',
         })
       } catch (errItem) {
         erros++
@@ -727,6 +887,7 @@ routerAdd(
         itens: relatorio.length,
         totalQtd: totalQtd,
         erros: erros,
+        custosGravados: custosGravados,
       }),
     )
 
