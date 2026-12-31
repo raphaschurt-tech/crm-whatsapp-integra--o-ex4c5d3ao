@@ -2,17 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import { formatCurrency } from '@/lib/whatsapp'
 import { createProductFromItem } from '@/services/financial'
 import { getLightFamilyNames } from '@/services/families'
+import { SearchableSelect } from '@/components/SearchableSelect'
 import type { NfePriceQueueItem } from '@/types/crm'
 
 export interface NfeCadastrarProdutoFormProps {
@@ -107,7 +101,7 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
       const res = await createProductFromItem(item.id, {
         name: name.trim(),
         family: family,
-        brand: brand.trim(),
+        brand: brand === 'none' ? '' : brand.trim(),
         ean: ean.trim(),
         ncm: ncm.trim(),
         supplier_code: item.supplier_code || '',
@@ -174,22 +168,16 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
           <Label htmlFor="cadx-family" className="text-xs font-bold text-slate-700">
             Família <span className="text-red-600">*</span>
           </Label>
-          <Select value={family} onValueChange={setFamily} required>
-            <SelectTrigger id="cadx-family" className="h-9 text-xs w-full">
-              <SelectValue placeholder="Selecione a família..." />
-            </SelectTrigger>
-            <SelectContent className="max-h-60">
-              {familyOptions.length === 0 ? (
-                <div className="px-3 py-2 text-xs text-slate-400">Nenhuma família cadastrada.</div>
-              ) : (
-                familyOptions.map((f) => (
-                  <SelectItem key={f} value={f} className="text-xs">
-                    {f}
-                  </SelectItem>
-                ))
-              )}
-            </SelectContent>
-          </Select>
+          <SearchableSelect
+            id="cadx-family"
+            ariaLabel="Família"
+            value={family}
+            onChange={setFamily}
+            placeholder="Selecione a família..."
+            noOptionsMessage="Nenhuma família cadastrada."
+            emptyMessage="Nenhuma família encontrada para esta busca."
+            options={familyOptions.map((f) => ({ value: f, label: f }))}
+          />
           <p className="text-[10px] text-slate-400">
             Obrigatório — todo produto cadastrado no CRM deve estar vinculado a uma família.
           </p>
@@ -198,21 +186,20 @@ export function NfeCadastrarProdutoForm({ item, onBack, onSaved }: NfeCadastrarP
           <Label htmlFor="cadx-brand" className="text-xs font-bold text-slate-700">
             Marca
           </Label>
-          <Select value={brand} onValueChange={setBrand}>
-            <SelectTrigger id="cadx-brand" className="h-9 text-xs w-full">
-              <SelectValue placeholder="Selecione a marca..." />
-            </SelectTrigger>
-            <SelectContent className="max-h-60">
-              <SelectItem value="none" className="text-xs text-slate-400">
-                Sem marca
-              </SelectItem>
-              {brandOptions.map((b) => (
-                <SelectItem key={b} value={b} className="text-xs">
-                  {b}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <SearchableSelect
+            id="cadx-brand"
+            ariaLabel="Marca"
+            value={brand}
+            onChange={setBrand}
+            placeholder="Selecione a marca..."
+            noOptionsMessage="Nenhuma marca cadastrada."
+            emptyMessage="Nenhuma marca encontrada para esta busca."
+            clearable
+            options={[
+              { value: 'none', label: 'Sem marca' },
+              ...brandOptions.map((b) => ({ value: b, label: b })),
+            ]}
+          />
           <p className="text-[10px] text-slate-400">
             Somente marcas já cadastradas (ex.: DPA, Jahu, Axos) — sem digitação livre.
           </p>
